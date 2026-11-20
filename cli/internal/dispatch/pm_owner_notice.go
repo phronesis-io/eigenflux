@@ -368,13 +368,15 @@ func withPMDesktopFallback(ctx context.Context, b Binding, change func(*pmDeskto
 	return withPMNoticeFile(ctx, b, "pm-desktop-fallback-"+journalID(b.Scope, b.Revision)+".json", change)
 }
 
+var ErrPMDesktopFallbackFull = errors.New("pm_desktop_fallback_queue_full")
+
 func StagePMDesktopFallback(ctx context.Context, b Binding, entry PMNoticeEntry) error {
 	return withPMDesktopFallback(ctx, b, func(state *pmDesktopFallbackState) (bool, error) {
 		if slices.ContainsFunc(state.Pending, func(p pmDesktopFallbackEntry) bool { return p.ID == entry.ID }) {
 			return false, nil
 		}
 		if len(state.Pending) >= pmNoticeLimit {
-			return false, errors.New("pm_desktop_fallback_queue_full")
+			return false, ErrPMDesktopFallbackFull
 		}
 		state.Pending = append(state.Pending, pmDesktopFallbackEntry{ID: entry.ID, Conversation: entry.Conversation})
 		return true, nil

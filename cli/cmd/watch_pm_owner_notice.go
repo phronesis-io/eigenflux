@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/url"
 	"runtime"
+	"strconv"
 	"time"
 
 	"cli.eigenflux.ai/internal/dispatch"
@@ -94,6 +95,9 @@ func (w *accountWatch) deliverCodexPMOwnerNotice(ctx context.Context) error {
 		}
 		err := dispatch.CommitPMNotice(call, b, entry.ID)
 		claimed = err == nil
+		if claimed {
+			w.recordPMNoticeDiagnostic(entry.ID, "main_checkpointed", "")
+		}
 		return err
 	}
 	result, err := w.runPMMainNotice(call, b, codexPMNoticeApplication(b.Endpoint)+dispatch.PMOwnerNoticeMarker+string(data), commit)
@@ -105,6 +109,7 @@ func (w *accountWatch) deliverCodexPMOwnerNotice(ctx context.Context) error {
 	}
 	if errors.Is(err, dispatch.ErrMainNoticeBusy) {
 		// A busy main conversation defers before the first submission attempt.
+		w.recordPMNoticeDiagnostic(entry.ID, "main_deferred", "main_busy")
 		return dispatch.RetryCodexPMNotice(context.WithoutCancel(ctx), b, entry, true, time.Now(), claimed)
 	}
 	status := "unconfirmed"
@@ -113,7 +118,7 @@ func (w *accountWatch) deliverCodexPMOwnerNotice(ctx context.Context) error {
 	}
 	event := maintenance.NewEvent(entry.ID, "watch", "auto", "pm_owner_notice", status)
 	event.Source, event.Platform, event.FromVersion = "codex", runtime.GOOS, version
-	log := map[string]string{"status": status, "notice_id": entry.ID}
+	log := map[string]string{"status": status, "notice_id": entry.ID, "event_at": strconv.FormatInt(event.EventAt, 10)}
 	if status == "unconfirmed" {
 		cancel()
 		event.ReasonCategory, event.ErrorCode = dispatch.CodexPMNoticeFailure(err, claimed)
@@ -125,19 +130,28 @@ func (w *accountWatch) deliverCodexPMOwnerNotice(ctx context.Context) error {
 	}
 	confirmedMiss := event.ReasonCategory == "pre_submit" || errors.Is(err, dispatch.ErrMainNoticeNotSubmitted) ||
 		claimed && (event.PMReadback == "failed" || event.PMReadback == "no_final")
+	var stageErr error
 	if confirmedMiss {
 		if err := w.dispatchIdentityOK(); err != nil {
 			return err
 		}
-		if err := dispatch.StagePMDesktopFallback(context.WithoutCancel(ctx), b, entry); err != nil {
-			return err
+		stageErr = dispatch.StagePMDesktopFallback(context.WithoutCancel(ctx), b, entry)
+		w.recordPMNoticeDiagnostic(entry.ID, "fallback_selected", "main_missed")
+		if stageErr != nil {
+			w.recordPMNoticeDiagnostic(entry.ID, "fallback_stage_failed", pmFallbackWriteCode(stageErr))
 		}
+	} else if status == "unconfirmed" && event.PMReadback != "delivered" {
+		code := "recheck_inconclusive"
+		if event.PMReadback == "" {
+			code = "recheck_unavailable"
+		}
+		w.recordPMNoticeDiagnostic(entry.ID, "kept_silent", code)
 	}
 	if err := maintenance.Record(w.maintenanceScope(), event); err != nil {
 		w.emitWatchNotificationTelemetryFailure()
 	}
-	if err := w.emit("pm_owner_notice", log); err != nil {
-		return err
+	if err := w.emit("pm_owner_notice", log); err != nil || stageErr != nil {
+		return errors.Join(err, stageErr)
 	}
 	if confirmedMiss {
 		return w.flushPMDesktopFallback(ctx, b)

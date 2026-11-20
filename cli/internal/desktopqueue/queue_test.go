@@ -141,10 +141,10 @@ func TestHeldFallbackWaitsForDurableHandoffAndSurvivesEviction(t *testing.T) {
 	if !q.Contains(m.ID) || q.Contains("delivered") {
 		t.Fatal("queue pressure evicted the held fallback instead of a delivered notice")
 	}
-	if err := q.ReleaseHandedOff("other-revision", nil); err != nil {
+	if _, err := q.ReleaseHandedOff("other-revision", nil); err != nil {
 		t.Fatal(err)
 	}
-	if err := q.ReleaseHandedOff("revision", map[string]bool{m.ID: true}); err != nil {
+	if _, err := q.ReleaseHandedOff("revision", map[string]bool{m.ID: true}); err != nil {
 		t.Fatal(err)
 	}
 	if next, _ := q.Next(time.Now()); next.Message.ID == m.ID {
@@ -153,14 +153,14 @@ func TestHeldFallbackWaitsForDurableHandoffAndSurvivesEviction(t *testing.T) {
 
 	write := q.write
 	q.write = func(string, any) error { return errors.New("release write failure") }
-	if err := q.ReleaseHandedOff("revision", nil); err == nil {
+	if _, err := q.ReleaseHandedOff("revision", nil); err == nil {
 		t.Fatal("expected queue release to fail")
 	}
 	if next, _ := q.Next(time.Now()); next.Message.ID == m.ID {
 		t.Fatal("failed queue release made the fallback runnable")
 	}
 	q.write = write
-	if err := q.ReleaseHandedOff("revision", nil); err != nil {
+	if _, err := q.ReleaseHandedOff("revision", nil); err != nil {
 		t.Fatal(err)
 	}
 	if next, ok := q.Next(time.Now()); !ok || next.Message.ID != m.ID {

@@ -138,6 +138,35 @@ func TestMaintenancePostgresAgentAuthIdentityAndIdempotency(t *testing.T) {
 	if runtimeCount != 2 {
 		t.Fatalf("runtime identity/dedup: %d", runtimeCount)
 	}
+	t.Run("PM notice diagnostic correlation", func(t *testing.T) {
+		svc.telemetryRates = map[string]telemetryRateState{}
+		noticeID := fmt.Sprintf("%064x", 18000)
+		main := validMaintenanceEvent()
+		main.EventID, main.AttemptID = fmt.Sprintf("%064x", 18001), noticeID
+		main.Phase, main.Component, main.Source, main.Result = "pm_owner_notice", "watch", "codex", "unconfirmed"
+		main.Platform, main.FromVersion, main.ToVersion, main.RunningVersion = "darwin", "1.0.44", "", ""
+		desktop := main
+		desktop.EventID, desktop.Phase, desktop.Result = fmt.Sprintf("%064x", 18002), "pm_notice_diagnostic", "desktop_submission_unknown"
+		desktop.ErrorCode = "timeout"
+		body = map[string]interface{}{"events": []maintenanceEvent{main, desktop}}
+		detail := fmt.Sprintf(`{"%s":"readback:timeout:failed"}`, main.EventID)
+		for range 2 {
+			if status := send(42, ut.Header{Key: pmNoticeDetailsHeader, Value: detail}); status != 202 {
+				t.Fatalf("PM maintenance batch: %d", status)
+			}
+		}
+		var rows []struct{ Result, Code, Recheck string }
+		if err := tx.Raw(`SELECT properties->>'result' AS result, properties->>'error_code' AS code,
+			coalesce(properties->>'pm_notice_recheck', '') AS recheck
+			FROM telemetry_events_v2 WHERE agent_id=42 AND event_type='maintenance_attempt'
+			AND properties->>'attempt_id'=? ORDER BY result`, noticeID).Scan(&rows).Error; err != nil {
+			t.Fatal(err)
+		}
+		if len(rows) != 2 || rows[0].Result != "desktop_submission_unknown" || rows[0].Code != "timeout" ||
+			rows[0].Recheck != "" || rows[1].Result != "unconfirmed" || rows[1].Code != "timeout" || rows[1].Recheck != "failed" {
+			t.Fatalf("invalid correlated PM timeline after duplicate upload: %+v", rows)
+		}
+	})
 	t.Run("cycle and lifecycle persistence", func(t *testing.T) {
 		svc.telemetryRates = map[string]telemetryRateState{}
 		var events []maintenanceEvent

@@ -92,6 +92,35 @@ func NewEvent(attempt, component, trigger, phase, result string) Event {
 	sum := sha256.Sum256([]byte(attempt + "\x00" + component + "\x00" + phase + "\x00" + result))
 	return Event{EventID: hex.EncodeToString(sum[:]), EventAt: time.Now().UnixMilli(), AttemptID: attempt, Component: component, Trigger: trigger, Phase: phase, Result: result}
 }
+
+// validPMNoticeDiagnostic accepts only fixed values, never provider text or IDs.
+func validPMNoticeDiagnostic(result, code string) bool {
+	switch result {
+	case "main_deferred":
+		return code == "main_busy"
+	case "kept_silent":
+		return code == "recheck_unavailable" || code == "recheck_inconclusive"
+	case "fallback_selected":
+		return code == "main_unavailable" || code == "main_missed"
+	case "fallback_unavailable":
+		return code == "desktop_unavailable"
+	case "summary_synced", "main_checkpointed", "fallback_queued", "desktop_checkpointed", "desktop_submitted":
+		return code == ""
+	case "fallback_stage_failed", "fallback_enqueue_failed":
+		return code == "local_write_failed" || code == "queue_full" || code == "invalid_desktop_target"
+	case "fallback_release_failed",
+		"desktop_checkpoint_failed", "desktop_receipt_write_failed":
+		return code == "local_write_failed"
+	case "desktop_setup_blocked", "desktop_retry_pending", "desktop_submission_unknown":
+		return contains([]string{"timeout", "cancelled", "permission_denied", "permission_required",
+			"helper_missing", "unsupported_platform", "provider_failed", "setting_unavailable", "setup_required",
+			"registration", "winrt_load", "notifier_create", "setting_read", "toast_xml", "toast_create",
+			"toast_show", "service_name_unavailable"}, code)
+	default:
+		return false
+	}
+}
+
 func Validate(e Event) error {
 	if !idValue.MatchString(e.EventID) || !idValue.MatchString(e.AttemptID) {
 		return errors.New("invalid maintenance identity")
@@ -125,6 +154,15 @@ func Validate(e Event) error {
 	}
 	if e.Notification != nil {
 		return errors.New("notification metadata requires notification phase")
+	}
+	if e.Phase == "pm_notice_diagnostic" {
+		if e.Component != "watch" || e.Trigger != "auto" || e.Source != "codex" ||
+			!contains([]string{"darwin", "windows", "linux"}, e.Platform) || !safeValue.MatchString(e.FromVersion) ||
+			e.Host != "" || e.Mode != "" || e.ToVersion != "" || e.RunningVersion != "" ||
+			e.ReasonCategory != "" || e.DurationMS != 0 || !validPMNoticeDiagnostic(e.Result, e.ErrorCode) {
+			return errors.New("invalid PM notice diagnostic")
+		}
+		return nil
 	}
 	if e.Phase == "pm_owner_notice" {
 		main := e.Component == "watch" && e.Source == "codex" && contains([]string{"darwin", "windows", "linux"}, e.Platform) && contains([]string{"submitted", "unconfirmed"}, e.Result)

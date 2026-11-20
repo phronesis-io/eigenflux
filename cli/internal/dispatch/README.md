@@ -582,6 +582,9 @@ retries only proven rejections, and leaves uncertain submissions silent. A corre
 failed turn acknowledgement with a new run ID still goes through readback.
 The recheck and fallback never start or replay a turn. These events carry
 no message content, notification URL, thread ID or turn ID.
+The same notice ID links Watch and maintenance diagnostics for summary sync,
+main checkpoints, silence decisions, fallback queue outcomes and OS results.
+The diagnostic rows do not change the aggregate PM funnel.
 
 Watch writes each upload to a separate local file before completing the PM
 decision. An interrupted decision can replay both local writes using the same

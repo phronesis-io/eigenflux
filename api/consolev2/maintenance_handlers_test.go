@@ -157,3 +157,29 @@ func TestPMOwnerNoticeEnrichesOnlyValidUnconfirmedReceipts(t *testing.T) {
 		t.Fatal("successful initial receipt was enriched")
 	}
 }
+
+func TestPMNoticeDiagnosticValidation(t *testing.T) {
+	now := time.Now()
+	for _, tc := range []struct {
+		status, code string
+		valid        bool
+	}{
+		{"main_checkpointed", "", true},
+		{"kept_silent", "recheck_unavailable", true},
+		{"fallback_enqueue_failed", "queue_full", true},
+		{"desktop_setup_blocked", "permission_denied", true},
+		{"desktop_submission_unknown", "toast_show", true},
+		{"desktop_submitted", "", true},
+		{"desktop_submitted", "permission_denied", false},
+		{"desktop_submission_unknown", "raw provider detail", false},
+		{"desktop_visible", "", false},
+	} {
+		e := validMaintenanceEvent()
+		e.Phase, e.Component, e.Source = "pm_notice_diagnostic", "watch", "codex"
+		e.Platform, e.FromVersion, e.ToVersion, e.RunningVersion = "darwin", "1.0.44", "", ""
+		e.Result, e.ErrorCode = tc.status, tc.code
+		if err := validateMaintenanceEvent(e, now); (err == nil) != tc.valid {
+			t.Errorf("%s/%s: %v", tc.status, tc.code, err)
+		}
+	}
+}

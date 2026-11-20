@@ -270,3 +270,48 @@ func TestPMOwnerNoticeDetailsKeepLegacyWireAndExistingNoticeID(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestPMNoticeDiagnosticUploadKeepsReceiptOnOlderGateway(t *testing.T) {
+	id := maintenance.NewID()
+	receipt := maintenance.NewEvent(id, "watch", "auto", "pm_owner_notice", "unconfirmed")
+	receipt.Source, receipt.Platform = "codex", "darwin"
+	diagnostic := maintenance.NewEvent(id, "watch", "auto", "pm_notice_diagnostic", "kept_silent")
+	diagnostic.Source, diagnostic.Platform, diagnostic.ErrorCode = "codex", "darwin", "recheck_unavailable"
+	for _, oldGateway := range []bool{false, true} {
+		var calls atomic.Int32
+		api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			var batch struct{ Events []maintenance.Event }
+			call := calls.Add(1)
+			if err := json.NewDecoder(r.Body).Decode(&batch); err != nil || len(batch.Events) == 0 {
+				t.Errorf("missing wire batch: %+v / %v", batch, err)
+				return
+			}
+			if batch.Events[0].AttemptID != id || batch.Events[0].Phase != receipt.Phase {
+				t.Errorf("original receipt lost: %+v", batch.Events)
+			}
+			if call == 1 {
+				if len(batch.Events) != 2 || batch.Events[1] != diagnostic {
+					t.Errorf("missing same-ID diagnostic: %+v", batch.Events)
+				}
+				if oldGateway {
+					w.WriteHeader(http.StatusBadRequest)
+					_, _ = w.Write([]byte(`{"error":{"code":"INVALID_MAINTENANCE_EVENT","message":"uninstall metadata requires uninstall phase"}}`))
+					return
+				}
+			} else if len(batch.Events) != 1 {
+				t.Errorf("fallback must retain just the original receipt: %+v", batch.Events)
+			}
+			_, _ = w.Write([]byte(`{"code":0}`))
+		}))
+		c := &client.Client{BaseURL: api.URL, HTTPClient: api.Client()}
+		_, err := postMaintenanceEvents(c, []maintenance.Event{receipt, diagnostic})
+		api.Close()
+		want := int32(1)
+		if oldGateway {
+			want = 2
+		}
+		if err != nil || calls.Load() != want {
+			t.Errorf("oldGateway=%v: got %d calls, want %d, err=%v", oldGateway, calls.Load(), want, err)
+		}
+	}
+}

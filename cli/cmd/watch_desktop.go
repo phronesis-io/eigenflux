@@ -176,6 +176,11 @@ func (w *accountWatch) desktopLoop(ctx context.Context) error {
 			cancel()
 			ready = err == nil || errors.Is(err, desktopnotify.ErrPendingFirstNotification)
 			retrySetup = time.Now().Add(5 * time.Minute)
+			if !ready {
+				code := desktopnotify.SubmissionFailureCode(err)
+				id := w.desktop.FirstPendingID(pmOwnerDesktopID(w.scope, ""))
+				w.recordPMNoticeDiagnostic(w.pmNoticeIDForDesktop(id), "desktop_setup_blocked", code)
+			}
 			if err := w.emit("desktop_notification_status", desktopSetupStatus(err)); err != nil {
 				return err
 			}
@@ -226,13 +231,16 @@ func (w *accountWatch) desktopLoop(ctx context.Context) error {
 				}
 				stage := "prepare_failed"
 				pmFallback := strings.HasPrefix(entry.Message.ID, pmOwnerDesktopPrefix)
+				noticeID := w.pmNoticeIDForDesktop(entry.Message.ID)
 				uncertain := false
 				if err == nil {
 					if pmFallback {
 						if err := w.desktop.BeginFallbackSubmission(entry.Message.ID); err != nil {
 							cancel()
+							w.recordPMNoticeDiagnostic(noticeID, "desktop_checkpoint_failed", "local_write_failed")
 							return errors.Join(errWatchDispatchJournal, err)
 						}
+						w.recordPMNoticeDiagnostic(noticeID, "desktop_checkpointed", "")
 					}
 					err = w.desktopProvider.Show(call, message)
 					uncertain = pmFallback && err != nil && !desktopnotify.DefinitelyNotSubmitted(err)
@@ -246,14 +254,27 @@ func (w *accountWatch) desktopLoop(ctx context.Context) error {
 					return err
 				}
 				w.recordWatchNotification(entry, stage, err)
+				code := ""
+				if errors.Is(err, errDesktopServiceName) {
+					code = "service_name_unavailable"
+				} else if err != nil {
+					code = desktopnotify.SubmissionFailureCode(err)
+				}
+				if uncertain {
+					w.recordPMNoticeDiagnostic(noticeID, "desktop_submission_unknown", code)
+				} else if err == nil {
+					w.recordPMNoticeDiagnostic(noticeID, "desktop_submitted", "")
+				}
 				status := "submission_unknown"
 				if !uncertain {
 					if saveErr := w.desktop.Complete(entry.Message.ID, err == nil, time.Now()); saveErr != nil {
+						w.recordPMNoticeDiagnostic(noticeID, "desktop_receipt_write_failed", "local_write_failed")
 						return errors.Join(errWatchDispatchJournal, saveErr)
 					}
 					status = "submitted"
 					if err != nil {
 						status = "retry_pending"
+						w.recordPMNoticeDiagnostic(noticeID, "desktop_retry_pending", code)
 					}
 				}
 				data := map[string]string{"notification_id": entry.Message.ID, "status": status}

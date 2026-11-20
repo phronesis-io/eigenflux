@@ -147,6 +147,9 @@ func validateMaintenanceEvent(e maintenanceEvent, now time.Time) error {
 	if e.Notification != nil {
 		return fmt.Errorf("notification metadata requires notification phase")
 	}
+	if e.Phase == "pm_notice_diagnostic" {
+		return validatePMNoticeDiagnostic(e)
+	}
 	if e.Phase == "pm_owner_notice" {
 		main := e.Component == "watch" && e.Source == "codex" && maintenanceOneOf(e.Platform, "darwin", "windows", "linux") && maintenanceOneOf(e.Result, "submitted", "unconfirmed")
 		desktop := e.Component == "notifier" && maintenanceOneOf(e.Source, "watch", "heartbeat") && maintenanceOneOf(e.Platform, "darwin", "windows") && maintenanceOneOf(e.Result, "submitted", "disabled", "failed")

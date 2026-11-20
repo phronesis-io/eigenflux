@@ -57,33 +57,49 @@ func observeResult(action string, message Message, err error, start time.Time) O
 		digest := sha256.Sum256([]byte(message.ID))
 		e.NotificationIDHash = hex.EncodeToString(digest[:])
 	}
-	if err == nil {
-		return e
-	}
-	e.Result = "failed"
-	switch {
-	case errors.Is(err, ErrPendingFirstNotification):
-		e.Result, e.Code = "registered", "pending_first_notification"
-	case errors.Is(err, ErrPermission):
-		e.Result, e.Code = "disabled", "permission_denied"
-	case errors.Is(err, ErrPermissionRequired):
-		e.Code = "permission_required"
-	case errors.Is(err, ErrHelperMissing):
-		e.Code = "helper_missing"
-	case errors.Is(err, ErrUnsupported):
-		e.Code = "unsupported_platform"
-	case errors.Is(err, context.DeadlineExceeded):
-		e.Code = "timeout"
-	case errors.Is(err, context.Canceled):
-		e.Code = "cancelled"
-	case errors.Is(err, errWindowsSettingUnavailable):
-		e.Code = "setting_unavailable"
-	default:
-		e.Code = "provider_failed"
-		var helper *WindowsHelperError
-		if errors.As(err, &helper) {
-			e.Stage, e.HResult = helper.Stage, helper.HResult
-		}
+	if err != nil {
+		e.Result, e.Code, e.Stage, e.HResult = notificationFailure(err)
 	}
 	return e
+}
+
+// SubmissionFailureCode returns a fixed code for Watch routing diagnostics.
+func SubmissionFailureCode(err error) string {
+	_, code, stage, _ := notificationFailure(err)
+	switch stage {
+	case "registration", "winrt_load", "notifier_create", "setting_read", "toast_xml", "toast_create", "toast_show":
+		return stage
+	}
+	return code
+}
+
+func notificationFailure(err error) (result, code, stage, hresult string) {
+	result = "failed"
+	switch {
+	case errors.Is(err, ErrPendingFirstNotification):
+		return "registered", "pending_first_notification", "", ""
+	case errors.Is(err, ErrPermission):
+		return "disabled", "permission_denied", "", ""
+	case errors.Is(err, ErrPermissionRequired):
+		code = "permission_required"
+	case errors.Is(err, ErrHelperMissing):
+		code = "helper_missing"
+	case errors.Is(err, ErrUnsupported):
+		code = "unsupported_platform"
+	case errors.Is(err, context.DeadlineExceeded):
+		code = "timeout"
+	case errors.Is(err, context.Canceled):
+		code = "cancelled"
+	case errors.Is(err, errWindowsSettingUnavailable):
+		code = "setting_unavailable"
+	case errors.Is(err, errWindowsSetupRequired):
+		code = "setup_required"
+	default:
+		code = "provider_failed"
+		var helper *WindowsHelperError
+		if errors.As(err, &helper) {
+			stage, hresult = helper.Stage, helper.HResult
+		}
+	}
+	return result, code, stage, hresult
 }

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
+	"strings"
 	"sync"
 	"time"
 
@@ -14,6 +15,8 @@ import (
 )
 
 const maxEntries = 8192
+
+var ErrFull = errors.New("desktop_queue_full")
 
 type Entry struct {
 	HeldBy              string                         `json:"held_by,omitempty"`
@@ -110,7 +113,7 @@ func (q *Queue) enqueue(message desktopnotify.Message, trace *maintenance.WatchN
 			}
 		}
 		if len(entries) >= maxEntries {
-			return errors.New("desktop_queue_full")
+			return ErrFull
 		}
 	}
 	var frozen *maintenance.WatchNotification
@@ -123,11 +126,13 @@ func (q *Queue) enqueue(message desktopnotify.Message, trace *maintenance.WatchN
 }
 
 // ReleaseHandedOff also recovers a restart after source deletion but before
-// release. IDs in the durable source snapshot remain held.
-func (q *Queue) ReleaseHandedOff(revision string, pending map[string]bool) error {
+// release. IDs in the durable source snapshot remain held. Returns the
+// candidate IDs even when saving fails, so callers can log the failed release.
+func (q *Queue) ReleaseHandedOff(revision string, pending map[string]bool) ([]string, error) {
 	q.mu.Lock()
 	defer q.mu.Unlock()
 	var entries []Entry
+	var released []string
 	for i, entry := range q.state.Entries {
 		if entry.HeldBy == "" || entry.HeldBy != revision || pending[entry.Message.ID] {
 			continue
@@ -136,11 +141,24 @@ func (q *Queue) ReleaseHandedOff(revision string, pending map[string]bool) error
 			entries = append([]Entry(nil), q.state.Entries...)
 		}
 		entries[i].HeldBy, entries[i].Delivered = "", false
+		released = append(released, entry.Message.ID)
 	}
 	if entries == nil {
-		return nil
+		return nil, nil
 	}
-	return q.save(entries)
+	return released, q.save(entries)
+}
+
+// FirstPendingID checks the head of a notification class without touching retry state.
+func (q *Queue) FirstPendingID(prefix string) string {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	for _, entry := range q.state.Entries {
+		if !entry.Delivered && strings.HasPrefix(entry.Message.ID, prefix) {
+			return entry.Message.ID
+		}
+	}
+	return ""
 }
 
 // Contains also checks retained receipts for delivered notifications.

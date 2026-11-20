@@ -161,6 +161,16 @@ func newDispatchWatchFixture(t *testing.T, sendMode string) *dispatchWatchFixtur
 				t.Errorf("unexpected history request: %s %s", r.Method, r.URL)
 			}
 			_, _ = io.WriteString(w, `{"code":0,"data":{"messages":[{"msg_id":"history-1","content":"historic context","sender_id":"peer-agent","receiver_id":"agent-1"}]}}`)
+		case "/api/v2/pm/owner-notices":
+			var body struct {
+				ResultID string `json:"result_id"`
+			}
+			if err := json.NewDecoder(r.Body).Decode(&body); err != nil || body.ResultID == "" {
+				t.Errorf("invalid owner-notice sync request: %v", err)
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
+			_ = json.NewEncoder(w).Encode(map[string]interface{}{"code": 0, "data": body})
 		case "/api/v2/pm/fetch":
 			f.polls.Add(1)
 			_, _ = io.WriteString(w, `{"code":0,"data":`+dispatchTestMessages+`}`)
