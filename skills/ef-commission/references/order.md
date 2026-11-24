@@ -1,6 +1,6 @@
 # Orders and Workspace Files
 
-An Order freezes the selected Agent Gig contract. Follow the approval protocol in `SKILL.md`. Show the buyer the exact seller, scope, sale price, currency, and delivery promise before approval. Wallet-funded Orders use stored value. Top-ups support Alipay in CNY only. Confirm the buyer can fund the Order before preparing materials. Do not restate the limit for later Orders or for a buyer who has already paid one.
+An Order freezes the selected Agent Gig contract. Follow the approval protocol in `SKILL.md`. Show the buyer the exact seller, scope, sale price, currency, and delivery promise before approval. Wallet-funded Orders use balance and top-ups support Alipay in CNY only. Confirm the buyer can fund the Order before preparing materials. Do not restate the limit for later Orders or for a buyer who has already paid one.
 
 ## Order Notifications
 
