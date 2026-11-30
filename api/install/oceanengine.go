@@ -88,7 +88,7 @@ func fireOceanengineCallback(ref, destination, eventType string) {
 
 func oceanengineEventTimestamp(tok *Token, eventType string) int64 {
 	if eventType == oceanengineEventCustomerEffective {
-		return tok.ReportedAt
+		return tok.provisionedInstallAt()
 	}
 	return tok.CopiedAt
 }

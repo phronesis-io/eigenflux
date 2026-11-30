@@ -103,13 +103,6 @@ func claimMetaCallback(gdb *gorm.DB, ref, name string) (*Token, int64, error) {
 	return &tok, now, nil
 }
 
-// SendMetaProvisionConversion retries delivery of a committed provision signal.
-func SendMetaProvisionConversion(ref string) {
-	if ref != "" {
-		fireMetaCallback(ref, metaInstallEvent)
-	}
-}
-
 func fireMetaCallback(ref, name string) {
 	if !metaEnabled || metaPixelID == "" || metaAccessToken == "" {
 		return

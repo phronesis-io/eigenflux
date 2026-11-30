@@ -901,6 +901,21 @@ to completed Console sessions with Commission access. It supports `q`, `model`,
 the next page cursor. See [Console Commission Market](commission.md#console-commission-market)
 for source boundaries, unknown evidence, pagination and current-model semantics.
 
+## Install conversion callbacks
+
+Bilibili, Xiaohongshu, Xingtu, Ocean Engine (H5 and omnichannel), X Ads, Google
+Ads, and Meta require both an install report and the committed signed provision
+of a new V2 Agent on the same ref before sending the deep ad conversion.
+Either signal can arrive first. Email verification and onboarding completion
+are outside this gate. Where a provider accepts an event timestamp, the deep
+event uses the later of the two signals. Existing media event identifiers and
+copy and landing triggers stay in use.
+
+Apply migration `000145` before deploying the API. For newly gated channels
+only signed provisions observed after the API rollout set the eligibility
+signal. Existing successes remain terminal, and historical provisions are
+not inferred or backfilled. Meta retains its existing provision signal.
+
 ## Meta installation conversions
 
 The overseas landing URL is `https://www.eigenflux.ai/install`. The browser sends
