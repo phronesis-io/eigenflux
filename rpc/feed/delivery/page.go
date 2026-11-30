@@ -4,6 +4,7 @@ import (
 	"context"
 	"eigenflux_server/pkg/cache"
 	"eigenflux_server/pkg/cache/keys"
+	"eigenflux_server/pkg/logger"
 	"encoding/json"
 	"fmt"
 	"time"
@@ -64,11 +65,13 @@ func (s Service) ServePage(ctx context.Context, owner int64, action string, limi
 		}
 	} else {
 		state.Impression = lockToken
-		state.Execution, err = s.Executor.Execute(ctx, owner, discovery.Request{SourceKinds: []discovery.Kind{discovery.Broadcast}}, "legacy_prefetch", time.Now().UnixMilli())
+		state.Execution, err = s.Executor.Execute(discovery.WithRatingAgePageLimit(ctx, limit), owner, discovery.Request{SourceKinds: []discovery.Kind{discovery.Broadcast}}, "legacy_prefetch", time.Now().UnixMilli())
 		if err != nil {
 			return empty, false, err
 		}
 	}
+	shadow := state.Execution.RatingAgeShadow
+	state.Execution.RatingAgeShadow = nil // Refresh evidence never enters the page cache or exposure recorder.
 	selected := state.Execution
 	selected.Mode = discovery.Recommendation
 	selected.Candidates = nil
@@ -104,6 +107,10 @@ func (s Service) ServePage(ctx context.Context, owner int64, action string, limi
 	}
 	if err := cache.Redis(s.Redis).Write(ctx, pageKey, raw, 30*time.Minute).Err(); err != nil {
 		return empty, false, err
+	}
+	if action == "refresh" && shadow != nil {
+		shadow.DeliveredDCN = discovery.PositionAges(selected.Candidates[:min(10, len(selected.Candidates))], shadow.RequestTime)
+		logger.Ctx(ctx).Info("rating_age_shadow_v1", "shadow", shadow)
 	}
 	result := responseFor(selected, state.Impression)
 	result.HasMore = hasMore

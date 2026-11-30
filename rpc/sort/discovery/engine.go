@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"math/rand/v2"
 	"sort"
 	"strconv"
 	"strings"
@@ -41,13 +42,16 @@ type Engine struct {
 
 	// RatingNext is the challenger for the RatingNextBPS bucket of
 	// rating-ranked Agents.
-	RatingNext        LearnedRanker
-	RatingNextBPS     int
-	Feedback          *FeedbackClient
-	FeedbackBPS       int
-	PGCAuthors        PGCAuthors
-	FriendFeedEnabled bool
-	NeedRelativeBPS   int
+	RatingNext           LearnedRanker
+	RatingNextBPS        int
+	Feedback             *FeedbackClient
+	FeedbackBPS          int
+	RatingAgeShadowBPS   int
+	PairedRatingPolicies func(context.Context, []Candidate, Mode, int) ([]Candidate, []Candidate, error)
+	ObserveRatingAge     func(context.Context, RatingAgeShadow)
+	PGCAuthors           PGCAuthors
+	FriendFeedEnabled    bool
+	NeedRelativeBPS      int
 	// NeedMix reserves positions for equal-priority Needs in the relative attribution bucket; nil keeps global order.
 	NeedMix      *NeedMix
 	SourceLimits []SourceLimit
@@ -59,14 +63,15 @@ type Engine struct {
 	Policies     func(context.Context, []Candidate, Mode, int) ([]Candidate, error)
 }
 type Execution struct {
-	SourceLimits   []SourceLimit `json:"source_limits,omitempty"`
-	Mode           Mode          `json:"mode"`
-	Contexts       []Context     `json:"contexts"`
-	Candidates     []Candidate   `json:"candidates"`
-	Status         string        `json:"status"`
-	PartialReasons []string      `json:"partial_reasons,omitempty"`
-	FallbackReason string        `json:"fallback_reason,omitempty"`
-	Refill         *RefillReport `json:"refill,omitempty"`
+	RatingAgeShadow *RatingAgeShadow `json:"rating_age_shadow,omitempty"`
+	SourceLimits    []SourceLimit    `json:"source_limits,omitempty"`
+	Mode            Mode             `json:"mode"`
+	Contexts        []Context        `json:"contexts"`
+	Candidates      []Candidate      `json:"candidates"`
+	Status          string           `json:"status"`
+	PartialReasons  []string         `json:"partial_reasons,omitempty"`
+	FallbackReason  string           `json:"fallback_reason,omitempty"`
+	Refill          *RefillReport    `json:"refill,omitempty"`
 	// Experiments maps each running experiment to this Agent's arm.
 	Experiments     map[string]string `json:"experiments,omitempty"`
 	FeedbackOutcome string            `json:"feedback_outcome,omitempty"`
@@ -856,7 +861,37 @@ func (e *Engine) Execute(ctx context.Context, owner int64, r Request, mode Mode,
 		}
 	}
 	rating := &ratingRequest{}
+	sampled := e.RatingAgeShadowBPS > 0 && x.Experiments[feedbackExperiment] == "treatment" && e.PairedRatingPolicies != nil && e.ObserveRatingAge != nil && rand.IntN(10000) < e.RatingAgeShadowBPS
+	var ageShadow *RatingAgeShadow
+	pageLimit := 0
+	if sampled {
+		pageLimit = shadowPageLimit(ctx, r)
+		sampled = pageLimit > 0
+	}
+	if sampled {
+		defer func() {
+			if resultErr == nil && ageShadow != nil {
+				if r.Prefetch {
+					x.RatingAgeShadow = ageShadow
+				} else {
+					e.ObserveRatingAge(ctx, *ageShadow)
+				}
+			}
+		}()
+	}
+	mergeLimit := resultLimit
+	if mode == Recommendation && len(x.SourceLimits) > 0 {
+		mergeLimit = MaxSnapshotCandidates
+	}
+	merged := func(in []Candidate) []Candidate {
+		out := Merge(in, r.SourceKinds, mode, mergeLimit, attribution, e.NeedMix)
+		if mode == Recommendation && !r.Prefetch {
+			out, _ = SelectRecommendationPage(out, resultLimit, x.SourceLimits)
+		}
+		return out
+	}
 	selectCandidates := func(in []Candidate) ([]Candidate, error) {
+		ageShadow = nil // Only emit the final selected pool if refill retries selection.
 		if len(in) == 0 {
 			return []Candidate{}, nil
 		}
@@ -867,6 +902,21 @@ func (e *Engine) Execute(ctx context.Context, owner int64, r Request, mode Mode,
 				e.rankLearned(in, mode)
 			}
 		}
+		if sampled && fullyPaired(in) {
+			actual, lr, err := e.PairedRatingPolicies(ctx, in, mode, resultLimit)
+			if err != nil {
+				return nil, err
+			}
+			out := merged(actual)
+			lrPage, dcnPage := merged(lr), out
+			if r.Prefetch {
+				lrPage, _ = SelectRecommendationPage(lrPage, pageLimit, x.SourceLimits)
+				dcnPage, _ = SelectRecommendationPage(dcnPage, pageLimit, x.SourceLimits)
+			}
+			event := ratingAgeStages(in, lrPage, dcnPage, now, pageLimit)
+			ageShadow = &event
+			return out, nil
+		}
 		if e.Policies != nil {
 			var err error
 			in, err = e.Policies(ctx, in, mode, resultLimit)
@@ -874,15 +924,7 @@ func (e *Engine) Execute(ctx context.Context, owner int64, r Request, mode Mode,
 				return nil, err
 			}
 		}
-		mergeLimit := resultLimit
-		if mode == Recommendation && len(x.SourceLimits) > 0 {
-			mergeLimit = MaxSnapshotCandidates
-		}
-		out := Merge(in, r.SourceKinds, mode, mergeLimit, attribution, e.NeedMix)
-		if mode == Recommendation && !r.Prefetch {
-			out, _ = SelectRecommendationPage(out, resultLimit, x.SourceLimits)
-		}
-		return out, nil
+		return merged(in), nil
 	}
 	x.Candidates, err = selectCandidates(candidates)
 	if err != nil {

@@ -1,9 +1,11 @@
 package discovery
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -73,6 +75,28 @@ func TestFeedbackBatchRanksAndFallsBackAtomically(t *testing.T) {
 			t.Fatalf("incorrect model evidence: %+v", c)
 		}
 	}
+	original := ids(x)
+	var observed []RatingAgeShadow
+	e.RatingAgeShadowBPS = 10000
+	e.ObserveRatingAge = func(_ context.Context, event RatingAgeShadow) { observed = append(observed, event) }
+	e.PairedRatingPolicies = func(_ context.Context, in []Candidate, _ Mode, _ int) ([]Candidate, []Candidate, error) {
+		baseline := append([]Candidate(nil), in...)
+		for i := range baseline {
+			c := &baseline[i]
+			c.LR, c.Feedback = c.Feedback.Baseline, nil
+			c.FinalScore = c.RankingScore()
+		}
+		return in, baseline, nil
+	}
+	if got := ids(runProfile(t, e)); !slices.Equal(got, original) || calls.Load() != 2 || len(observed) != 1 {
+		t.Fatalf("shadow changed serving or called the scorer twice: %v", got)
+	}
+	// Legacy prefetch has its own internal limit. Only Feed knows the refresh
+	// size. Do not emit the direct Sort event as well as the Feed event.
+	prefetched, err := e.Execute(WithRatingAgePageLimit(context.Background(), 1), 1, Request{SourceKinds: []Kind{Broadcast}, Prefetch: true}, Recommendation, testNow)
+	if err != nil || prefetched.RatingAgeShadow == nil || prefetched.RatingAgeShadow.Limit != 1 || len(prefetched.RatingAgeShadow.Page.DCNv2) != 1 || len(observed) != 1 {
+		t.Fatalf("invalid prefetch handoff: %v %v", err, prefetched.RatingAgeShadow)
+	}
 	for _, bad := range []string{"short", "missing", "range", "day", "unavailable"} {
 		mode.Store(bad)
 		for _, c := range runProfile(t, e).Candidates {
@@ -80,6 +104,9 @@ func TestFeedbackBatchRanksAndFallsBackAtomically(t *testing.T) {
 				t.Fatalf("%s: mixed ranking", bad)
 			}
 		}
+	}
+	if len(observed) != 1 {
+		t.Fatal("shadow included unpaired fallback")
 	}
 }
 

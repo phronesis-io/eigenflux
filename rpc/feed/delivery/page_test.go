@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"strings"
 	"testing"
 
 	"eigenflux_server/pkg/replaylog"
@@ -228,5 +229,34 @@ func TestUserFriendLimitAcrossFrozenPages(t *testing.T) {
 	}
 	if e.calls != 1 {
 		t.Fatalf("prefetch called %d times", e.calls)
+	}
+}
+
+func TestRefreshShadowUsesDeliveredPositionsAndStaysOutOfPageState(t *testing.T) {
+	s, e, r := setup(t)
+	const now int64 = 10000
+	event := &discovery.RatingAgeShadow{RequestTime: now}
+	e.x.RatingAgeShadow = event
+	base := e.x.Candidates[0]
+	e.x.Candidates = nil
+	for i := int64(0); i < 3; i++ {
+		c := base
+		c.Document.Ref.ID = 1 + i
+		c.Document.FreshAt = now - 100*(1+i)
+		e.x.Candidates = append(e.x.Candidates, c)
+	}
+	ctx := context.Background()
+	page, _, err := s.ServePage(ctx, 1, "refresh", 1, func(_ context.Context, batch *discovery.Execution) error {
+		if batch.Candidates[0].Document.Ref.ID == 1 {
+			batch.Candidates = nil
+		}
+		return nil
+	})
+	if err != nil || len(page.Items) != 1 || len(event.DeliveredDCN) != 1 || *event.DeliveredDCN[0] != 200 {
+		t.Fatalf("unexpected delivered shadow: %v, %v", event, err)
+	}
+	raw, err := r.Get(ctx, "discovery:feed:1:page").Result()
+	if err != nil || strings.Contains(raw, "rating_age_shadow") {
+		t.Fatalf("shadow persisted: %v", err)
 	}
 }
