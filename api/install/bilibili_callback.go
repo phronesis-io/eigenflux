@@ -92,7 +92,7 @@ func reportBilibiliConversionWithRetry(trackID, eventType string, timestamp int6
 
 func bilibiliEventTimestamp(tok *Token, eventType string) int64 {
 	if eventType == bilibiliEventClueValid {
-		return tok.ReportedAt
+		return tok.provisionedInstallAt()
 	}
 	return tok.CopiedAt
 }

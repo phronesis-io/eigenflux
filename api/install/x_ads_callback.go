@@ -104,7 +104,11 @@ func fireXAdsCallback(ref string, funnel xAdsFunnelEvent) {
 		if !won || t.Twclid == "" {
 			return
 		}
-		code, err := reportXAdsConversion(t.Token, t.Twclid, t.ReportedAt, funnel.eventID, funnel.name)
+		at := t.ReportedAt
+		if funnel.codeCol == xAdsInstall.codeCol {
+			at = t.provisionedInstallAt()
+		}
+		code, err := reportXAdsConversion(t.Token, t.Twclid, at, funnel.eventID, funnel.name)
 		if err != nil {
 			logger.Default().Error("X Ads callback failed", "ref", ref, "event", funnel.name, "code", code, "err", err)
 		}
