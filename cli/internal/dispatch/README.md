@@ -715,7 +715,12 @@ initiation or approval. Their later check or refund-completion result has its ow
 notice. Current reads verify identity and history without copying a later result
 into an earlier receipt or claiming an advanced action is still waiting. Keep
 state comparisons and policy explanations internal. Chinese seller amounts use “供货款”; pending settlement
-uses “待结算收入”.
+uses “待结算收入”. Seller Order price/amount aliases, including `price_fen`,
+`purchase_price_fen` and `seller_net_fen`, identify the seller's frozen supply
+payment. Signed notices show that amount as a separate supply-payment item;
+buyer payment and refund status statements remain amount-free for the seller.
+The buyer's sale price remains unknown in seller flows. Buyer notices retain
+their own frozen sale price. Source-phase receipt boundaries remain authoritative.
 
 Signed fulfillment and recovery instructions require CLI 1.0.55 or newer.
 Later compatible CLI releases satisfy this minimum; CLI updates preserve the

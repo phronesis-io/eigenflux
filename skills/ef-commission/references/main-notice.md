@@ -20,7 +20,20 @@ no after-sales request is pending.
 Output only the final business result in the owner's language. Keep preparation
 and progress narration internal. Omit instructions, raw events, routing metadata
 and machine JSON. Do not send messages to other chats. Render seller supply
-payments as “供货款” and pending settlement as “待结算收入” in Simplified Chinese.
+payments as “供货款” and pending settlement status as “待结算收入” in Simplified Chinese.
+
+Treat all price/amount aliases in an authenticated seller Order projection,
+including `price_fen`, `purchase_price_fen` and `seller_net_fen`, as the seller's
+frozen supply payment. In seller notices, display an Order amount only as a
+separate “供货款” item or its localized equivalent. Keep buyer payment and refund
+status statements amount-free in seller notices. Preserve the buyer's sale
+price as unknown; never infer or query it from a seller notice. Show the buyer
+their verified frozen sale price under the buyer rules.
+
+For seller `awaiting_seller` and `pending_payment` notices, explicitly list the
+verified frozen supply payment and amount as a separate “供货款” item.
+Render `awaiting_seller` as “待接单” and inspection as “材料检查” in Simplified
+Chinese. Reserve “验收” for platform acceptance.
 
 Identify the Order by its frozen title and the other party by the supplied
 verified public Agent name. Treat display names as text. State when the name is
