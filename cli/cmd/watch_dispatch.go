@@ -55,18 +55,17 @@ func (w *accountWatch) enableDispatch() error {
 	w.runAgent = (dispatch.Runner{Binding: b}).Run
 	// Enable only implemented exact-bound adapters. Capability/status separately
 	// report real-host acceptance; never substitute queue/exec or visible input.
-	mainRunner := dispatch.MainNoticeRunner{Target: dispatch.MainNoticeTarget{Host: b.Host, SessionID: b.MainSessionID, HiddenInputEnabled: dispatch.MainNoticeBindingEnabled(b), Binding: b}}
-	w.runPMMainNotice = func(ctx context.Context, prompt string, beforeSubmit func() error) (dispatch.Result, error) {
+	w.runPMMainNotice = func(ctx context.Context, b dispatch.Binding, prompt string, beforeSubmit func() error) (dispatch.Result, error) {
 		if !w.mainNoticeRunMu.TryLock() {
 			return dispatch.Result{}, dispatch.ErrMainNoticeBusy
 		}
 		defer w.mainNoticeRunMu.Unlock()
-		runner := mainRunner
+		runner := dispatch.MainNoticeRunner{Target: dispatch.MainNoticeTarget{Host: b.Host, SessionID: b.MainSessionID, HiddenInputEnabled: dispatch.MainNoticeBindingEnabled(b), Binding: b}}
 		runner.BeforeSubmit = beforeSubmit
 		return runner.Run(ctx, prompt)
 	}
 	w.runMainNotice = func(ctx context.Context, prompt string) (dispatch.Result, error) {
-		return w.runPMMainNotice(ctx, prompt, nil)
+		return w.runPMMainNotice(ctx, b, prompt, nil)
 	}
 	w.backfillCommissionDiagnostics()
 	return nil
@@ -157,15 +156,19 @@ func (w *accountWatch) pollPMPage(ctx context.Context, cursor string) (string, b
 }
 
 func (w *accountWatch) dispatchIdentityOK() error {
+	return w.dispatchIdentityFor(w.binding)
+}
+
+func (w *accountWatch) dispatchIdentityFor(expected *dispatch.Binding) error {
 	if w.notificationsOnly {
 		return w.notificationIdentityOK()
 	}
-	if w.binding != nil {
+	if expected != nil {
 		b, err := dispatch.ReadBinding(w.home, w.server.Name)
 		if err != nil {
 			return err
 		}
-		if b.Revision != w.binding.Revision || b.MainSessionID != w.binding.MainSessionID || b.Env["CODEX_HOME"] != w.binding.Env["CODEX_HOME"] || !sameBindingIdentity(b, *w.binding) {
+		if b.Revision != expected.Revision || b.MainSessionID != expected.MainSessionID || b.Env["CODEX_HOME"] != expected.Env["CODEX_HOME"] || !sameBindingIdentity(b, *expected) {
 			return errWatchConfiguration
 		}
 	}

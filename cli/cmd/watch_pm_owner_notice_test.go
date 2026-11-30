@@ -28,7 +28,7 @@ func TestWatchPMOwnerNoticeRoutesByHost(t *testing.T) {
 				t.Fatal(err)
 			}
 			mainCalls := 0
-			w.runPMMainNotice = func(_ context.Context, prompt string, commit func() error) (dispatch.Result, error) {
+			w.runPMMainNotice = func(_ context.Context, _ dispatch.Binding, prompt string, commit func() error) (dispatch.Result, error) {
 				if err := commit(); err != nil {
 					return dispatch.Result{}, err
 				}
@@ -217,5 +217,37 @@ func TestWatchPMOwnerNoticeReopensCheckpointAfterOnlyReminderWasSaved(t *testing
 		return nil
 	}); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestPendingPMNoticeUsesCurrentInbox(t *testing.T) {
+	ctx := context.Background()
+	w := newDispatchWatchFixture(t, "").watch
+	w.binding.Host = "codex"
+	w.binding.MainSessionID = "old-inbox"
+	job := dispatchTestNext(t, w)
+	if err := dispatch.SavePMNotice(ctx, *w.binding, job, dispatch.PMOwnerNotice{Topic: "materials", Change: "ready", Summary: "Materials available"}); err != nil {
+		t.Fatal(err)
+	}
+	current := *w.binding
+	current.MainSessionID = "new-inbox"
+	if err := dispatch.WriteJSON(dispatch.BindingPath(w.home, w.server.Name), current); err != nil {
+		t.Fatal(err)
+	}
+	calls := 0
+	w.runPMMainNotice = func(_ context.Context, target dispatch.Binding, _ string, commit func() error) (dispatch.Result, error) {
+		calls++
+		if target.MainSessionID != current.MainSessionID {
+			t.Fatalf("used stale inbox %q", target.MainSessionID)
+		}
+		return dispatch.Result{SessionID: target.MainSessionID, RunID: "turn", Text: "delivered"}, commit()
+	}
+	for range 2 {
+		if err := w.deliverCodexPMOwnerNotice(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if calls != 1 {
+		t.Fatalf("expected one delivery, got %d", calls)
 	}
 }
