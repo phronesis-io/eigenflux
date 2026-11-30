@@ -77,8 +77,10 @@ func TestFeedbackBatchRanksAndFallsBackAtomically(t *testing.T) {
 	}
 	original := ids(x)
 
+	pairedCalls := 0
 	e.RatingAgeShadowBPS = 10000
 	e.PairedRatingPolicies = func(_ context.Context, in []Candidate, _ Mode, _ int) (PairedRatingResult, error) {
+		pairedCalls++
 		baseline := append([]Candidate(nil), in...)
 		for i := range baseline {
 			c := &baseline[i]
@@ -90,6 +92,11 @@ func TestFeedbackBatchRanksAndFallsBackAtomically(t *testing.T) {
 	paired := runProfile(t, e)
 	if got := ids(paired); !slices.Equal(got, original) || calls.Load() != 2 || paired.RatingAgeShadow == nil || paired.RatingAgeShadow.ContextRows != 1 || paired.RatingAgeShadow.AgentID != 1 {
 		t.Fatalf("shadow changed serving or called the scorer twice: %v", got)
+	}
+	beforeReplay := pairedCalls
+	replayed, err := e.ReplayContexts(context.Background(), 1, x.Contexts, []Kind{Broadcast}, 20, testNow)
+	if err != nil || !slices.Equal(ids(replayed), original) || pairedCalls != beforeReplay || replayed.RatingAgeShadow != nil {
+		t.Fatalf("replay ran a shadow policy or changed the page: pairs %d -> %d, ids %v, err %v", beforeReplay, pairedCalls, ids(replayed), err)
 	}
 	// Legacy prefetch has its own internal limit. Only Feed knows the refresh
 	// size. Both paths hand off the event to the component recording delivery.
