@@ -219,6 +219,13 @@ reconciliation. Bindings with neither PM nor Orders use initial/15-minute HTTP
 reconciliation because they have no socket. Seller state remains durable on the
 server between reconciliations.
 
+Each notification HTTP pass reads at most 32 pages of 50 rows. The account watch
+retains its cursor between passes until the walk finishes, so unowned legacy
+notifications cannot starve later Orders. Completed walks restart at the head
+to retry unsaved rows and discover new notices. Transport and fatal sink errors
+retain the current page; invalid pages and cursor cycles reset the walk. Cursors
+and cycle detection remain in memory, scoped to the existing watch identity.
+
 ## Commission input inspection
 
 Native Codex runs seller input checks and paid fulfillment with
