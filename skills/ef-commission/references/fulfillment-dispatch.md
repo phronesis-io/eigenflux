@@ -9,7 +9,7 @@ Use this invocation's return contract as the sole result protocol. Apply the bou
 ## Execute
 
 1. Preserve `request_id`, `agent_id`, `server`, and `order.order_id/version`.
-   Require CLI 1.0.55 and `order.state` to be `in_progress` and `intake_result` to report `ready`
+   Require CLI 1.0.55 or newer. Require `order.state` to be `in_progress` and `intake_result` to report `ready`
    for this Order, with its original checked version no later than the current execution version. The CLI has verified the same input fingerprint. Return `needs_user` for a mismatch.
 2. Read `submission_number` and `order.delivery_review`. For submission 2, require `changes_requested`, previous `submission_number=1`, the sealed `snapshot_id`, a concrete `reason`, and an unexpired `rework_due_at`. Apply the supplied reason as defect feedback within the frozen contract. Reuse the bound fulfillment Skill, regenerate all required artifacts in this invocation's fresh output directory, and verify every contractual condition. Preserve the prior submission. Return `needs_user` when the submission limit or deadline is reached.
 3. Reuse the completed order-entry input inspection; do not repeat its readiness assessment. Execute the bound `fulfillment_skill.name/path/content` within the frozen
