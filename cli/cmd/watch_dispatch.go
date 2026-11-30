@@ -65,7 +65,10 @@ func (w *accountWatch) enableDispatch() error {
 		return runner.Run(ctx, prompt)
 	}
 	w.runMainNotice = func(ctx context.Context, prompt string) (dispatch.Result, error) {
-		return w.runPMMainNotice(ctx, b, prompt, nil)
+		if err := w.dispatchIdentityFor(&b); err != nil {
+			return dispatch.Result{}, err
+		}
+		return w.runPMMainNotice(ctx, b, prompt, func() error { return w.dispatchIdentityFor(&b) })
 	}
 	w.backfillCommissionDiagnostics()
 	return nil
@@ -156,19 +159,26 @@ func (w *accountWatch) pollPMPage(ctx context.Context, cursor string) (string, b
 }
 
 func (w *accountWatch) dispatchIdentityOK() error {
-	return w.dispatchIdentityFor(w.binding)
+	return w.dispatchIdentityFor(nil)
 }
 
 func (w *accountWatch) dispatchIdentityFor(expected *dispatch.Binding) error {
 	if w.notificationsOnly {
 		return w.notificationIdentityOK()
 	}
-	if expected != nil {
+	if w.binding != nil {
 		b, err := dispatch.ReadBinding(w.home, w.server.Name)
 		if err != nil {
 			return err
 		}
-		if b.Revision != expected.Revision || b.MainSessionID != expected.MainSessionID || b.Env["CODEX_HOME"] != expected.Env["CODEX_HOME"] || !sameBindingIdentity(b, *expected) {
+		pinned := w.binding
+		if b.Host != pinned.Host || b.Mode != pinned.Mode || b.Revision != pinned.Revision || b.Env["CODEX_HOME"] != pinned.Env["CODEX_HOME"] || !sameBindingIdentity(b, *pinned) {
+			return errWatchConfiguration
+		}
+		if expected != nil && b.MainSessionID != expected.MainSessionID && b.Host == "codex" && b.Mode == "native" {
+			return dispatch.ErrMainNoticeBusy
+		}
+		if (b.Host != "codex" || b.Mode != "native") && b.MainSessionID != pinned.MainSessionID {
 			return errWatchConfiguration
 		}
 	}
