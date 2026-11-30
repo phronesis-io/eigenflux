@@ -705,6 +705,10 @@ CLI builds. Other moderation states retain desktop delivery. The signed notice
 verifies the active public revision and uses the same local event claim as
 interactive listing publication.
 
+Signed interactive and main-conversation Order guidance renders the legacy
+`awaiting_buyer_confirmation` state as an open after-sales period awaiting
+platform acceptance, using “售后期内，等待平台验收” in Simplified Chinese.
+
 The CLI records listing queue skips, durable enqueue, and main-conversation
 handoff separately from Order diagnostics. The listing Skill tags the existing
 publish command with the verified public revision on CLIs that support it.
