@@ -379,5 +379,16 @@
     "title": "Finalize broadcast feedback after Shanghai midnight",
     "description": "The newly mature delivery day is checked every minute. Seven final delivery days publish together; the exact-score attribution and 48-hour window are unchanged.",
     "pr": "https://github.com/phronesis-io/eigenflux/pull/594"
+  },
+  {
+    "id": "media-deep-conversion-provision-gate",
+    "kind": "behavior",
+    "deploy_scope": "full",
+    "dashboards": [
+      "user-growth"
+    ],
+    "title": "Deep media conversions require a new Agent",
+    "description": "Deep callbacks require an installation report and a newly provisioned Agent on the same Ref. Provisions for newly gated channels are observed from deployment onward. Historical callbacks are retained and are not replayed.",
+    "pr": "https://github.com/phronesis-io/eigenflux/pull/625"
   }
 ]
