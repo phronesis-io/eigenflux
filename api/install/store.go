@@ -104,11 +104,19 @@ func ClaimCallback(db *gorm.DB, ref, eventType string) (won bool, t *Token, err 
 	if err := db.Where("token = ?", ref).First(&loaded).Error; err != nil {
 		return false, nil, err
 	}
+	if eventType == EventInstall {
+		loaded.Cb102SentAt = now // Return the lease acquired by this attempt.
+	}
 	return true, &loaded, nil
 }
 
 // SetCallbackCode records the outcome of the eventType callback attempt for ref.
-func SetCallbackCode(db *gorm.DB, ref, eventType string, code int) error {
+func SetCallbackCode(db *gorm.DB, ref, eventType string, code int, claimedAt int64) error {
+	if eventType == EventInstall && code != 0 {
+		return db.Model(&Token{}).
+			Where("token = ? AND cb102_sent_at = ? AND cb102_code <> 0", ref, claimedAt).
+			Updates(map[string]any{"cb102_code": code, "cb102_sent_at": 0}).Error
+	}
 	codeCol, _ := callbackCols(eventType)
 	return db.Model(&Token{}).Where("token = ?", ref).Update(codeCol, code).Error
 }

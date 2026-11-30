@@ -110,3 +110,39 @@ func TestDeepConversionClaimsRequireInstallAndNewAgent(t *testing.T) {
 		})
 	}
 }
+
+func TestXHSInstallFailureReleasesOnlyCurrentLease(t *testing.T) {
+	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.AutoMigrate(&Token{}); err != nil {
+		t.Fatal(err)
+	}
+	ref := NewToken()
+	if err := CreateToken(db, &Token{Token: ref, ClickID: "click", ReportedAt: 1, ProvisionedAt: 2}); err != nil {
+		t.Fatal(err)
+	}
+	claim := func(want bool) *Token {
+		t.Helper()
+		won, tok, err := ClaimCallback(db, ref, EventInstall)
+		if err != nil || won != want {
+			t.Fatalf("claim = %v, want %v, err = %v", won, want, err)
+		}
+		return tok
+	}
+	record := func(code int, at int64) {
+		t.Helper()
+		if err := SetCallbackCode(db, ref, EventInstall, code, at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	first := claim(true)
+	record(-2, first.Cb102SentAt-1)
+	claim(false)
+	record(-2, first.Cb102SentAt)
+	retry := claim(true)
+	record(0, retry.Cb102SentAt)
+	record(-2, retry.Cb102SentAt)
+	claim(false)
+}
