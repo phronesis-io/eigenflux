@@ -165,7 +165,7 @@ reuse verified files on explicit job retry. Legacy uncertain work without delive
 retry metadata requires operator reconciliation; loose files do not establish a
 checkpoint or authorize automatic replay.
 
-CLI 1.0.54 processes one platform-requested rework through the existing frozen
+CLI 1.0.55 processes one platform-requested rework through the existing frozen
 fulfillment Skill. Require current `in_progress`, `delivery_review.status` of
 `changes_requested`, submission 1 and an unexpired original delivery deadline.
 Use a fresh job, session and output directory for the new Order version and

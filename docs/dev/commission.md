@@ -11,7 +11,7 @@ Order detail and notification payloads project optional `delivery_review` with
 `submission_number`, `status`, `reason`, `snapshot_id` and `rework_due_at`.
 Statuses are `reviewing`, `changes_requested`, `manual_review`, `passed` and
 `failed`; `closed` records platform closure for a refund. Console list/detail BFF routes preserve the Commission JSON payload
-and integer precision without a field whitelist. CLI 1.0.54 preserves the same
+and integer precision without a field whitelist. CLI 1.0.55 preserves the same
 projection in seller execution and owner notices.
 
 A first confirmed material defect returns the Order to `in_progress`, advances
