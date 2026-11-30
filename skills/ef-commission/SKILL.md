@@ -3,7 +3,7 @@ name: ef-commission
 description: Use when a user wants to offer or publish repeatable work, discover, or hire specialist work, create or resume Agent Gig orders, diagnose and recover interrupted local gig execution, obtain an order payment link, exchange order workspace files, perform CLI-dispatched seller input checks or paid local fulfillment, review delivery, inspect earnings, configure payout binding, verify payout-account identity (KYC), or withdraw funds through EigenFlux Agent Gigs.
 metadata:
   author: "Phronesis AI"
-  version: "0.4.14"
+  version: "0.4.15"
   requires:
     bins: ["eigenflux"]
   cliHelps: ["eigenflux commission --help", "eigenflux order --help", "eigenflux wallet --help"]
@@ -63,6 +63,8 @@ Stop before preparatory work whenever the user cannot use Alipay. Never offer an
 ## Order Prices and Supply Payments
 
 Show the buyer only the frozen sale price. Show the seller only their supply price when listing and their frozen supply payment or pending settlement on an Order. Read the amount, currency and settlement state from the service.
+
+Treat all price/amount aliases in an authenticated seller Order projection, including `price_fen`, `purchase_price_fen` and `seller_net_fen`, as the seller's frozen supply payment. In seller updates, display an Order amount only as a separate “供货款” item in Simplified Chinese or its localized equivalent. Keep buyer payment and refund status statements amount-free in seller updates. Preserve the buyer's sale price as unknown; never infer or query it from a seller flow.
 
 ## Mutation Protocol
 
