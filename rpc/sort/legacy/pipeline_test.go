@@ -200,3 +200,40 @@ func TestConfiguredDiscoveryBoostUsesActualScorer(t *testing.T) {
 		})
 	}
 }
+
+func TestPairedRatingPolicyMatchesBothServingPasses(t *testing.T) {
+	now := time.Unix(1795999999, 0)
+	classes := map[int64]string{1: "ugc", 2: "pgc", 3: "ugc", 4: "pgc"}
+	claims := map[int64]bool{1: true}
+	s := NewDiscoveryReplayPolicies(nil, "../../../configs/sort/rerank.yaml", now, classes, claims)
+	var live, base []discovery.Candidate
+	for i, kind := range []string{"demand", "info", "supply", "alert"} {
+		id := int64(i + 1)
+		c := discovery.Candidate{Document: discovery.Document{Ref: discovery.SourceRef{Type: discovery.Broadcast, ID: id}, ContentType: kind, SourceUpdatedAt: now.Add(-24 * time.Hour).UnixMilli(), Channels: []string{"new_ugc_recall"}},
+			Feedback: &discovery.FeedbackEvidence{Score: float64(i) - 1, Baseline: &discoverylr.Result{Probability: .98 - .3*float64(i), Contract: discoverylr.RatingContract}}}
+		c.FinalScore = c.RankingScore()
+		live = append(live, c)
+		base = append(base, lrCandidate(c))
+	}
+	pair, err := s.PairedRatingPolicies(context.Background(), live, discovery.Recommendation, 10)
+	require.NoError(t, err)
+	want, err := s.DiscoveryPolicies(context.Background(), live, discovery.Recommendation, 10)
+	require.NoError(t, err)
+	got, lr := pair.Serving, pair.Baseline
+	require.Equal(t, want, got)
+	wantLR, err := s.DiscoveryPolicies(context.Background(), base, discovery.Recommendation, 10)
+	require.NoError(t, err)
+	require.Equal(t, wantLR, lr)
+	require.Len(t, lr, 3)
+	require.ElementsMatch(t, live[:3], pair.Survivors, "over-age alert must be absent before either model chooses its top K")
+	require.NotEqual(t, got[0].Document.Ref.ID, lr[0].Document.Ref.ID)
+
+	// The same item can have different frozen evidence in another Need.
+	freshCopy := live[3]
+	freshCopy.Context.ID = 77
+	freshCopy.Document.SourceUpdatedAt = now.UnixMilli()
+	withCopy, err := s.PairedRatingPolicies(context.Background(), append(live, freshCopy), discovery.Recommendation, 10)
+	require.NoError(t, err)
+	require.ElementsMatch(t, append(append([]discovery.Candidate(nil), live[:3]...), freshCopy), withCopy.Survivors)
+
+}
