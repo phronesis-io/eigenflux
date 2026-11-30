@@ -214,7 +214,9 @@ func decodePendingCursor(value string) (*pendingCursor, error) {
 		return nil, err
 	}
 	var cursor pendingCursor
-	if err := json.Unmarshal(raw, &cursor); err != nil || cursor.CreatedAt <= 0 || cursor.NotificationID <= 0 || cursor.SourceType == "" {
+	// Friend responses use negative request IDs to separate them from requests.
+	if err := json.Unmarshal(raw, &cursor); err != nil || cursor.CreatedAt <= 0 || cursor.NotificationID == 0 || cursor.SourceType == "" ||
+		(cursor.NotificationID < 0 && cursor.SourceType != dal.SourceTypeFriendRequest) {
 		return nil, fmt.Errorf("invalid pending cursor")
 	}
 	return &cursor, nil
