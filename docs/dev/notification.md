@@ -120,6 +120,11 @@ schema; do not delete notification history to force a database downgrade.
 
 Pending-notification pagination errors from the Notification RPC return HTTP 400 (`INVALID_NOTIFICATION_PAGE`). Dependency failures remain HTTP 503 and emit `notification_pending_failed` with a bounded reason and upstream code; cursor and notification payloads are not logged.
 
+Pending cursors preserve signed friend-response IDs: `friend_request` source
+notifications use negative request IDs for accepted and rejected responses.
+Their cursors remain valid so older friendship notices cannot block later Order
+notifications. Zero IDs and negative IDs from other sources remain invalid.
+
 ### Pending endpoint incident verification
 
 Before attributing HTTP 503 to RPC timeouts, compare status-specific request latency and the authentication rejection logs. During the 2026-11-02 investigation, the preceding 24-hour 503 histogram placed all approximately 156 failures below 5 ms; the RPC timeout is 10 seconds. A read-only live control returned 200 without a cursor and 503 with a malformed cursor on the old gateway. This proves the invalid-pagination mapping defect, but aggregate latency alone does not identify every historical request. Keep genuine dependency errors visible and use the classified gateway logs after deployment to separate them.

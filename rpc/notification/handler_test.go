@@ -4,10 +4,12 @@ import (
 	"context"
 	"eigenflux_server/pkg/metrics"
 	"eigenflux_server/pkg/notificationpayload"
+	"eigenflux_server/rpc/pm/notifyutil"
 	"fmt"
 	dto "github.com/prometheus/client_model/go"
 	"strings"
 	"testing"
+	"time"
 
 	"eigenflux_server/kitex_gen/eigenflux/notification"
 	"eigenflux_server/rpc/notification/dal"
@@ -74,6 +76,49 @@ func TestPendingCursorRoundTrip(t *testing.T) {
 	cursor, err := decodePendingCursor(encodePendingCursor(item))
 	if err != nil || cursor.NotificationID != 9 || !pendingAfterCursor(&notification.PendingNotification{NotificationId: 10, SourceType: "commission_order", CreatedAt: 8}, *cursor) {
 		t.Fatalf("cursor=%#v err=%v", cursor, err)
+	}
+}
+
+func TestPendingCursorRejectsInvalidNotificationIDs(t *testing.T) {
+	for _, item := range []*notification.PendingNotification{
+		{NotificationId: 0, SourceType: dal.SourceTypeFriendRequest, CreatedAt: 8},
+		{NotificationId: -9, SourceType: dal.SourceTypeCommissionOrder, CreatedAt: 8},
+		{NotificationId: -9, SourceType: dal.SourceTypeMilestone, CreatedAt: 8},
+		{NotificationId: -9, SourceType: dal.SourceTypeSystem, CreatedAt: 8},
+		{NotificationId: -9, SourceType: dal.SourceTypeFriendRequest, CreatedAt: 0},
+	} {
+		if _, err := decodePendingCursor(encodePendingCursor(item)); err == nil {
+			t.Fatalf("invalid cursor accepted: %#v", item)
+		}
+	}
+}
+
+func TestFriendResponseCursorDoesNotBlockOrderNotifications(t *testing.T) {
+	for _, kind := range []string{"friend_accepted", "friend_rejected"} {
+		t.Run(kind, func(t *testing.T) {
+			service, database := notificationServiceFixture(t)
+			ctx := context.Background()
+			if err := notifyutil.WriteFriendResponseNotification(ctx, service.rdb, 42, 1, 2, "peer", "Peer", kind, ""); err != nil {
+				t.Fatal(err)
+			}
+			now := time.Now().Add(time.Minute).UnixMilli()
+			row := &dal.InboxNotification{NotificationID: 51, AgentID: 1, SourceType: dal.SourceTypeCommissionOrder, SourceID: 51,
+				DedupeKey: "order-after-friend", EventKind: "order.validation.processing_error.v1", OrderID: 7, OrderVersion: 1,
+				PayloadJSON: `{"order_id":"7"}`, OccurredAt: now, ReceivedAt: now, ExpiresAt: now + 1000}
+			if _, err := dal.InsertInboxNotification(ctx, database, row); err != nil {
+				t.Fatal(err)
+			}
+			limit := int32(1)
+			first, err := service.ListPending(ctx, &notification.ListPendingReq{AgentId: 1, Limit: &limit})
+			if err != nil || first.BaseResp.Code != 0 || len(first.Notifications) != 1 || first.Notifications[0].NotificationId != -42 || !first.GetHasMore() {
+				t.Fatalf("friend response page: %#v %v", first, err)
+			}
+			cursor := first.GetNextCursor()
+			next, err := service.ListPending(ctx, &notification.ListPendingReq{AgentId: 1, Limit: &limit, Cursor: &cursor})
+			if err != nil || next.BaseResp.Code != 0 || len(next.Notifications) != 1 || next.Notifications[0].NotificationId != 51 || next.GetHasMore() {
+				t.Fatalf("friend cursor blocked following Order notice: %#v %v", next, err)
+			}
+		})
 	}
 }
 
