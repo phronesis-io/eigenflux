@@ -21,7 +21,10 @@ current-thread and scheduler selectors exclusive to native Codex bindings.
 
 Report `main_notice_owner_ipc_unavailable` as an incomplete IPC connection or
 initialization. Include the probe diagnostic when present. State that owner
-discovery is pending. Require separate evidence before attributing the failure
+discovery is pending. State that the bound conversation has not been checked and
+that target matching and notification enablement are both unknown. Treat the
+false values in this early return as unchecked fields. Require separate
+evidence before attributing the failure
 to Desktop version incompatibility.
 
 Require CLI 1.0.2. Keep account identity, Agent Home, server and host-owned

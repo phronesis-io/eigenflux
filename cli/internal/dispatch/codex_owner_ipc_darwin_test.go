@@ -144,9 +144,14 @@ func TestMainNoticeProbeDarwinRefusedSocket(t *testing.T) {
 	if err := listener.Close(); err != nil {
 		t.Fatal(err)
 	}
+	binding.Host = "codex"
+	binding.Mode = "native"
 	binding.MainSessionID = "test-session"
+	if !MainNoticeBindingEnabled(binding) {
+		t.Fatal("expected an enabled binding")
+	}
 	probe := ProbeMainNotice(context.Background(), MainNoticeTarget{Host: "codex", SessionID: binding.MainSessionID, Binding: binding})
-	if probe.Code != "main_notice_owner_ipc_unavailable" || probe.Diagnostic != "connect_ECONNREFUSED" || probe.TransportAvailable || probe.TargetMatched {
+	if probe.Code != "main_notice_owner_ipc_unavailable" || probe.Diagnostic != "connect_ECONNREFUSED" || probe.TransportAvailable || probe.TargetMatched || probe.Enabled {
 		t.Fatalf("unexpected probe: %+v", probe)
 	}
 }
