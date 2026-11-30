@@ -75,6 +75,7 @@ func main() {
 
 	listenAddr := cfg.ListenAddr(cfg.WSPort)
 	h := server.Default(server.WithHostPorts(listenAddr))
+	h.GET("/ws/health", wsHandler.ServeHealth)
 	h.GET("/ws/pm", wsHandler.Serve)
 	h.GET("/api/v2/agent/events/ws", wsHandler.ServeAgentV2)
 
