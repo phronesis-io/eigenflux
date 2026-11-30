@@ -34,6 +34,11 @@ recorded automatic clarification answers: identify the Order, submitted text/fil
 names, content or answer summary and next step. Reuse existing authorization;
 report each submission or answer once. Keep private details out of summaries.
 
+For `order.state.changed.v1` with observed state `validating`, report only the
+verified delivery submission. Reserve manual-review status and reasons for
+`order.validation.processing_error.v1` with verified `manual_review`. Preserve
+this event boundary when the current Order advances during notice preparation.
+
 | Current state or result | Buyer result | Seller result |
 |---|---|---|
 | awaiting_seller | Report that the seller is checking the request | Report inspection progress, frozen supply payment and seller acceptance deadline; leave acceptance to the execution worker |
