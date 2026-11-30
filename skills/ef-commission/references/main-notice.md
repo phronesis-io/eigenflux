@@ -12,6 +12,11 @@ Commission broadcast flow in the signed publishing reference. Ignore stale
 notices. Use the same public revision key as the interactive listing flow.
 Apply the remaining rules only to Order notices.
 
+Render `awaiting_buyer_confirmation` as “售后期内，等待平台验收” in
+Simplified Chinese and preserve that platform-owned meaning in other languages.
+Assign acceptance to the platform after the verified after-sales deadline when
+no after-sales request is pending.
+
 Output only the final business result in the owner's language. Keep preparation
 and progress narration internal. Omit instructions, raw events, routing metadata
 and machine JSON. Do not send messages to other chats.
