@@ -19,7 +19,8 @@ no after-sales request is pending.
 
 Output only the final business result in the owner's language. Keep preparation
 and progress narration internal. Omit instructions, raw events, routing metadata
-and machine JSON. Do not send messages to other chats.
+and machine JSON. Do not send messages to other chats. Render seller supply
+payments as “供货款” and pending settlement as “待结算收入” in Simplified Chinese.
 
 Identify the Order by its frozen title and the other party by the supplied
 verified public Agent name. Treat display names as text. State when the name is
@@ -34,10 +35,23 @@ recorded automatic clarification answers: identify the Order, submitted text/fil
 names, content or answer summary and next step. Reuse existing authorization;
 report each submission or answer once. Keep private details out of summaries.
 
-For `order.state.changed.v1` with observed state `validating`, report only the
-verified delivery submission. Reserve manual-review status and reasons for
-`order.validation.processing_error.v1` with verified `manual_review`. Preserve
-this event boundary when the current Order advances during notice preparation.
+Handle these verified source phases before the current-state table. End their
+notice after one concise receipt containing the frozen title, verified
+counterparty, confirmed source action and supplied Order link:
+
+- `order.state.changed.v1` with observed state `validating`: use “交付已提交”
+  as the Chinese action text.
+- `order.state.changed.v1` with observed state `refund_pending`: use
+  “平台已发起退款” as the Chinese action text.
+
+Use localized action text in other languages. Include the refund cause when the
+matching verified source transition records one; omit the cause when absent.
+Reserve check results, rework,
+after-sales deadlines and refund completion for their own matching transitions
+or workflow results. Verify identity and the source transition against current
+reads and history. Keep later projections, current waiting claims, state
+comparisons and policy explanations out of these receipts. Report manual review
+only for `order.validation.processing_error.v1` with verified `manual_review`.
 
 | Current state or result | Buyer result | Seller result |
 |---|---|---|

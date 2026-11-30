@@ -709,6 +709,14 @@ Signed interactive and main-conversation Order guidance renders the legacy
 `awaiting_buyer_confirmation` state as an open after-sales period awaiting
 platform acceptance, using “售后期内，等待平台验收” in Simplified Chinese.
 
+Signed main notices preserve verified source transitions when current state
+advances: delivery submission reports submission, and refund initiation reports
+initiation or approval. Their later check or refund-completion result has its own
+notice. Current reads verify identity and history without copying a later result
+into an earlier receipt or claiming an advanced action is still waiting. Keep
+state comparisons and policy explanations internal. Chinese seller amounts use “供货款”; pending settlement
+uses “待结算收入”.
+
 Signed fulfillment and recovery instructions require CLI 1.0.55 or newer.
 Later compatible CLI releases satisfy this minimum; CLI updates preserve the
 frozen Order contract.
