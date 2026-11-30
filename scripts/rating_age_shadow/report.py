@@ -74,6 +74,7 @@ def main(lines):
                 e["lr_version"],
                 e["dcn_version"],
                 record.get("service", ""),
+                "refresh" if e.get("delivered_dcn_age_ms") is not None else "recommendation",
                 e["page_limit"],
             ].append(e)
     if not groups:
@@ -83,10 +84,11 @@ def main(lines):
             "lr": lr,
             "dcn": dcn,
             "service": service,
+            "entry": entry,
             "page_limit": limit,
             "top_k": summarize(events),
         }
-        for (lr, dcn, service, limit), events in sorted(groups.items())
+        for (lr, dcn, service, entry, limit), events in sorted(groups.items())
     ]
 
 

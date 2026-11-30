@@ -47,8 +47,7 @@ type Engine struct {
 	Feedback             *FeedbackClient
 	FeedbackBPS          int
 	RatingAgeShadowBPS   int
-	PairedRatingPolicies func(context.Context, []Candidate, Mode, int) ([]Candidate, []Candidate, error)
-	ObserveRatingAge     func(context.Context, RatingAgeShadow)
+	PairedRatingPolicies func(context.Context, []Candidate, Mode, int) (PairedRatingResult, error)
 	PGCAuthors           PGCAuthors
 	FriendFeedEnabled    bool
 	NeedRelativeBPS      int
@@ -861,7 +860,7 @@ func (e *Engine) Execute(ctx context.Context, owner int64, r Request, mode Mode,
 		}
 	}
 	rating := &ratingRequest{}
-	sampled := e.RatingAgeShadowBPS > 0 && x.Experiments[feedbackExperiment] == "treatment" && e.PairedRatingPolicies != nil && e.ObserveRatingAge != nil && rand.IntN(10000) < e.RatingAgeShadowBPS
+	sampled := e.RatingAgeShadowBPS > 0 && x.Experiments[feedbackExperiment] == "treatment" && e.PairedRatingPolicies != nil && rand.IntN(10000) < e.RatingAgeShadowBPS
 	var ageShadow *RatingAgeShadow
 	pageLimit := 0
 	if sampled {
@@ -871,11 +870,7 @@ func (e *Engine) Execute(ctx context.Context, owner int64, r Request, mode Mode,
 	if sampled {
 		defer func() {
 			if resultErr == nil && ageShadow != nil {
-				if r.Prefetch {
-					x.RatingAgeShadow = ageShadow
-				} else {
-					e.ObserveRatingAge(ctx, *ageShadow)
-				}
+				x.RatingAgeShadow = ageShadow
 			}
 		}()
 	}
@@ -903,17 +898,20 @@ func (e *Engine) Execute(ctx context.Context, owner int64, r Request, mode Mode,
 			}
 		}
 		if sampled && fullyPaired(in) {
-			actual, lr, err := e.PairedRatingPolicies(ctx, in, mode, resultLimit)
+			pair, err := e.PairedRatingPolicies(ctx, in, mode, resultLimit)
 			if err != nil {
 				return nil, err
 			}
-			out := merged(actual)
-			lrPage, dcnPage := merged(lr), out
+			out := merged(pair.Serving)
+			lrPage, dcnPage := merged(pair.Baseline), out
 			if r.Prefetch {
 				lrPage, _ = SelectRecommendationPage(lrPage, pageLimit, x.SourceLimits)
 				dcnPage, _ = SelectRecommendationPage(dcnPage, pageLimit, x.SourceLimits)
 			}
-			event := ratingAgeStages(in, lrPage, dcnPage, now, pageLimit)
+			event := ratingAgeStages(pair.Survivors, lrPage, dcnPage, now, pageLimit)
+			event.AgentID = owner
+			event.LRVersion = in[0].Feedback.Baseline.ModelVersion
+			event.DCNVersion = in[0].Feedback.ModelVersion
 			ageShadow = &event
 			return out, nil
 		}

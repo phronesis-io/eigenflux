@@ -38,6 +38,8 @@ type AgeRanks struct {
 }
 
 type RatingAgeShadow struct {
+	AgentID      int64    `json:"agent_id,string"`
+	ImpressionID string   `json:"impression_id,omitempty"`
 	DeliveredDCN []*int64 `json:"delivered_dcn_age_ms"`
 	RequestTime  int64    `json:"request_time_ms"`
 	Limit        int      `json:"page_limit"`
@@ -47,6 +49,12 @@ type RatingAgeShadow struct {
 	DCNVersion   string   `json:"dcn_version"`
 	Model        AgeRanks `json:"model"`
 	Page         AgeRanks `json:"sort_page"`
+}
+
+// PairedRatingResult keeps the raw context/item rows accepted by pre-rank
+// policies even when post-rank policies change their score or position.
+type PairedRatingResult struct {
+	Serving, Baseline, Survivors []Candidate
 }
 
 func fullyPaired(in []Candidate) bool {
@@ -97,7 +105,6 @@ func ratingAgeStages(in, lrPage, dcnPage []Candidate, now int64, limit int) Rati
 	lr, unique := raw(true)
 	dcn, _ := raw(false)
 	return RatingAgeShadow{RequestTime: now, Limit: limit, ContextRows: len(in), UniqueItems: unique,
-		LRVersion: in[0].Feedback.Baseline.ModelVersion, DCNVersion: in[0].Feedback.ModelVersion,
 		Model: ageRanks(lr, dcn, now), Page: ageRanks(lrPage[:min(k, len(lrPage))], dcnPage[:min(k, len(dcnPage))], now)}
 }
 

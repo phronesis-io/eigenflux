@@ -188,11 +188,17 @@ its own injection candidates and runs normal cross-Need merge, deduplication
 and page source ceilings. The second pass is in-memory. Only the serving
 selection reaches delivery. Sampled requests incur additional sorting CPU.
 
-One JSON log with message `rating_age_shadow_v1` contains ordered ages (ms) for
+Feed emits one JSON log per sampled delivery. The message `rating_age_shadow_v1` carries ordered ages (ms) for
 up to ten positions in each arm. `model` uses the best raw score per item across
-contexts, breaking ties by item ID. `sort_page` uses the actual page limit
-after policies and merge. Top-3 and Top-10 overlap counts, full eligible row
-and unique item counts, versions and request clock accompany both stages.
+contexts among the rows that survived the actual pre-rank freshness policy,
+breaking ties by item ID. Boost and injection have not yet changed these scores. `sort_page` uses the actual page limit
+after policies and merge. Top-3 and Top-10 overlap counts, post-freshness context/item row
+and distinct item counts, versions and request clock accompany both stages.
+The string fields `agent_id` (authenticated Sort owner) and `impression_id`
+(assigned by Feed at delivery) match the exposure keys. Resample by agent
+for clustered intervals and join on both keys for request-level actions.
+Legacy follow-up pages share the refresh impression, so restrict exposure
+positions and action clocks to the analyzed page when attributing actions.
 Missing or future timestamps retain a null slot. For legacy refresh, Feed
 supplies the real page size via RPC metadata and adds actual treatment ages
 after detail hydration. The LR page is a Sort counterfactual. Cached load_more
@@ -204,7 +210,7 @@ Deploy Sort and Feed before sampling legacy refresh. Optional sampling changes
 neither scorer assignment nor feature/model configuration. Export JSON logs
 from one fixed window and run
 `python3 scripts/rating_age_shadow/report.py < window.jsonl`. The report splits
-by model versions, service and page limit. Compare the two pooled age medians
+by model versions, service, delivery entry and page limit. Compare the two pooled age medians
 to the exposure-weighted guardrail. The paired gap uses per-request mean ages,
 requiring matching arm lengths and known positions at each stage. Its change
 from model to page measures the combined effect of downstream policies and

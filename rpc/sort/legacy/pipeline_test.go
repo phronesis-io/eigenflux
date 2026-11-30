@@ -215,14 +215,25 @@ func TestPairedRatingPolicyMatchesBothServingPasses(t *testing.T) {
 		live = append(live, c)
 		base = append(base, lrCandidate(c))
 	}
-	got, lr, err := s.PairedRatingPolicies(context.Background(), live, discovery.Recommendation, 10)
+	pair, err := s.PairedRatingPolicies(context.Background(), live, discovery.Recommendation, 10)
 	require.NoError(t, err)
 	want, err := s.DiscoveryPolicies(context.Background(), live, discovery.Recommendation, 10)
 	require.NoError(t, err)
+	got, lr := pair.Serving, pair.Baseline
 	require.Equal(t, want, got)
 	wantLR, err := s.DiscoveryPolicies(context.Background(), base, discovery.Recommendation, 10)
 	require.NoError(t, err)
 	require.Equal(t, wantLR, lr)
 	require.Len(t, lr, 3)
+	require.ElementsMatch(t, live[:3], pair.Survivors, "over-age alert must be absent before either model chooses its top K")
 	require.NotEqual(t, got[0].Document.Ref.ID, lr[0].Document.Ref.ID)
+
+	// The same item can have different frozen evidence in another Need.
+	freshCopy := live[3]
+	freshCopy.Context.ID = 77
+	freshCopy.Document.SourceUpdatedAt = now.UnixMilli()
+	withCopy, err := s.PairedRatingPolicies(context.Background(), append(live, freshCopy), discovery.Recommendation, 10)
+	require.NoError(t, err)
+	require.ElementsMatch(t, append(append([]discovery.Candidate(nil), live[:3]...), freshCopy), withCopy.Survivors)
+
 }

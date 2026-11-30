@@ -17,17 +17,17 @@ import (
 // Existing broadcast policies apply only within one context and source kind,
 // after hard constraints and the independent relevance/score gates.
 func (s *Service) DiscoveryPolicies(ctx context.Context, in []discovery.Candidate, mode discovery.Mode, limit int) ([]discovery.Candidate, error) {
-	actual, _, err := s.discoveryPolicies(ctx, in, mode, false)
-	return actual, err
+	result, err := s.discoveryPolicies(ctx, in, mode, false)
+	return result.Serving, err
 }
 
 // PairedRatingPolicies also applies the LR baseline's policy to the same
 // freshness survivors, source classes and claim reads as the serving arm.
-func (s *Service) PairedRatingPolicies(ctx context.Context, in []discovery.Candidate, mode discovery.Mode, limit int) ([]discovery.Candidate, []discovery.Candidate, error) {
+func (s *Service) PairedRatingPolicies(ctx context.Context, in []discovery.Candidate, mode discovery.Mode, limit int) (discovery.PairedRatingResult, error) {
 	return s.discoveryPolicies(ctx, in, mode, true)
 }
 
-func (s *Service) discoveryPolicies(ctx context.Context, in []discovery.Candidate, mode discovery.Mode, paired bool) ([]discovery.Candidate, []discovery.Candidate, error) {
+func (s *Service) discoveryPolicies(ctx context.Context, in []discovery.Candidate, mode discovery.Mode, paired bool) (discovery.PairedRatingResult, error) {
 	buckets := map[string][]discovery.Candidate{}
 	order := []string{}
 	for _, c := range in {
@@ -38,12 +38,13 @@ func (s *Service) discoveryPolicies(ctx context.Context, in []discovery.Candidat
 		buckets[k] = append(buckets[k], c)
 	}
 	out := []discovery.Candidate{}
-	var baseline []discovery.Candidate
+	var baseline, survivors []discovery.Candidate
 	for _, key := range order {
 		pool := buckets[key]
 		if pool[0].Document.Ref.Type != discovery.Broadcast || s.itemRerankPolicies == nil {
 			out = append(out, pool...)
 			if paired {
+				survivors = append(survivors, pool...)
 				for _, c := range pool {
 					baseline = append(baseline, lrCandidate(c))
 				}
@@ -84,6 +85,7 @@ func (s *Service) discoveryPolicies(ctx context.Context, in []discovery.Candidat
 			// Pre-rank freshness is score-independent. Copy only survivors
 			// and restore the baseline tie order before boost and injection.
 			for _, c := range cs {
+				survivors = append(survivors, byID[c.ID()])
 				src := c.Source().(itemRerankSource)
 				src.feedbackDCN = false
 				lrPool = append(lrPool, rank.NewCandidate(c.ID(), c.Type(), byID[c.ID()].Feedback.Baseline.Probability, c.Features(), src))
@@ -142,16 +144,16 @@ func (s *Service) discoveryPolicies(ctx context.Context, in []discovery.Candidat
 		var err error
 		out, err = finish(cs, out, false)
 		if err != nil {
-			return nil, nil, err
+			return discovery.PairedRatingResult{}, err
 		}
 		if paired {
 			baseline, err = finish(lrPool, baseline, true)
 			if err != nil {
-				return nil, nil, err
+				return discovery.PairedRatingResult{}, err
 			}
 		}
 	}
-	return out, baseline, nil
+	return discovery.PairedRatingResult{Serving: out, Baseline: baseline, Survivors: survivors}, nil
 }
 
 func lrCandidate(c discovery.Candidate) discovery.Candidate {

@@ -27,6 +27,11 @@ func TestRatingAgeStagesCompareFullPoolAndPreserveUnknownSlots(t *testing.T) {
 	require.EqualValues(t, now-1, *event.Model.DCNv2[0])
 	require.Nil(t, event.Page.LR[1])
 	require.Equal(t, 1, event.Page.Overlap3)
+	empty := ratingAgeStages(nil, nil, nil, now, 2)
+	require.Zero(t, empty.ContextRows)
+	require.Zero(t, empty.UniqueItems)
+	require.Empty(t, empty.Model.DCNv2)
+	require.Empty(t, empty.Model.LR)
 	require.True(t, fullyPaired(pool))
 	pool[1].Feedback = nil
 	require.False(t, fullyPaired(pool))

@@ -235,7 +235,7 @@ func TestUserFriendLimitAcrossFrozenPages(t *testing.T) {
 func TestRefreshShadowUsesDeliveredPositionsAndStaysOutOfPageState(t *testing.T) {
 	s, e, r := setup(t)
 	const now int64 = 10000
-	event := &discovery.RatingAgeShadow{RequestTime: now}
+	event := &discovery.RatingAgeShadow{AgentID: 1, RequestTime: now}
 	e.x.RatingAgeShadow = event
 	base := e.x.Candidates[0]
 	e.x.Candidates = nil
@@ -252,7 +252,7 @@ func TestRefreshShadowUsesDeliveredPositionsAndStaysOutOfPageState(t *testing.T)
 		}
 		return nil
 	})
-	if err != nil || len(page.Items) != 1 || len(event.DeliveredDCN) != 1 || *event.DeliveredDCN[0] != 200 {
+	if err != nil || len(page.Items) != 1 || event.ImpressionID == "" || event.ImpressionID != page.ImpressionID || len(event.DeliveredDCN) != 1 || *event.DeliveredDCN[0] != 200 {
 		t.Fatalf("unexpected delivered shadow: %v, %v", event, err)
 	}
 	raw, err := r.Get(ctx, "discovery:feed:1:page").Result()

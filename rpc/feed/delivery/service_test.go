@@ -317,3 +317,36 @@ func TestSampleRecordsExperimentArms(t *testing.T) {
 		t.Fatal("experiment arms not recorded", got)
 	}
 }
+
+func TestRecommendationShadowJoinsRecordedExposureOnce(t *testing.T) {
+	s, e, r := setup(t)
+	ctx := context.Background()
+	const owner int64 = 9007199254740993
+	e.x.RatingAgeShadow = &discovery.RatingAgeShadow{AgentID: owner}
+	request := discovery.Request{SourceKinds: []discovery.Kind{discovery.Broadcast}}
+	response, err := s.Serve(ctx, owner, request, discovery.Recommendation, "repeat")
+	if err != nil {
+		t.Fatal(err)
+	}
+	retry, err := s.Serve(ctx, owner, request, discovery.Recommendation, "repeat")
+	if err != nil || retry.ImpressionID != response.ImpressionID || e.calls != 1 {
+		t.Fatal(err, retry, e.calls)
+	}
+	b, err := json.Marshal(e.x.RatingAgeShadow)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var logged map[string]any
+	if err = json.Unmarshal(b, &logged); err != nil {
+		t.Fatal(err)
+	}
+	await(t, func() bool { return r.XLen(ctx, replaylog.StreamName).Val() == 1 })
+	rows, err := r.XRange(ctx, replaylog.StreamName, "-", "+").Result()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if logged["agent_id"] != "9007199254740993" || logged["agent_id"] != rows[0].Values["agent_id"] ||
+		logged["impression_id"] != response.ImpressionID || logged["impression_id"] != rows[0].Values["impression_id"] {
+		t.Fatal("shadow did not match delivery identity", logged, response.ImpressionID)
+	}
+}

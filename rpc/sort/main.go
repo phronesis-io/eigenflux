@@ -19,7 +19,6 @@ import (
 	"eigenflux_server/pkg/mq"
 	"eigenflux_server/pkg/rpcx"
 	"eigenflux_server/pkg/telemetry"
-	"eigenflux_server/rpc/sort/discovery"
 )
 
 func main() {
@@ -69,9 +68,6 @@ func main() {
 	defer closeDiscovery()
 	if discoveryService != nil && cfg.DiscoveryRatingAgeShadowBPS > 0 {
 		discoveryService.Engine.PairedRatingPolicies = legacyService.PairedRatingPolicies
-		discoveryService.Engine.ObserveRatingAge = func(ctx context.Context, event discovery.RatingAgeShadow) {
-			logger.Ctx(ctx).Info("rating_age_shadow_v1", "shadow", event)
-		}
 	}
 	r, err := etcd.NewEtcdRegistry([]string{cfg.EtcdAddr})
 	if err != nil {

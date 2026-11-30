@@ -76,37 +76,38 @@ func TestFeedbackBatchRanksAndFallsBackAtomically(t *testing.T) {
 		}
 	}
 	original := ids(x)
-	var observed []RatingAgeShadow
+
 	e.RatingAgeShadowBPS = 10000
-	e.ObserveRatingAge = func(_ context.Context, event RatingAgeShadow) { observed = append(observed, event) }
-	e.PairedRatingPolicies = func(_ context.Context, in []Candidate, _ Mode, _ int) ([]Candidate, []Candidate, error) {
+	e.PairedRatingPolicies = func(_ context.Context, in []Candidate, _ Mode, _ int) (PairedRatingResult, error) {
 		baseline := append([]Candidate(nil), in...)
 		for i := range baseline {
 			c := &baseline[i]
 			c.LR, c.Feedback = c.Feedback.Baseline, nil
 			c.FinalScore = c.RankingScore()
 		}
-		return in, baseline, nil
+		return PairedRatingResult{Serving: in, Baseline: baseline, Survivors: in[:1]}, nil
 	}
-	if got := ids(runProfile(t, e)); !slices.Equal(got, original) || calls.Load() != 2 || len(observed) != 1 {
+	paired := runProfile(t, e)
+	if got := ids(paired); !slices.Equal(got, original) || calls.Load() != 2 || paired.RatingAgeShadow == nil || paired.RatingAgeShadow.ContextRows != 1 || paired.RatingAgeShadow.AgentID != 1 {
 		t.Fatalf("shadow changed serving or called the scorer twice: %v", got)
 	}
 	// Legacy prefetch has its own internal limit. Only Feed knows the refresh
-	// size. Do not emit the direct Sort event as well as the Feed event.
+	// size. Both paths hand off the event to the component recording delivery.
 	prefetched, err := e.Execute(WithRatingAgePageLimit(context.Background(), 1), 1, Request{SourceKinds: []Kind{Broadcast}, Prefetch: true}, Recommendation, testNow)
-	if err != nil || prefetched.RatingAgeShadow == nil || prefetched.RatingAgeShadow.Limit != 1 || len(prefetched.RatingAgeShadow.Page.DCNv2) != 1 || len(observed) != 1 {
+	if err != nil || prefetched.RatingAgeShadow == nil || prefetched.RatingAgeShadow.Limit != 1 || len(prefetched.RatingAgeShadow.Page.DCNv2) != 1 || prefetched.RatingAgeShadow.AgentID != 1 {
 		t.Fatalf("invalid prefetch handoff: %v %v", err, prefetched.RatingAgeShadow)
 	}
 	for _, bad := range []string{"short", "missing", "range", "day", "unavailable"} {
 		mode.Store(bad)
-		for _, c := range runProfile(t, e).Candidates {
+		fallback := runProfile(t, e)
+		if fallback.RatingAgeShadow != nil {
+			t.Fatal("shadow included unpaired fallback")
+		}
+		for _, c := range fallback.Candidates {
 			if c.Feedback != nil || c.LR == nil || c.LR.Contract != discoverylr.RatingV2Contract {
 				t.Fatalf("%s: mixed ranking", bad)
 			}
 		}
-	}
-	if len(observed) != 1 {
-		t.Fatal("shadow included unpaired fallback")
 	}
 }
 

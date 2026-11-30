@@ -109,6 +109,7 @@ func (s Service) ServePage(ctx context.Context, owner int64, action string, limi
 		return empty, false, err
 	}
 	if action == "refresh" && shadow != nil {
+		shadow.ImpressionID = state.Impression
 		shadow.DeliveredDCN = discovery.PositionAges(selected.Candidates[:min(10, len(selected.Candidates))], shadow.RequestTime)
 		logger.Ctx(ctx).Info("rating_age_shadow_v1", "shadow", shadow)
 	}
