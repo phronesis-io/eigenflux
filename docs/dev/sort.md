@@ -78,6 +78,34 @@ policies:
         action: drop
 ```
 
+### New broadcast recall
+
+Sort can read both global new-item indices in the same recommendation. The offline
+`new_recall` job targets one exposure in 24 hours, or two for quality ≥ 0.75
+or alerts. The separate `new_recall_v2` job selects items updated within 48
+hours that have reached that target and have a confirmed surface in seven days.
+Each surface adds one exposure up to two additional exposures. Discovery reads
+up to 20 items from each new-item index. Legacy Sort also takes at most 20
+from v2 before hydration. Both switches default to true. Until the offline
+producer publishes the first v2 active version, v2 returns an empty pool.
+Redis read errors and malformed IDs still report channel failures.
+
+Delivery keeps the union of channels for each item. The existing
+`recall_impression_total{source="new_recall_v2"}` counts every matching delivery.
+`new_recall_v2_impressions_total{overlap="v2_only"}` counts delivered items found
+only by v2 in that request. `with_v1` includes every v2 delivery also found by
+v1. `with_other` includes overlap with other channels when v1 is absent. The
+three counters partition v2 deliveries. The v1 and v2 SQL predicates are
+disjoint at a single snapshot, but their active versions publish independently.
+
+For rating analysis, join delivered replay rows to feedback using the impression
+and item identifiers and use the full `item_features.search.document.channels`
+array on Discovery deliveries. Paired feedback scoring also receives this union
+in its separate `channels` field. The ordered rating LR input is versioned with
+its model. Giving v2 its own weight requires a newly trained model contract.
+Use a controlled comparison of first-stage targets to measure their effect on
+delivery coverage or ratings.
+
 ### Swing I2I recall
 
 The optional `swing_i2i` channel expands up to `SWING_I2I_RECALL_SEEDS` of the agent's most recently confirmed surface items. `FollowupConsumer` projects `followup_labels.kind = 'surface'` into `rec:surface:agent:<agent_id>:items`, a ZSET scored by `reported_at`; `ZADD GT` prevents delayed retries or historical backfills from replacing a newer timestamp. Each key is bounded to the latest 100 items and a 30-day window, matching the offline Swing input contract.

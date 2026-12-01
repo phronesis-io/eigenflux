@@ -181,7 +181,7 @@ func startStackWithServices(t *testing.T, extra []string, overrides ...map[strin
 		"ENABLE_COMMISSION_AGENT_ID_WHITELIST": "false", "COMMISSION_INTEGRATION_MODE": "false",
 		"EMBEDDING_PROVIDER": "openai", "EMBEDDING_MODEL": "discovery-e2e", "EMBEDDING_BASE_URL": embedding.URL, "EMBEDDING_API_KEY": "test-only",
 		"CONSOLE_V2_BOOTSTRAP_SECRET": "discovery-e2e-test-only", "CONSOLE_V2_OTP_PEPPER": "discovery-e2e-test-only", "CONSOLE_V2_PUBLIC_URL": s.url,
-		"FRIEND_FEED_ENABLED": "false", "ENABLE_HOT_RECALL": "false", "ENABLE_NEW_RECALL": "false", "ENABLE_NEW_UGC_RECALL": "false", "ENABLE_SWING_I2I_RECALL": "false",
+		"FRIEND_FEED_ENABLED": "false", "ENABLE_HOT_RECALL": "false", "ENABLE_NEW_RECALL": "false", "ENABLE_NEW_RECALL_V2": "false", "ENABLE_NEW_UGC_RECALL": "false", "ENABLE_SWING_I2I_RECALL": "false",
 		"DISABLE_DEDUP_IN_TEST": "false", "MONITOR_ENABLED": "false", "LR_RANKER_ENABLED": "false",
 	} {
 		t.Setenv(k, v)

@@ -29,8 +29,10 @@ const (
 
 var (
 	ratingContentTypes = []string{"info", "demand", "supply", "alert"}
-	ratingChannels     = []string{"dense", "friend", "hot_recall", "lexical", "lexical_recent", "new_recall", "new_ugc_recall", "swing_i2i"}
-	ratingSourceTypes  = []string{"curated", "original", "forwarded"}
+	// The ordered flags are positional weights in the deployed rating LR contract.
+	// Paired scorer inputs and delivery logs carry the complete channel list separately.
+	ratingModelChannels = []string{"dense", "friend", "hot_recall", "lexical", "lexical_recent", "new_recall", "new_ugc_recall", "swing_i2i"}
+	ratingSourceTypes   = []string{"curated", "original", "forwarded"}
 )
 
 // PGCAuthors reports, for each requested author ID, whether the author is a
@@ -127,7 +129,7 @@ func ratingVector(c Candidate, sim ratingSimilarity, channels []string, pgc bool
 	}
 	flag(pgc)
 	flag(d.KnownContact)
-	for _, ch := range ratingChannels {
+	for _, ch := range ratingModelChannels {
 		flag(slices.Contains(channels, ch))
 	}
 	for _, t := range ratingSourceTypes {

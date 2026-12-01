@@ -49,6 +49,7 @@ func (s Service) recordAsync(ctx context.Context, owner int64, x discovery.Execu
 			}
 			history = append(history, historyEntry{key, fmt.Sprint(d.Ref.ID)})
 			if x.Mode == discovery.Recommendation {
+				metrics.ObserveNewRecallV2Impression(d.Channels)
 				if d.GroupID > 0 {
 					history = append(history, historyEntry{fmt.Sprintf(impr.KeyGroupIDs, owner), fmt.Sprint(d.GroupID)})
 					if !s.DisableDedup {

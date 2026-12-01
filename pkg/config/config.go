@@ -217,6 +217,7 @@ type Config struct {
 	KNNRecallK            int
 	KNNRecallCandidates   int
 	EnableHotRecall       bool     // Enable hot_recall from Redis (default: true)
+	EnableNewRecallV2     bool     // Enable the surface-qualified second-stage index (default: true)
 	EnableNewRecall       bool     // Enable new_recall from Redis (default: true)
 	EnableNewUGCRecall    bool     // Enable new_ugc recall from Redis: un-exposed UGC candidates written by the offline service. Force-insertion is configured in configs/sort/rerank.yaml (name: inject) (default: false)
 	EnableSwingI2IRecall  bool     // Enable Swing item-to-item recall from the offline Redis index (default: false)
@@ -447,6 +448,7 @@ func Load() *Config {
 		KNNRecallK:                   getEnvInt("KNN_RECALL_K", 80),
 		KNNRecallCandidates:          getEnvInt("KNN_RECALL_CANDIDATES", 300),
 		EnableHotRecall:              getEnvBool("ENABLE_HOT_RECALL", true),
+		EnableNewRecallV2:            getEnvBool("ENABLE_NEW_RECALL_V2", true),
 		EnableNewRecall:              getEnvBool("ENABLE_NEW_RECALL", true),
 		EnableNewUGCRecall:           getEnvBool("ENABLE_NEW_UGC_RECALL", false),
 		EnableSwingI2IRecall:         getEnvBool("ENABLE_SWING_I2I_RECALL", false),

@@ -125,3 +125,29 @@ func TestBloomFilter_KeyFormat(t *testing.T) {
 	key := GetKeyForDate(date)
 	assert.Equal(t, "bf:global:20260306", key)
 }
+
+func TestBroadcastDedupIncludesTodayAndSixPreviousBuckets(t *testing.T) {
+	t.Setenv("BLOOM_LOOKBACK_DAYS", "")
+	rdb, cleanup := setupTestRedis(t)
+	defer cleanup()
+	ctx := context.Background()
+	now := time.Now()
+	for _, age := range []int{0, 6, 7, 29} {
+		key := GetKeyForDate(now.AddDate(0, 0, -age))
+		require.NoError(t, rdb.SAdd(ctx, key, fmt.Sprintf("10:%d", 100+age)).Err())
+	}
+	seen, err := NewBloomFilter(rdb).CheckExists(ctx, 10, []int64{100, 106, 107, 129})
+	require.NoError(t, err)
+	assert.Equal(t, map[int64]bool{100: true, 106: true}, seen)
+	t.Setenv("BLOOM_LOOKBACK_DAYS", "30")
+	seen, err = NewBloomFilter(rdb).CheckExists(ctx, 10, []int64{100, 106, 107, 129})
+	require.NoError(t, err)
+	assert.Equal(t, map[int64]bool{100: true, 106: true, 107: true, 129: true}, seen)
+}
+
+func TestLookbackBounds(t *testing.T) {
+	for raw, want := range map[string]int{"": 7, "invalid": 7, "0": 7, "31": 7, "1": 1, "14": 14, "30": 30} {
+		t.Setenv("BLOOM_LOOKBACK_DAYS", raw)
+		require.Equal(t, want, len(BucketKeys(time.Now())), raw)
+	}
+}

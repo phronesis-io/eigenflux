@@ -97,7 +97,7 @@ func captureRefill(cfg *config.Config, dir string, db *gorm.DB, remote, scratch 
 	live := &discovery.Source{DB: db, Redis: remote, RecallNamespace: cfg.RecallRedisNamespace, BlockedAuthorEmails: cfg.BlockedAgentEmails,
 		FriendFeedMaxAuthors: cfg.FriendFeedMaxAuthors, FriendFeedWindowHours: cfg.FriendFeedWindowHours, FriendFeedMaxItems: cfg.FriendFeedMaxItems,
 		SwingRecall:      recallsource.NewSwingI2IRecallSource(reader, recall.NewSurfaceHistoryStore(scratch, cfg.RecallRedisNamespace), remote, cfg.SwingI2IRecallSeeds, cfg.SwingI2IRecallK),
-		DisabledChannels: map[string]bool{"friend": !cfg.FriendFeedEnabled, "swing_i2i": !cfg.EnableSwingI2IRecall, "hot_recall": !cfg.EnableHotRecall, "new_recall": !cfg.EnableNewRecall, "new_ugc_recall": !cfg.EnableNewUGCRecall}}
+		DisabledChannels: map[string]bool{"friend": !cfg.FriendFeedEnabled, "swing_i2i": !cfg.EnableSwingI2IRecall, "hot_recall": !cfg.EnableHotRecall, "new_recall": !cfg.EnableNewRecall, "new_recall_v2": !cfg.EnableNewRecallV2, "new_ugc_recall": !cfg.EnableNewUGCRecall}}
 
 	workers := 6
 	if value := os.Getenv("REFILL_CAPTURE_WORKERS"); value != "" {
@@ -227,12 +227,12 @@ func captureRefillAgent(ctx context.Context, cfg *config.Config, dir string, db 
 	union := map[string]discovery.Document{}
 	shared := map[string][]discovery.Document{}
 	for _, c := range s.Contexts {
-		channels := []string{"lexical", "hot_recall", "new_recall", "new_ugc_recall", "swing_i2i"}
+		channels := []string{"lexical", "hot_recall", "new_recall", "new_recall_v2", "new_ugc_recall", "swing_i2i"}
 		if len(c.Vector) > 0 {
 			channels = append(channels, "dense")
 		}
 		if c.Origin == "baseline" {
-			channels = []string{"hot_recall", "new_recall", "swing_i2i"}
+			channels = []string{"hot_recall", "new_recall", "new_recall_v2", "swing_i2i"}
 		}
 		if c.Origin == "friend" {
 			channels = []string{"friend"}
@@ -244,7 +244,7 @@ func captureRefillAgent(ctx context.Context, cfg *config.Config, dir string, db 
 		for _, ch := range channels {
 			limit := 80
 			switch ch {
-			case "hot_recall", "new_recall":
+			case "hot_recall", "new_recall", "new_recall_v2":
 				limit = 20
 			case "new_ugc_recall":
 				limit = 10
@@ -259,7 +259,7 @@ func captureRefillAgent(ctx context.Context, cfg *config.Config, dir string, db 
 				} else {
 					docs, err = live.Recall(ctx, c, discovery.Broadcast, ch, limit)
 				}
-				if err == nil && (strings.HasSuffix(ch, "recall") || ch == "swing_i2i") {
+				if err == nil && (recallsource.IsItemIDIndex(ch) || ch == "swing_i2i") {
 					shared[ch] = docs
 				}
 			}
@@ -442,10 +442,12 @@ func captureDeepLexical(ctx context.Context, c discovery.Context, groups, ids []
 
 func allowedConsumptionVerification(args []any) bool {
 	_, script := discovery.ReplayConsumptionReadScripts()
-	if len(args) < 33 || fmt.Sprint(args[1]) != script || fmt.Sprint(args[2]) != "30" || len(args) > 33+discovery.MaxRefillGroups {
+	days := bloomfilter.LookbackDays()
+	firstMember := 3 + days
+	if len(args) < firstMember || fmt.Sprint(args[1]) != script || fmt.Sprint(args[2]) != strconv.Itoa(days) || len(args) > firstMember+discovery.MaxRefillGroups {
 		return false
 	}
-	for _, key := range args[3:33] {
+	for _, key := range args[3:firstMember] {
 		if !strings.HasPrefix(fmt.Sprint(key), "bf:global:") {
 			return false
 		}
@@ -457,11 +459,7 @@ func allowedConsumptionVerification(args []any) bool {
 // member once across the remote link. It does not change online dedup behavior.
 func captureSeen(ctx context.Context, remote *redis.Client, owner int64, docs []discovery.Document) (map[string]bool, error) {
 	_, script := discovery.ReplayConsumptionReadScripts()
-	keys := make([]string, bloomfilter.BloomFilterLookbackDays)
-	now := time.Now()
-	for i := range keys {
-		keys[i] = bloomfilter.GetKeyForDate(now.AddDate(0, 0, -i))
-	}
+	keys := bloomfilter.BucketKeys(time.Now())
 	args := []any{}
 	unique := map[int64]bool{}
 	prefix := strconv.FormatInt(owner, 10) + ":"

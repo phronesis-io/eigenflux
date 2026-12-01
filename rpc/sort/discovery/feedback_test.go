@@ -14,7 +14,8 @@ import (
 )
 
 func TestFeedbackBatchRanksAndFallsBackAtomically(t *testing.T) {
-	e, _, _, _ := challengerFixture()
+	e, src, _, _ := challengerFixture()
+	src.docs[0].Channels = []string{"new_recall_v2"}
 	var calls atomic.Int32
 	var mode atomic.Value
 	mode.Store("valid")
@@ -32,6 +33,9 @@ func TestFeedbackBatchRanksAndFallsBackAtomically(t *testing.T) {
 		for _, c := range batch.Candidates {
 			if len(c.Features) != len(discoverylr.RatingFeatureNames) || c.Channels == nil {
 				t.Error("expected frozen v1 inputs")
+			}
+			if c.Item == 1 && !slices.Contains(c.Channels, "new_recall_v2") {
+				t.Errorf("paired feedback lost v2 channel: %v", c.Channels)
 			}
 			// Make item 2 win even though v2 assigns a different ordering.
 			grade := -1.0

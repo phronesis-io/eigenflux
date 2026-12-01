@@ -14,7 +14,6 @@ import (
 	"math/rand/v2"
 	"sort"
 	"strconv"
-	"strings"
 	"sync"
 	"time"
 )
@@ -423,10 +422,10 @@ func (e *Engine) Execute(ctx context.Context, owner int64, r Request, mode Mode,
 				channels = append(channels, "dense")
 			}
 			if kind == Broadcast && mode == Recommendation {
-				channels = append(channels, "hot_recall", "new_recall", "new_ugc_recall", "swing_i2i")
+				channels = append(channels, "hot_recall", "new_recall", "new_recall_v2", "new_ugc_recall", "swing_i2i")
 			}
 			if c.Origin == "baseline" {
-				channels = []string{"hot_recall", "new_recall", "swing_i2i"}
+				channels = []string{"hot_recall", "new_recall", "new_recall_v2", "swing_i2i"}
 			}
 			if c.Origin == "friend" {
 				channels = []string{"friend"}
@@ -473,8 +472,8 @@ func (e *Engine) Execute(ctx context.Context, owner int64, r Request, mode Mode,
 					if channel == "friend" || channel == "swing_i2i" {
 						limit = MaxSnapshotCandidates
 					}
-					if strings.HasSuffix(channel, "recall") {
-						limit = 20
+					if recallsource.IsItemIDIndex(channel) {
+						limit = recallsource.ItemIDIndexLimit
 					}
 					if channel == "new_ugc_recall" {
 						limit = 10
@@ -990,7 +989,7 @@ func (e *Engine) Execute(ctx context.Context, owner int64, r Request, mode Mode,
 	return x, nil
 }
 func channelOrder(c string) int {
-	for i, s := range []string{"lexical", "dense", "hot_recall", "new_recall", "new_ugc_recall", "friend", "swing_i2i"} {
+	for i, s := range []string{"lexical", "dense", "hot_recall", "new_recall", "new_recall_v2", "new_ugc_recall", "friend", "swing_i2i"} {
 		if s == c {
 			return i
 		}
