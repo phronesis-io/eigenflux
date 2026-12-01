@@ -31,6 +31,7 @@ func (e *Engine) replayContexts(ctx context.Context, owner int64, contexts []Con
 		}
 	}
 	replay := *e
+	replay.RatingAgeShadowBPS = 0
 	replay.frozenContexts = append([]Context(nil), contexts...)
 	replay.FriendFeedEnabled = false
 	return replay.Execute(ctx, owner, Request{SourceKinds: kinds, Limit: limit, Prefetch: prefetch}, Recommendation, now)

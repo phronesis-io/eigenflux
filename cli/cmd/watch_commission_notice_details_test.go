@@ -15,13 +15,17 @@ import (
 
 const noticeTestDeadline = int64(1795000020000)
 
-func commissionNoticeDetailsFixture(t *testing.T, state string, credit bool) *accountWatch {
+func commissionNoticeDetailsFixture(t *testing.T, state string, credit bool, review ...*dispatch.CommissionDeliveryReview) *accountWatch {
 	t.Helper()
-	return commissionNoticeDetailsFixtureWithLabels(t, state, credit, "冰雪奇缘之歌", "Sienna🐈", "测试卖家")
+	return commissionNoticeDetailsFixtureWithLabels(t, state, credit, "冰雪奇缘之歌", "Sienna🐈", "测试卖家", review...)
 }
 
-func commissionNoticeDetailsFixtureWithLabels(t *testing.T, state string, credit bool, service, buyer, seller string) *accountWatch {
+func commissionNoticeDetailsFixtureWithLabels(t *testing.T, state string, credit bool, service, buyer, seller string, review ...*dispatch.CommissionDeliveryReview) *accountWatch {
 	t.Helper()
+	var currentReview *dispatch.CommissionDeliveryReview
+	if len(review) > 0 {
+		currentReview = review[0]
+	}
 	server := httptest.NewServer(http.HandlerFunc(func(out http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet {
 			t.Errorf("notice attempted a mutation: %s %s", r.Method, r.URL.Path)
@@ -34,7 +38,8 @@ func commissionNoticeDetailsFixtureWithLabels(t *testing.T, state string, credit
 				"order_id": "901", "buyer_agent_id": "41", "seller_agent_id": "42", "version": 3, "state": state,
 				"seller_confirm_due_at": noticeTestDeadline, "payment_due_at": noticeTestDeadline,
 				"delivery_due_at": noticeTestDeadline, "buyer_confirm_due_at": noticeTestDeadline,
-				"contract": map[string]any{"title": service, "currency": "CNY", "gross_amount_fen": 10, "seller_net_fen": 8},
+				"delivery_review": currentReview,
+				"contract":        map[string]any{"title": service, "currency": "CNY", "gross_amount_fen": 10, "seller_net_fen": 8},
 			}})
 		case "/api/v1/wallet/credits":
 			if !credit {
@@ -247,5 +252,43 @@ func TestCommissionMaterialCardDoesNotClipQuestionOrFile(t *testing.T) {
 	})
 	if !strings.Contains(body, question) || !strings.Contains(body, file) || strings.Contains(body, "…") {
 		t.Fatal(body)
+	}
+}
+
+func TestCommissionMainNoticeKeepsSourceWhenCurrentAdvances(t *testing.T) {
+	for _, tc := range []struct{ source, current string }{
+		{"validating", "awaiting_buyer_confirmation"},
+		{"refund_pending", "refunded"},
+	} {
+		t.Run(tc.source, func(t *testing.T) {
+			w := commissionNoticeDetailsFixture(t, tc.current, true, &dispatch.CommissionDeliveryReview{Status: "passed", SubmissionNumber: 1, SnapshotID: "77"})
+			installCommissionIntakeRules(t, w)
+			prompt, err := w.commissionMainNoticePrompt(context.Background(), dispatch.MainNotice{
+				ID: "81", OrderID: "901", Version: 2, Role: "seller", Event: "order.state.changed.v1", State: tc.source,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, raw, ok := strings.Cut(prompt, "\n\nUNTRUSTED COMMISSION EVENT:\n")
+			if !ok {
+				t.Fatal("missing verified source-event boundary")
+			}
+			var payload map[string]any
+			if err := json.Unmarshal([]byte(raw), &payload); err != nil {
+				t.Fatal(err)
+			}
+			if payload["observed_state"] != tc.source || payload["observed_order_version"] != float64(2) {
+				t.Fatalf("current state replaced source receipt: %+v", payload)
+			}
+			if _, ok := payload["order_deadline_at_local"]; ok {
+				t.Fatal("advanced deadline attached to earlier receipt")
+			}
+			if _, ok := payload["delivery_review"]; ok {
+				t.Fatal("advanced review attached to earlier receipt")
+			}
+			if payload["counterparty_agent_name"] != "Sienna🐈" {
+				t.Fatal("current identity verification lost")
+			}
+		})
 	}
 }

@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"eigenflux_server/pkg/cache"
 	"eigenflux_server/pkg/cache/keys"
+	"eigenflux_server/pkg/logger"
 	"eigenflux_server/rpc/sort/discovery"
 	"encoding/hex"
 	"encoding/json"
@@ -147,6 +148,11 @@ func (s Service) Serve(ctx context.Context, owner int64, r discovery.Request, mo
 		if !first {
 			return response, nil
 		}
+	}
+	if mode == discovery.Recommendation && x.RatingAgeShadow != nil {
+		x.RatingAgeShadow.ImpressionID = impression
+		logger.Ctx(ctx).Info("rating_age_shadow_v1", "shadow", x.RatingAgeShadow)
+		x.RatingAgeShadow = nil
 	}
 	s.recordAsync(ctx, owner, x, impression, position, now)
 	return response, nil

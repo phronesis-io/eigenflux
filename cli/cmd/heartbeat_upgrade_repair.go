@@ -43,9 +43,12 @@ type upgradeRepair struct {
 
 const upgradeRepairInstruction = "Read the signed ef-onboarding/references/upgrade-repair.md and finish this existing account's upgrade acceptance. Do all authorized repairs automatically; collect genuinely required owner actions into one prompt. Never ask the owner to run CLI commands. Preserve identity, task IDs, cadence, paused state and existing permissions."
 
+// Configuration-only completion carries no unattended execution evidence.
+const repairConfiguredWithoutHooks = "configured_without_hooks"
+
 func repairStatusValid(status string) bool {
 	switch status {
-	case "pending", "submitted", "awaiting_run", "user_action", "blocked", "deferred", "verified":
+	case "pending", "submitted", "awaiting_run", "user_action", "blocked", "deferred", "verified", repairConfiguredWithoutHooks:
 		return true
 	}
 	return false
@@ -219,7 +222,7 @@ func bindUpgradeRepairScheduler(scope maintenance.Scope, thread string, definiti
 			r.SchedulerThread = thread
 			r.GuardDefinition = definition
 			r.CreatedAt = time.Now().UnixMilli()
-			if r.Status == "verified" {
+			if r.Status == "verified" || r.Status == repairConfiguredWithoutHooks {
 				r.Status = "awaiting_run"
 			}
 		}
@@ -234,14 +237,15 @@ func bindUpgradeRepairScheduler(scope maintenance.Scope, thread string, definiti
 // A caller cannot report success or host trust. User-action receipts describe
 // remaining work; the Stop hook below independently observes final acceptance.
 func reportUpgradeRepair(id, status string, blockers []string) (*upgradeRepair, error) {
-	if status != "awaiting_run" && status != "user_action" && status != "blocked" && status != "deferred" {
+	configurationReady := status == "awaiting_run" || status == repairConfiguredWithoutHooks
+	if !configurationReady && status != "user_action" && status != "blocked" && status != "deferred" {
 		return nil, errors.New("repair report cannot assert acceptance")
 	}
 	normalized, err := repairBlockers(blockers)
 	if err != nil {
 		return nil, err
 	}
-	if status == "awaiting_run" && len(normalized) != 0 || status != "awaiting_run" && len(normalized) == 0 {
+	if configurationReady != (len(normalized) == 0) {
 		return nil, errors.New("repair status and blockers disagree")
 	}
 	return mutateUpgradeRepair(false, func(r *upgradeRepair) error {
@@ -250,6 +254,9 @@ func reportUpgradeRepair(id, status string, blockers []string) (*upgradeRepair, 
 		}
 		if r.Status == "verified" {
 			return errors.New("repair already verified")
+		}
+		if status == repairConfiguredWithoutHooks && (r.GuardDefinition != "" || r.SchedulerThread != "") {
+			return errors.New("scoped guard already bound to repair")
 		}
 		if status == "awaiting_run" && (r.SchedulerThread == "" || r.GuardDefinition == "") {
 			return errors.New("scoped guard must be configured before awaiting a real run")
