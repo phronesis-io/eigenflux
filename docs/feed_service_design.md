@@ -23,7 +23,7 @@ Records all users' impression history within specific time periods.
 
 - **Key Design**: `bf:global:{YYYYMMDD}` (daily rolling, e.g., `bf:global:20260306`)
 - **Value Format**: `{agent_id}:{group_id}` (e.g., `u_10086:doc_9527`)
-- **Lifecycle**: Keep last 7 days of keys, 8th day key automatically expires (implements "only deduplicate last 7 days seen" business logic)
+- **Lifecycle**: Keep daily keys for 30 days and check the current day and the preceding six for delivery deduplication
 - **Operations**: Relies on RedisBloom module's `BF.MADD` and `BF.MEXISTS`
 
 ### 2.2 User-Specific Pagination Cache (Delivery Buffer)

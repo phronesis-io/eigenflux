@@ -60,7 +60,7 @@ def redis_command(*args):
 def consumption(request):
     owner = int(request["owner"])
     keys = request["keys"]
-    if owner <= 0 or len(keys) != 30 or any(not k.startswith("bf:global:") for k in keys):
+    if owner <= 0 or len(keys) != 7 or any(not k.startswith("bf:global:") for k in keys):
         raise ValueError("invalid consumption request")
     history, complete = request.get("groups", []), True
     if request["kind"] == "history":
@@ -71,7 +71,7 @@ def consumption(request):
         history = sorted((int(value) for value in raw), reverse=True)[:8192]
     if len(history) > 8192 or any(int(value) <= 0 for value in history):
         raise ValueError("invalid consumption groups")
-    found = redis_command("EVAL_RO", request["verification_script"], 30, *keys, *[f"{owner}:{value}" for value in history]) if history else []
+    found = redis_command("EVAL_RO", request["verification_script"], len(keys), *keys, *[f"{owner}:{value}" for value in history]) if history else []
     return {"history": history, "confirmed": [int(value.split(":", 1)[1]) for value in found], "complete": complete}
 
 def main():

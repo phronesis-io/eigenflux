@@ -136,11 +136,11 @@ Sort also applies configurable item rerank policies from `configs/sort/rerank.ya
 - **Redis Data Structure**: SET (fallback from RedisBloom for compatibility)
 - **Key Format**: `bf:global:YYYYMMDD` (daily rolling window)
 - **Member Format**: `{agent_id}:{group_id}` (per-agent deduplication)
-- **TTL**: 7 days
+- **TTL**: 30 days
 - **Capacity**: 1,000,000 items per day
 
 **Operations:**
-1. **Add**: `SADD bf:global:20260316 "1001:100001" "1001:100002" ...` + `EXPIRE 7d`
+1. **Add**: `SADD bf:global:20260316 "1001:100001" "1001:100002" ...` + `EXPIRE 2592000`
 2. **CheckExists**: Query last 7 days' keys in parallel (1 RTT, 7 commands via pipeline). Use `SMIsMember` for batch checking. Return `map[group_id]bool` for seen items.
 
 ### Group-Based Deduplication

@@ -90,7 +90,7 @@ func initDiscovery(ctx context.Context, cfg *config.Config, policies func(contex
 		SwingRecall: recallsource.NewSwingI2IRecallSource(reader, recall.NewSurfaceHistoryStore(mq.RDB, cfg.RecallRedisNamespace), mq.RDB, cfg.SwingI2IRecallSeeds, cfg.SwingI2IRecallK),
 		DisabledChannels: map[string]bool{
 			"friend": !cfg.FriendFeedEnabled, "swing_i2i": !cfg.EnableSwingI2IRecall,
-			"hot_recall": !cfg.EnableHotRecall, "new_recall": !cfg.EnableNewRecall, "new_ugc_recall": !cfg.EnableNewUGCRecall,
+			"hot_recall": !cfg.EnableHotRecall, "new_recall": !cfg.EnableNewRecall, "new_recall_v2": !cfg.EnableNewRecallV2, "new_ugc_recall": !cfg.EnableNewUGCRecall,
 		},
 	}
 	engine := &discovery.Engine{

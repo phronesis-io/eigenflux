@@ -14,7 +14,7 @@ const (
 	// BloomFilterTTL is the TTL for bloom filter keys (30 days)
 	BloomFilterTTL = 30 * 24 * time.Hour
 	// BloomFilterLookbackDays is the number of daily buckets CheckExists scans
-	BloomFilterLookbackDays = 30
+	BloomFilterLookbackDays = 7
 	// BloomFilterErrorRate is the target false positive rate
 	BloomFilterErrorRate = 0.01
 	// BloomFilterCapacity is the expected number of items
@@ -107,4 +107,3 @@ func (bf *BloomFilter) CheckExists(ctx context.Context, agentID int64, groupIDs 
 
 	return result, nil
 }
-

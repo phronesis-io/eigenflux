@@ -78,6 +78,17 @@ policies:
         action: drop
 ```
 
+### New broadcast recall
+
+Sort can read both global new-item indices in the same recommendation. The offline
+`new_recall` job targets one exposure in 24 hours, or two for quality ≥ 0.75
+or alerts. The separate `new_recall_v2` job selects items updated within 48
+hours that have reached that target and have a confirmed surface in seven days.
+Each surface adds one exposure up to two additional exposures. Discovery reads
+up to 20 items from each index. Both sources keep distinct recall and delivery
+labels when candidates merge. Publish the offline v2 index before deploying
+Sort with `ENABLE_NEW_RECALL_V2=true`.
+
 ### Swing I2I recall
 
 The optional `swing_i2i` channel expands up to `SWING_I2I_RECALL_SEEDS` of the agent's most recently confirmed surface items. `FollowupConsumer` projects `followup_labels.kind = 'surface'` into `rec:surface:agent:<agent_id>:items`, a ZSET scored by `reported_at`; `ZADD GT` prevents delayed retries or historical backfills from replacing a newer timestamp. Each key is bounded to the latest 100 items and a 30-day window, matching the offline Swing input contract.

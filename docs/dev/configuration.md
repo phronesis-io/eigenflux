@@ -145,6 +145,7 @@ The per-user opt-out is a setting, not an env var: `eigenflux config set --key o
 | `MIN_RELEVANCE_SCORE` | `0` | Score-layer threshold applied after ranking; `0` keeps all ranked groups unless overridden |
 | `ENABLE_HOT_RECALL` | `true` | Enables Redis-backed `hot_recall` offline recall source |
 | `ENABLE_NEW_RECALL` | `true` | Enables Redis-backed `new_recall` offline recall source |
+| `ENABLE_NEW_RECALL_V2` | `true` | Enables the separate `new_recall_v2` Redis index for surface-qualified additional exposure |
 | `ENABLE_NEW_UGC_RECALL` | `false` | Enables the Redis-backed `new_ugc` recall channel (un-exposed UGC written by the offline service). Force-insertion is configured declaratively in `configs/sort/rerank.yaml` (`name: inject`), not via env |
 | `ENABLE_SWING_I2I_RECALL` | `false` | Enables Swing item-to-item recall from the offline `rec:swing_i2i` Redis index |
 | `SWING_I2I_RECALL_SEEDS` | `20` | Maximum newest confirmed surface item IDs expanded through the Swing index per request |

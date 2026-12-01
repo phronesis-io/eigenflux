@@ -30,9 +30,9 @@ func TestCaptureSeenMatchesServingRollingAuthority(t *testing.T) {
 		owner := int64(7)
 		switch i % 4 {
 		case 1:
-			day = 29
+			day = bloomfilter.BloomFilterLookbackDays - 1
 		case 2:
-			day = 30
+			day = bloomfilter.BloomFilterLookbackDays
 		case 3:
 			owner = 8
 		}
@@ -51,7 +51,7 @@ func TestCaptureSeenMatchesServingRollingAuthority(t *testing.T) {
 	if err != nil || !reflect.DeepEqual(got, want) {
 		t.Fatalf("capture changed owner, rolling boundary, or chunk behavior: %v", err)
 	}
-	keys := make([]string, 30)
+	keys := make([]string, bloomfilter.BloomFilterLookbackDays)
 	for i := range keys {
 		keys[i] = bloomfilter.GetKeyForDate(now.AddDate(0, 0, -i))
 	}
