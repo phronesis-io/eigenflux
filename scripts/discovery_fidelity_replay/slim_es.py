@@ -60,7 +60,7 @@ def redis_command(*args):
 def consumption(request):
     owner = int(request["owner"])
     keys = request["keys"]
-    if owner <= 0 or len(keys) != 7 or any(not k.startswith("bf:global:") for k in keys):
+    if owner <= 0 or not 1 <= len(keys) <= 30 or any(not k.startswith("bf:global:") for k in keys):
         raise ValueError("invalid consumption request")
     history, complete = request.get("groups", []), True
     if request["kind"] == "history":

@@ -44,7 +44,7 @@ the scan to the requested time window without indexing other follow-up kinds.
 - TTL: 30 days, refreshed on each write
 - FeedService calls `impr.RecordImpressions` in fire-and-forget goroutine after feed delivery
 - Console reads impression records via `impr.GetSeenItems`
-- Broadcast delivery deduplication checks the current date's Bloom bucket and the previous six. The bucket keys retain their 30-day TTL. The item impression set remains the feedback-validation and console-query source of truth; optional Swing I2I uses confirmed `surface` follow-up labels as seeds and uses impressions only to exclude already delivered neighbors.
+- Broadcast delivery deduplication checks `BLOOM_LOOKBACK_DAYS` daily buckets, including today (default 7). The bucket keys retain their 30-day TTL. The item impression set remains the feedback-validation and console-query source of truth; optional Swing I2I uses confirmed `surface` follow-up labels as seeds and uses impressions only to exclude already delivered neighbors.
 
 ## Shared cache implementation
 

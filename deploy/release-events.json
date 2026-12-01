@@ -397,7 +397,7 @@
     "deploy_scope": "full",
     "dashboards": ["recommendation-effect"],
     "title": "Broadcast recall adds a second exposure stage and checks seven daily group buckets",
-    "description": "After the full Sort rollout, fresh recommendations can include a separately attributed surface-qualified pool and can repeat groups last delivered before the seven daily buckets. Existing cached pages retain their prior selection. The offline index refresh has its own deployment time.",
+    "description": "After the full Sort rollout, fresh recommendations can include a separately attributed surface-qualified pool and can repeat groups last delivered before the configured daily window (default seven buckets). Existing cached pages retain their prior selection. The offline index refresh has its own deployment time.",
     "pr": "https://github.com/phronesis-io/eigenflux/pull/641"
   }
 ]

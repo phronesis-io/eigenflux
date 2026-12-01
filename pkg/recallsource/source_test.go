@@ -1,7 +1,16 @@
 package recallsource
 
 import (
+	"context"
+	"strconv"
+	"strings"
 	"testing"
+
+	"eigenflux_server/pkg/recall"
+
+	"github.com/alicebob/miniredis/v2"
+	"github.com/redis/go-redis/v9"
+	"github.com/stretchr/testify/require"
 )
 
 func TestSourceBits(t *testing.T) {
@@ -85,5 +94,28 @@ func TestSourceBitValuesAreReplayContract(t *testing.T) {
 		if tt.got != tt.want {
 			t.Errorf("%s = %d, want %d", tt.name, tt.got, tt.want)
 		}
+	}
+}
+
+func TestSecondStageBoundsLegacyCandidates(t *testing.T) {
+	mr := miniredis.RunT(t)
+	r := redis.NewClient(&redis.Options{Addr: mr.Addr()})
+	t.Cleanup(func() { r.Close() })
+	ids := make([]string, 500)
+	for i := range ids {
+		ids[i] = strconv.Itoa(i + 1)
+	}
+	reader := recall.NewRedisRecallReader(r, "rec")
+	for _, tc := range []struct {
+		source      Source
+		limit, want int
+	}{{NewRecallV2, 0, 20}, {NewRecallV2, 100, 20}, {NewRecallV2, 4, 4}, {NewRecall, 0, 500}} {
+		key := Names(tc.source)[0]
+		mr.Set("rec:"+key+":active_version", "1")
+		mr.Set("rec:"+key+":1:index", strings.Join(ids, ","))
+		got, err := NewRedisRecallSource(reader, key, tc.source, key).Recall(context.Background(), "7", tc.limit)
+		require.NoError(t, err)
+		require.Len(t, got, tc.want)
+		require.Equal(t, int64(tc.want), got[tc.want-1].ItemID)
 	}
 }

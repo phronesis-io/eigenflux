@@ -93,7 +93,7 @@ sequenceDiagram
 
 4. **Intra-Response Group Collapse**: After rank scoring, keep only the highest-ranked candidate per `group_id` before thresholding. This prevents one semantic cluster from consuming most of a low-count feed page.
 
-5. **Bloom Filter Deduplication**: Collect the surviving `group_id` values and batch check against last 7 days' bloom filters. Filter out groups the agent has already seen. Can be disabled in dev/test via `DISABLE_DEDUP_IN_TEST=true`.
+5. **Bloom Filter Deduplication**: Collect the surviving `group_id` values and batch check against the configured daily buckets (`BLOOM_LOOKBACK_DAYS`, default 7). Filter out groups the agent has already seen. Can be disabled in dev/test via `DISABLE_DEDUP_IN_TEST=true`.
 
 6. **Source Ceiling and Response Construction**: After Bloom dedup, cap friend-attributed items at `floor(limit / 2)`, backfill from the remaining ranked candidates, and return up to `limit` item IDs. Calculate `next_cursor` from the last item's `updated_at`.
 
@@ -141,7 +141,7 @@ Sort also applies configurable item rerank policies from `configs/sort/rerank.ya
 
 **Operations:**
 1. **Add**: `SADD bf:global:20260316 "1001:100001" "1001:100002" ...` + `EXPIRE 2592000`
-2. **CheckExists**: Query last 7 days' keys in parallel (1 RTT, 7 commands via pipeline). Use `SMIsMember` for batch checking. Return `map[group_id]bool` for seen items.
+2. **CheckExists**: Query one key per configured daily bucket in a single pipeline. Use `SMIsMember` for batch checking. Return `map[group_id]bool` for seen items.
 
 ### Group-Based Deduplication
 
@@ -228,8 +228,8 @@ Sort also applies configurable item rerank policies from `configs/sort/rerank.ya
 - **Cache Hit Rate**: ~95% (with 2s TTL)
 
 ### Bloom Filter Performance
-- **Storage**: ~7MB per 1M items (7 days × 1M items/day)
-- **Check Latency**: <5ms (7 keys × SMIsMember via pipeline)
+- **Storage**: Each daily Redis set retains its members for 30 days.
+- **Check Latency**: One pipelined SMIsMember per daily bucket (7 by default).
 
 ## Error Handling
 

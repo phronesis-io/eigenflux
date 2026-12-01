@@ -19,6 +19,16 @@ import (
 
 func recallCounter(t *testing.T, portEnv, metric string, sources ...string) float64 {
 	t.Helper()
+	source := "keyword"
+	if len(sources) > 0 {
+		source = sources[0]
+	}
+	return labeledCounter(t, portEnv, metric+`{source="`+source+`"}`)
+}
+
+func labeledCounter(t *testing.T, portEnv, series string) float64 {
+	t.Helper()
+	prefix := series + " "
 	port, err := strconv.Atoi(os.Getenv(portEnv))
 	require.NoError(t, err)
 	response, err := http.Get(fmt.Sprintf("http://127.0.0.1:%d/metrics", port+1000))
@@ -27,11 +37,6 @@ func recallCounter(t *testing.T, portEnv, metric string, sources ...string) floa
 	require.Equal(t, http.StatusOK, response.StatusCode)
 	raw, err := io.ReadAll(response.Body)
 	require.NoError(t, err)
-	source := "keyword"
-	if len(sources) > 0 {
-		source = sources[0]
-	}
-	prefix := metric + `{source="` + source + `"} `
 	for _, line := range strings.Split(string(raw), "\n") {
 		if strings.HasPrefix(line, prefix) {
 			count, err := strconv.ParseFloat(strings.TrimPrefix(line, prefix), 64)
@@ -65,24 +70,45 @@ func TestDiscoveryRecallMetrics(t *testing.T) {
 func TestFirstAndSecondStageRecallDeliverIndependently(t *testing.T) {
 	namespace := fmt.Sprintf("rec:two-stage-e2e-%d", time.Now().UnixNano())
 	s := startStack(t, map[string]string{
-		"ENABLE_NEW_RECALL": "true", "ENABLE_NEW_RECALL_V2": "true", "REC_REDIS_NAMESPACE": namespace,
+		"ENABLE_NEW_RECALL": "true", "ENABLE_NEW_RECALL_V2": "", "BLOOM_LOOKBACK_DAYS": "7", "REC_REDIS_NAMESPACE": namespace,
 	})
 	ctx := context.Background()
 	second := s.item + 1000
 	s.addSocialNeighbor(t, second)
-	for channel, id := range map[string]int64{"new_recall": s.item, "new_recall_v2": second} {
+	publish := func(channel string, id int64) {
 		key := namespace + ":" + channel
 		require.NoError(t, mq.RDB.Set(ctx, key+":active_version", "v1", time.Minute).Err())
 		require.NoError(t, mq.RDB.Set(ctx, key+":v1:index", id, time.Minute).Err())
 	}
+	request := discovery.Request{SourceKinds: []discovery.Kind{discovery.Broadcast}, Limit: 10}
+	publish("new_recall", s.item)
+	failures := func() float64 {
+		return labeledCounter(t, "SORT_RPC_PORT", `discovery_channel_failures_total{channel="new_recall_v2",kind="broadcast"}`)
+	}
+	before := failures()
+	first := s.recommend(t, request, "before-first-v2-publication")
+	require.NotContains(t, first.Reasons, "broadcast:new_recall_v2_unavailable")
+	require.NotEmpty(t, first.Items)
+	require.Equal(t, before, failures())
+	key := namespace + ":new_recall_v2:active_version"
+	require.NoError(t, mq.RDB.LPush(ctx, key, "wrong-type").Err())
+	broken := s.recommend(t, request, "unreadable-v2-version")
+	require.Contains(t, broken.Reasons, "broadcast:new_recall_v2_unavailable")
+	require.Greater(t, failures(), before)
+	require.NoError(t, mq.RDB.Del(ctx, key).Err())
+	exclusive := func() float64 {
+		return labeledCounter(t, "FEED_RPC_PORT", `new_recall_v2_impressions_total{overlap="v2_only"}`)
+	}
+	priorExclusive := exclusive()
+	publish("new_recall_v2", second)
 	// The second-stage group's delivery from seven calendar dates ago has aged out.
 	bucket := bloomfilter.GetKeyForDate(time.Now().AddDate(0, 0, -7))
 	member := fmt.Sprintf("%d:%d", s.other, second)
 	require.NoError(t, mq.RDB.SAdd(ctx, bucket, member).Err())
 	t.Cleanup(func() { mq.RDB.SRem(ctx, bucket, member) })
-	request := discovery.Request{SourceKinds: []discovery.Kind{discovery.Broadcast}, Limit: 10}
 	result := decode[discovery.Response](t, s.call(t, "POST", "/api/v2/discovery/recommendations", s.otherToken, "", request, 200))
 	require.Len(t, result.Items, 2)
+	require.Equal(t, priorExclusive+1, exclusive())
 	for id, channel := range map[int64]string{s.item: "new_recall", second: "new_recall_v2"} {
 		require.Eventually(t, func() bool {
 			var labels []string

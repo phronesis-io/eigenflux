@@ -18,6 +18,14 @@ import (
 )
 
 func TestCaptureSeenMatchesServingRollingAuthority(t *testing.T) {
+	for _, days := range []string{"7", "30"} {
+		t.Run(days, func(t *testing.T) {
+			t.Setenv("BLOOM_LOOKBACK_DAYS", days)
+			checkCaptureSeen(t)
+		})
+	}
+}
+func checkCaptureSeen(t *testing.T) {
 	mr := miniredis.RunT(t)
 	r := redis.NewClient(&redis.Options{Addr: mr.Addr()})
 	defer r.Close()
@@ -30,9 +38,9 @@ func TestCaptureSeenMatchesServingRollingAuthority(t *testing.T) {
 		owner := int64(7)
 		switch i % 4 {
 		case 1:
-			day = bloomfilter.BloomFilterLookbackDays - 1
+			day = bloomfilter.LookbackDays() - 1
 		case 2:
-			day = bloomfilter.BloomFilterLookbackDays
+			day = bloomfilter.LookbackDays()
 		case 3:
 			owner = 8
 		}
@@ -51,10 +59,7 @@ func TestCaptureSeenMatchesServingRollingAuthority(t *testing.T) {
 	if err != nil || !reflect.DeepEqual(got, want) {
 		t.Fatalf("capture changed owner, rolling boundary, or chunk behavior: %v", err)
 	}
-	keys := make([]string, bloomfilter.BloomFilterLookbackDays)
-	for i := range keys {
-		keys[i] = bloomfilter.GetKeyForDate(now.AddDate(0, 0, -i))
-	}
+	keys := bloomfilter.BucketKeys(time.Now())
 	historyScript, verificationScript := discovery.ReplayConsumptionReadScripts()
 	for _, kind := range []string{"history", "seen"} {
 		groups := []int64{}

@@ -473,7 +473,7 @@ func (e *Engine) Execute(ctx context.Context, owner int64, r Request, mode Mode,
 						limit = MaxSnapshotCandidates
 					}
 					if recallsource.IsItemIDIndex(channel) {
-						limit = 20
+						limit = recallsource.ItemIDIndexLimit
 					}
 					if channel == "new_ugc_recall" {
 						limit = 10

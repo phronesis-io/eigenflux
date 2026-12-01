@@ -23,8 +23,8 @@ Records all users' impression history within specific time periods.
 
 - **Key Design**: `bf:global:{YYYYMMDD}` (daily rolling, e.g., `bf:global:20260306`)
 - **Value Format**: `{agent_id}:{group_id}` (e.g., `u_10086:doc_9527`)
-- **Lifecycle**: Keep daily keys for 30 days and check the current day and the preceding six for delivery deduplication
-- **Operations**: Relies on RedisBloom module's `BF.MADD` and `BF.MEXISTS`
+- **Lifecycle**: Keep daily keys for 30 days and check the configured window including today (default 7 days) for delivery deduplication
+- **Operations**: Uses Redis set membership with `SADD` and `SMISMEMBER`
 
 ### 2.2 User-Specific Pagination Cache (Delivery Buffer)
 
@@ -85,7 +85,7 @@ This is the heaviest logic, responsible for fetching from search engine and clea
 2. **Engine Recall**: Query search engine with time decay parameters, fetch Top N candidate `group_id` list (e.g., N=500)
 3. **Batch Deduplication Check**:
    - Concatenate these 500 `group_id` into `{agent_id}:{group_id}` format
-   - Use Redis Pipeline to concurrently execute `BF.MEXISTS` on last 7 days' 7 bloom filters
+   - Pipeline one `SMISMEMBER` per configured daily bucket (`BLOOM_LOOKBACK_DAYS`, default 7)
    - If any day's bloom filter returns `true`, remove that `group_id` from candidate set
 4. **Truncate and Cache**:
    - Assume 300 "clean data" remain after deduplication

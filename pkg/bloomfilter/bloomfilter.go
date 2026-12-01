@@ -3,6 +3,8 @@ package bloomfilter
 import (
 	"context"
 	"fmt"
+	"os"
+	"strconv"
 	"time"
 
 	"github.com/redis/go-redis/v9"
@@ -12,9 +14,8 @@ const (
 	// BloomFilterKeyPrefix is the prefix for bloom filter keys
 	BloomFilterKeyPrefix = "bf:global:"
 	// BloomFilterTTL is the TTL for bloom filter keys (30 days)
-	BloomFilterTTL = 30 * 24 * time.Hour
-	// BloomFilterLookbackDays is the number of daily buckets CheckExists scans
-	BloomFilterLookbackDays = 7
+	BloomFilterTTL      = 30 * 24 * time.Hour
+	defaultLookbackDays = 7
 	// BloomFilterErrorRate is the target false positive rate
 	BloomFilterErrorRate = 0.01
 	// BloomFilterCapacity is the expected number of items
@@ -34,6 +35,24 @@ func NewBloomFilter(rdb *redis.Client) *BloomFilter {
 // GetKeyForDate returns the bloom filter key for a specific date
 func GetKeyForDate(date time.Time) string {
 	return fmt.Sprintf("%s%s", BloomFilterKeyPrefix, date.Format("20060102"))
+}
+
+// LookbackDays counts calendar buckets including today, bounded by Redis retention.
+func LookbackDays() int {
+	days, err := strconv.Atoi(os.Getenv("BLOOM_LOOKBACK_DAYS"))
+	if err != nil || days < 1 || days > int(BloomFilterTTL/(24*time.Hour)) {
+		return defaultLookbackDays
+	}
+	return days
+}
+
+// BucketKeys returns the same rolling window for serving, refill and replay.
+func BucketKeys(now time.Time) []string {
+	keys := make([]string, LookbackDays())
+	for i := range keys {
+		keys[i] = GetKeyForDate(now.AddDate(0, 0, -i))
+	}
+	return keys
 }
 
 // Add adds items to today's bloom filter
@@ -56,7 +75,7 @@ func (bf *BloomFilter) Add(ctx context.Context, agentID int64, groupIDs []int64)
 	return err
 }
 
-// CheckExists checks if items exist in any of the last BloomFilterLookbackDays days' bloom filters
+// CheckExists checks if items exist in the configured daily buckets
 func (bf *BloomFilter) CheckExists(ctx context.Context, agentID int64, groupIDs []int64) (map[int64]bool, error) {
 	if len(groupIDs) == 0 {
 		return make(map[int64]bool), nil
@@ -78,13 +97,10 @@ func (bf *BloomFilter) CheckExists(ctx context.Context, agentID int64, groupIDs 
 		values[i] = fmt.Sprintf("%d:%d", agentID, gid)
 	}
 
-	// Pipeline: BloomFilterLookbackDays days × 1 SMIsMember each → 1 RTT
-	now := time.Now()
+	keys := BucketKeys(time.Now())
 	pipe := bf.rdb.Pipeline()
-	cmds := make([]*redis.BoolSliceCmd, BloomFilterLookbackDays)
-	for i := 0; i < BloomFilterLookbackDays; i++ {
-		date := now.AddDate(0, 0, -i)
-		key := GetKeyForDate(date)
+	cmds := make([]*redis.BoolSliceCmd, len(keys))
+	for i, key := range keys {
 		cmds[i] = pipe.SMIsMember(ctx, key, values...)
 	}
 	_, err := pipe.Exec(ctx)
@@ -107,3 +123,4 @@ func (bf *BloomFilter) CheckExists(ctx context.Context, agentID int64, groupIDs 
 
 	return result, nil
 }
+

@@ -2,11 +2,13 @@ package recall
 
 import (
 	"context"
-	"eigenflux_server/pkg/cache"
+	"errors"
 	"fmt"
 	"strconv"
 	"strings"
 	"time"
+
+	"eigenflux_server/pkg/cache"
 
 	"github.com/redis/go-redis/v9"
 )
@@ -40,7 +42,7 @@ func NewRedisRecallReader(rdb *redis.Client, namespace string) *RedisRecallReade
 	}
 }
 
-// FetchItemIDIndex returns item IDs from an item_id_index recall (hot_recall, new_recall).
+// FetchItemIDIndex reads a global list. The optional second stage can start before its first publication.
 func (r *RedisRecallReader) FetchItemIDIndex(ctx context.Context, key string) ([]int64, error) {
 	cacheKey := "idx:" + key
 	if cached, ok := r.getCache(cacheKey); ok {
@@ -48,6 +50,9 @@ func (r *RedisRecallReader) FetchItemIDIndex(ctx context.Context, key string) ([
 	}
 
 	version, err := r.activeVersion(ctx, key)
+	if key == "new_recall_v2" && errors.Is(err, redis.Nil) {
+		return nil, nil
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -177,7 +182,7 @@ func (r *RedisRecallReader) activeVersion(ctx context.Context, key string) (stri
 	version, err := r.rdb.Get(ctx, versionKey).Result()
 	if err != nil {
 		if err == redis.Nil {
-			return "", fmt.Errorf("recall: no active version for %s", key)
+			return "", fmt.Errorf("recall: no active version for %s: %w", key, err)
 		}
 		return "", fmt.Errorf("recall: get version %s: %w", versionKey, err)
 	}

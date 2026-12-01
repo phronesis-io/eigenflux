@@ -442,8 +442,9 @@ func captureDeepLexical(ctx context.Context, c discovery.Context, groups, ids []
 
 func allowedConsumptionVerification(args []any) bool {
 	_, script := discovery.ReplayConsumptionReadScripts()
-	const firstMember = 3 + bloomfilter.BloomFilterLookbackDays
-	if len(args) < firstMember || fmt.Sprint(args[1]) != script || fmt.Sprint(args[2]) != strconv.Itoa(bloomfilter.BloomFilterLookbackDays) || len(args) > firstMember+discovery.MaxRefillGroups {
+	days := bloomfilter.LookbackDays()
+	firstMember := 3 + days
+	if len(args) < firstMember || fmt.Sprint(args[1]) != script || fmt.Sprint(args[2]) != strconv.Itoa(days) || len(args) > firstMember+discovery.MaxRefillGroups {
 		return false
 	}
 	for _, key := range args[3:firstMember] {
@@ -458,11 +459,7 @@ func allowedConsumptionVerification(args []any) bool {
 // member once across the remote link. It does not change online dedup behavior.
 func captureSeen(ctx context.Context, remote *redis.Client, owner int64, docs []discovery.Document) (map[string]bool, error) {
 	_, script := discovery.ReplayConsumptionReadScripts()
-	keys := make([]string, bloomfilter.BloomFilterLookbackDays)
-	now := time.Now()
-	for i := range keys {
-		keys[i] = bloomfilter.GetKeyForDate(now.AddDate(0, 0, -i))
-	}
+	keys := bloomfilter.BucketKeys(time.Now())
 	args := []any{}
 	unique := map[int64]bool{}
 	prefix := strconv.FormatInt(owner, 10) + ":"

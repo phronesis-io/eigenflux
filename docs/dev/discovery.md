@@ -933,7 +933,7 @@ over filling every request to its requested size.
 
 Consumption-history enumeration is atomically capped at 65,536 personal-set
 members. At most 8,192 numerically newest groups are verified against the same
-seven daily buckets (today and the previous six) used by delivery dedup. The refreshed personal-set TTL alone
+configured daily buckets (`BLOOM_LOOKBACK_DAYS`, default seven including today) used by delivery dedup. The refreshed personal-set TTL alone
 never authorizes an exclusion. Groups rejected as consumed in the current
 request take priority within the exclusion budget. Redis 7 `EVAL_RO` scripts
 perform reads only; membership verification sends each group once and removes

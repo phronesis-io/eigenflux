@@ -73,3 +73,15 @@ func Names(s Source) []string {
 	}
 	return names
 }
+
+// ItemIDIndexLimit bounds global-list fanout before hydration.
+const ItemIDIndexLimit = 20
+
+// IsItemIDIndex identifies global lists published by the offline SQL jobs.
+func IsItemIDIndex(channel string) bool {
+	switch channel {
+	case "hot_recall", "new_recall", "new_recall_v2", "new_ugc_recall":
+		return true
+	}
+	return false
+}

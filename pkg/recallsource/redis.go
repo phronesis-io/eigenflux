@@ -6,15 +6,6 @@ import (
 	"eigenflux_server/pkg/recall"
 )
 
-// IsItemIDIndex identifies global lists published by the offline SQL jobs.
-func IsItemIDIndex(channel string) bool {
-	switch channel {
-	case "hot_recall", "new_recall", "new_recall_v2", "new_ugc_recall":
-		return true
-	}
-	return false
-}
-
 // RedisRecallSource implements RecallSource for Redis-based recall indices
 // (hot_recall, new_recall). It reads item ID lists from Redis via RedisRecallReader.
 type RedisRecallSource struct {
@@ -40,6 +31,9 @@ func (r *RedisRecallSource) Recall(ctx context.Context, userID string, limit int
 	ids, err := r.reader.FetchItemIDIndex(ctx, r.key)
 	if err != nil {
 		return nil, err
+	}
+	if r.source == NewRecallV2 && (limit <= 0 || limit > ItemIDIndexLimit) {
+		limit = ItemIDIndexLimit
 	}
 	if limit > 0 && len(ids) > limit {
 		ids = ids[:limit]
