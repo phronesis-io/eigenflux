@@ -24,21 +24,21 @@ func desktopPMInboxURL(endpoint string, query url.Values) (string, error) {
 	return u.String(), desktopnotify.ValidateURL(u.String())
 }
 
-func (w *accountWatch) deliverPMOwnerDesktopNotice(ctx context.Context, entry dispatch.PMNoticeEntry) error {
+func (w *accountWatch) deliverPMOwnerDesktopNotice(ctx context.Context, b dispatch.Binding, entry dispatch.PMNoticeEntry) error {
 	restore := func(cause error) error {
-		return errors.Join(cause, dispatch.RetryCodexPMNotice(context.WithoutCancel(ctx), *w.binding, entry, false, time.Now(), false))
+		return errors.Join(cause, dispatch.RetryCodexPMNotice(context.WithoutCancel(ctx), b, entry, false, time.Now(), false))
 	}
 	if w.desktop == nil {
 		return restore(nil)
 	}
-	if err := w.dispatchIdentityOK(); err != nil {
+	if err := w.dispatchIdentityFor(&b); err != nil {
 		return restore(err)
 	}
-	message, err := pmOwnerDesktopMessage(w.server.Endpoint, w.scope, w.binding.AgentID, entry.ID, []dispatch.PMNoticeEntry{entry})
+	message, err := pmOwnerDesktopMessage(w.server.Endpoint, w.scope, b.AgentID, entry.ID, []dispatch.PMNoticeEntry{entry})
 	if err != nil {
 		return restore(err)
 	}
-	err = dispatch.HandoffPMNotice(ctx, *w.binding, entry.ID, func() error {
+	err = dispatch.HandoffPMNotice(ctx, b, entry.ID, func() error {
 		return w.desktop.Enqueue(message)
 	})
 	if errors.Is(err, dispatch.ErrPMNoticeSuperseded) {

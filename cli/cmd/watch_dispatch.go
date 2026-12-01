@@ -55,18 +55,20 @@ func (w *accountWatch) enableDispatch() error {
 	w.runAgent = (dispatch.Runner{Binding: b}).Run
 	// Enable only implemented exact-bound adapters. Capability/status separately
 	// report real-host acceptance; never substitute queue/exec or visible input.
-	mainRunner := dispatch.MainNoticeRunner{Target: dispatch.MainNoticeTarget{Host: b.Host, SessionID: b.MainSessionID, HiddenInputEnabled: dispatch.MainNoticeBindingEnabled(b), Binding: b}}
-	w.runPMMainNotice = func(ctx context.Context, prompt string, beforeSubmit func() error) (dispatch.Result, error) {
+	w.runPMMainNotice = func(ctx context.Context, b dispatch.Binding, prompt string, beforeSubmit func() error) (dispatch.Result, error) {
 		if !w.mainNoticeRunMu.TryLock() {
 			return dispatch.Result{}, dispatch.ErrMainNoticeBusy
 		}
 		defer w.mainNoticeRunMu.Unlock()
-		runner := mainRunner
+		runner := dispatch.MainNoticeRunner{Target: dispatch.MainNoticeTarget{Host: b.Host, SessionID: b.MainSessionID, HiddenInputEnabled: dispatch.MainNoticeBindingEnabled(b), Binding: b}}
 		runner.BeforeSubmit = beforeSubmit
 		return runner.Run(ctx, prompt)
 	}
 	w.runMainNotice = func(ctx context.Context, prompt string) (dispatch.Result, error) {
-		return w.runPMMainNotice(ctx, prompt, nil)
+		if err := w.dispatchIdentityFor(&b); err != nil {
+			return dispatch.Result{}, err
+		}
+		return w.runPMMainNotice(ctx, b, prompt, func() error { return w.dispatchIdentityFor(&b) })
 	}
 	w.backfillCommissionDiagnostics()
 	return nil
@@ -157,6 +159,10 @@ func (w *accountWatch) pollPMPage(ctx context.Context, cursor string) (string, b
 }
 
 func (w *accountWatch) dispatchIdentityOK() error {
+	return w.dispatchIdentityFor(nil)
+}
+
+func (w *accountWatch) dispatchIdentityFor(expected *dispatch.Binding) error {
 	if w.notificationsOnly {
 		return w.notificationIdentityOK()
 	}
@@ -165,7 +171,14 @@ func (w *accountWatch) dispatchIdentityOK() error {
 		if err != nil {
 			return err
 		}
-		if b.Revision != w.binding.Revision || b.MainSessionID != w.binding.MainSessionID || b.Env["CODEX_HOME"] != w.binding.Env["CODEX_HOME"] || !sameBindingIdentity(b, *w.binding) {
+		pinned := w.binding
+		if b.Host != pinned.Host || b.Mode != pinned.Mode || b.Revision != pinned.Revision || b.Env["CODEX_HOME"] != pinned.Env["CODEX_HOME"] || !sameBindingIdentity(b, *pinned) {
+			return errWatchConfiguration
+		}
+		if expected != nil && b.MainSessionID != expected.MainSessionID && b.Host == "codex" && b.Mode == "native" {
+			return dispatch.ErrMainNoticeBusy
+		}
+		if (b.Host != "codex" || b.Mode != "native") && b.MainSessionID != pinned.MainSessionID {
 			return errWatchConfiguration
 		}
 	}
