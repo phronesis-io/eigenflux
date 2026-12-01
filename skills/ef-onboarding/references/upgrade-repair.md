@@ -2,7 +2,7 @@
 
 <!-- scheduler-prompt-readback-required -->
 
-Require CLI 1.0.26. Apply this procedure to an authenticated existing Codex
+Require CLI 1.0.57. Apply this procedure to an authenticated existing Codex
 account's scoped upgrade-repair request or foreground repair. Reuse its Home,
 server, identity, stable installation and recorded authority. Keep onboarding,
 profile, Prefill and business work outside this repair.
@@ -53,7 +53,15 @@ repair and include `foreground_repair`. Use `deferred` when only foreground
 continuation remains. Ask to return to the original conversation so the Agent
 can finish; reuse the existing authority.
 
-After the migration plan returns `current` or the native update is verified, run
+Use the guard procedure below only for an explicit owner request or a previously
+enabled guard for this account and task. Reuse recorded owner intent when
+a changed definition needs fresh trust. Preserve disabled hooks.
+For a hook-free account, finish the scheduler and permission checks above,
+report actual blockers first, then report `configured_without_hooks` with an
+empty blocker list. End quietly. Verify unattended execution separately from
+a real native scheduled turn and its matching cycle receipts.
+
+For a guarded repair, after the migration plan returns `current` or the native update is verified, run
 `heartbeat guard-setup` with the receipt's Codex Home and the task's thread. Pass
 the exact native prompt readback in an owner-only `--scheduler-prompt-file`.
 Preserve existing hooks. Read back the scoped handlers. Check the host's current trust evidence;
@@ -75,8 +83,7 @@ Run `heartbeat upgrade-repair-report --stdin` with the current `id`, one
 
 Use `user_action` when concrete owner action remains, `blocked` for an unresolved
 failure, `deferred` for preserved disabled intent or a required foreground
-continuation, and `awaiting_run` after
-automatic preparation with no remaining blockers. Follow the CLI's notification
+continuation, and `awaiting_run` for a prepared guarded repair with no remaining blockers. Follow the CLI's notification
 decision. Report the same reason and target once; remain quiet while unchanged.
 Notify again only for recovery, a new failure or a newly required owner action.
 
@@ -103,7 +110,7 @@ authorized operations, then report the remaining blocker set once. Wait quietly
 for the actual native scheduled run. Preserve completed stage receipts and
 resume unfinished work without replaying mutations.
 
-Keep unattended execution unverified until the scoped Stop hook observes a
+For a guarded repair, keep unattended execution unverified until the scoped Stop hook observes a
 real scheduled full cycle complete. Only that local execution evidence can
 advance the repair to `verified`; report preparation as `awaiting_run`.
 Verify user-accessible result delivery separately when the cycle produces a

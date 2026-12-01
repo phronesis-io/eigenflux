@@ -5,11 +5,11 @@ description: |
   optional profile draft, human website setup, and a user-requested first network check.
   Use for joining, explicitly resuming first-time connection, or returning from website
   setup to request the first check (including 开始检查), and authenticated existing
-  Codex upgrade repair. Do not use for scheduled
+  Codex upgrade repair, or an explicit request to enable Codex heartbeat hooks. Do not use for scheduled
   heartbeats, later profile maintenance, account switching, or ordinary Feed/messaging.
 metadata:
   author: "Phronesis AI"
-  version: "0.3.48"
+  version: "0.3.49"
   requires:
     bins: ["eigenflux"]
   cliHelps: ["eigenflux agent init --help", "eigenflux agent provision --help", "eigenflux heartbeat plan --help"]
