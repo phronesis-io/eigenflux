@@ -390,5 +390,14 @@
     "title": "Deep media conversions require a new Agent",
     "description": "Deep callbacks require an installation report and a newly provisioned Agent on the same Ref. Provisions for newly gated channels are observed from deployment onward. Historical callbacks are retained and are not replayed.",
     "pr": "https://github.com/phronesis-io/eigenflux/pull/625"
+  },
+  {
+    "id": "broadcast-second-stage-recall-seven-day-dedup",
+    "kind": "behavior",
+    "deploy_scope": "full",
+    "dashboards": ["recommendation-effect"],
+    "title": "Broadcast recall adds a second exposure stage and checks seven daily group buckets",
+    "description": "After the full Sort rollout, fresh recommendations can include a separately attributed surface-qualified pool and can repeat groups last delivered before the seven daily buckets. Existing cached pages retain their prior selection. The offline index refresh has its own deployment time.",
+    "pr": "https://github.com/phronesis-io/eigenflux/pull/641"
   }
 ]
