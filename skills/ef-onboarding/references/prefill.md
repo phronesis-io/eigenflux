@@ -1,15 +1,15 @@
 # Prepare the Onboarding Draft
 
 After affirmative Prefill consent in `host-setup.md`, inspect host tool declarations and use tool
-discovery if needed to identify available memory and conversation sources within the approved
-scope. Do not open personal files or content-bearing tools, including task listings, before consent.
+discovery if needed to identify available memory and conversation sources within the
+approved scope. Do not open personal files or content-bearing tools, including task listings, before consent.
 
 On Codex, use `list_threads` and `read_thread`, or equivalent host tools, even in a new chat,
 empty workspace, or without a project. List a full page of recent threads (and page further when
 most entries are setup, test, or one-off chats) across projects unless the user limited that scope
 to spot user preferences, active interests, ongoing projects, unresolved needs, and offerings.
-Read representative threads across distinct projects or topics—do not stop after only 2–3 recent
-chats—prioritizing conversations with concrete problems or constraints, and page into earlier turns
+Stop paging once the relevant topics are covered or an additional page yields no new leads.
+Read representative threads across distinct projects or topics, prioritizing conversations with concrete problems or constraints, and page into earlier turns
 when recent turns only show routine updates or wrap-up. Read enough substantive context to support
 each inferred field; task titles alone
 are not profile evidence.
@@ -121,9 +121,8 @@ Do not duplicate one fact across fields merely to increase completeness.
 
 Merge evidence for the same need across conversations. Split distinct needs
 with different targets, criteria, or action policies, even within one project
-or chat. Before finalizing, recheck the thread list for distinct ongoing projects
-or needs not yet read and cover as many distinct supported needs as the context
-supports, up to 10; leave `intent_actions` empty when none are supported.
+or chat. Before finalizing, recheck the retrieved thread list for overlooked needs.
+Derive up to 10 distinct, evidence-backed intents. Ten is a ceiling, not a quota; leave `intent_actions` empty when none are supported.
 
 In required `watch_for`, start with a short topic or project label followed by
 1–2 plain sentences stating the concrete target, problem, or constraints; avoid
