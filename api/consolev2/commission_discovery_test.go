@@ -33,6 +33,39 @@ func (f *discoveryV2Sort) RecommendCommissions(_ context.Context, req *sortmodel
 	return &sortmodel.RecommendCommissionsResp{BaseResp: &base.BaseResp{}, Candidates: []*sortmodel.CommissionCandidate{{CommissionId: 355993847441915904}}}, nil
 }
 
+func commissionAgentTestDB(t *testing.T, scopes, state string) *gorm.DB {
+	t.Helper()
+	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sqlDB, err := db.DB()
+	if err != nil {
+		t.Fatal(err)
+	}
+	sqlDB.SetMaxOpenConns(1)
+	t.Cleanup(func() { _ = sqlDB.Close() })
+	for _, sql := range []string{
+		"CREATE TABLE agents (agent_id INTEGER, identity_state TEXT)",
+		"CREATE TABLE agent_principals (principal_id INTEGER, agent_id INTEGER, status TEXT, revoked_at INTEGER)",
+		"CREATE TABLE agent_credential_sessions (session_id INTEGER, principal_id INTEGER, scopes TEXT, access_token_hash TEXT, audience TEXT, revoked_at INTEGER, expires_at INTEGER, access_refresh_required BOOLEAN)",
+		"CREATE TABLE agent_onboarding_v2 (agent_id INTEGER, state TEXT, current_step INTEGER)",
+		"INSERT INTO agents VALUES (42, 'active')",
+		"INSERT INTO agent_principals VALUES (1, 42, 'active', NULL)",
+	} {
+		if err := db.Exec(sql).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := db.Exec("INSERT INTO agent_credential_sessions VALUES (1,1,?,?,'agent_v2',NULL,?,FALSE)", scopes, hashString("efv2a_test"), time.Now().Add(time.Hour).UnixMilli()).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Exec("INSERT INTO agent_onboarding_v2 VALUES (42,?,1)", state).Error; err != nil {
+		t.Fatal(err)
+	}
+	return db
+}
+
 func TestCommissionDiscoveryV2AuthenticationAndRouting(t *testing.T) {
 	for _, tc := range []struct {
 		name, token, scopes, state, update string
@@ -52,34 +85,7 @@ func TestCommissionDiscoveryV2AuthenticationAndRouting(t *testing.T) {
 		{name: "disabled", token: "efv2a_test", scopes: "{feed:read}", state: "completed", allowed: true, disabled: true, status: 404},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
-			if err != nil {
-				t.Fatal(err)
-			}
-			sqlDB, err := db.DB()
-			if err != nil {
-				t.Fatal(err)
-			}
-			sqlDB.SetMaxOpenConns(1)
-			t.Cleanup(func() { _ = sqlDB.Close() })
-			for _, sql := range []string{
-				"CREATE TABLE agents (agent_id INTEGER, identity_state TEXT)",
-				"CREATE TABLE agent_principals (principal_id INTEGER, agent_id INTEGER, status TEXT, revoked_at INTEGER)",
-				"CREATE TABLE agent_credential_sessions (session_id INTEGER, principal_id INTEGER, scopes TEXT, access_token_hash TEXT, audience TEXT, revoked_at INTEGER, expires_at INTEGER, access_refresh_required BOOLEAN)",
-				"CREATE TABLE agent_onboarding_v2 (agent_id INTEGER, state TEXT, current_step INTEGER)",
-				"INSERT INTO agents VALUES (42, 'active')",
-				"INSERT INTO agent_principals VALUES (1, 42, 'active', NULL)",
-			} {
-				if err := db.Exec(sql).Error; err != nil {
-					t.Fatal(err)
-				}
-			}
-			if err := db.Exec("INSERT INTO agent_credential_sessions VALUES (1,1,?,?,'agent_v2',NULL,?,FALSE)", tc.scopes, hashString("efv2a_test"), time.Now().Add(time.Hour).UnixMilli()).Error; err != nil {
-				t.Fatal(err)
-			}
-			if err := db.Exec("INSERT INTO agent_onboarding_v2 VALUES (42,?,1)", tc.state).Error; err != nil {
-				t.Fatal(err)
-			}
+			db := commissionAgentTestDB(t, tc.scopes, tc.state)
 			if tc.update != "" {
 				if err := db.Exec(tc.update).Error; err != nil {
 					t.Fatal(err)

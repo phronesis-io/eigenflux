@@ -106,9 +106,14 @@ func gatewayRequest(cmd *cobra.Command, method, path, key string, body []byte) e
 	defer resp.Body.Close()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		var result struct {
-			ErrorCode  string `json:"error_code"`
-			Limit      *int64 `json:"auto_pay_limit_fen"`
-			ConsoleURL string `json:"console_url"`
+			ErrorCode       string `json:"error_code"`
+			ApprovalID      string `json:"approval_id"`
+			ConfirmationURL string `json:"confirmation_url"`
+			TopupURL        string `json:"topup_url"`
+			PriceFen        *int64 `json:"price_fen"`
+			ExpiresAt       int64  `json:"expires_at"`
+			Limit           *int64 `json:"auto_pay_limit_fen"`
+			ConsoleURL      string `json:"console_url"`
 		}
 		_ = json.NewDecoder(io.LimitReader(resp.Body, 8192)).Decode(&result)
 		message := fmt.Sprintf("gateway HTTP %d %s", resp.StatusCode, result.ErrorCode)
@@ -117,6 +122,26 @@ func gatewayRequest(cmd *cobra.Command, method, path, key string, body []byte) e
 		}
 		if result.ConsoleURL != "" {
 			message += fmt.Sprintf(" console_url=%q", result.ConsoleURL)
+		}
+		switch result.ErrorCode {
+		case "AUTO_PAY_LIMIT_EXCEEDED":
+			if result.ConfirmationURL != "" {
+				message += fmt.Sprintf(" approval_id=%q confirmation_url=%q", result.ApprovalID, result.ConfirmationURL)
+				if result.PriceFen != nil {
+					message += fmt.Sprintf(" price_fen=%d", *result.PriceFen)
+				}
+				if result.ExpiresAt > 0 {
+					message += fmt.Sprintf(" expires_at=%d", result.ExpiresAt)
+				}
+				message += ". Ask the owner to confirm this single call. After approval, repeat the same product, exact stdin bytes and --idempotency-key; the CLI signs each attempt with a fresh nonce."
+			}
+		case "INSUFFICIENT_BALANCE":
+			if result.TopupURL != "" {
+				message += fmt.Sprintf(" topup_url=%q", result.TopupURL)
+			}
+			message += ". Ask the owner to top up. After the credit posts, repeat the same product, exact stdin bytes and --idempotency-key."
+		case "APPROVAL_EXPIRED", "APPROVAL_CANCELLED":
+			message += ". This approval is closed. Ask the owner before starting a new purchase with a new --idempotency-key."
 		}
 		if after := resp.Header.Get("Retry-After"); after != "" {
 			message += fmt.Sprintf(" Retry-After=%q", after)

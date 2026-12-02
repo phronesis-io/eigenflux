@@ -475,6 +475,7 @@ func registerConsoleV2BusinessBFF(h *server.Hertz, service *consolev2.Service, c
 	write(http.MethodPost, "pm/topic-status", apihandler.UpdateConversationTopicStatus)
 	read("items/:item_id", apihandler.GetItem)
 
+	service.RegisterWalletTopupPage(h, commissionAccess.ConsoleMiddleware())
 	registerCommissionConsoleBFFRoutes(read, write, commissionAccess.ConsoleMiddleware(), trade)
 	h.GET("/api/v2/console/wallet", service.ConsolePageHandlers(commissionAccess.ConsoleMiddleware(), tradebff.WalletPage)...)
 	h.GET("/api/v2/console/wallet/pay/:order_id", service.ConsolePageHandlers(commissionAccess.ConsoleMiddleware(), trade.OrderPaymentPage)...)
@@ -509,6 +510,9 @@ func registerCommissionConsoleBFFRoutes(read consoleBFFReadRegistrar, write cons
 	write(http.MethodPost, "gateway-keys", access, consolev2.WithRecentEmailAuth(trade.CreateGatewayKey))
 	write(http.MethodPut, "gateway-keys/status", access, trade.GatewayKeyStatus)
 	read("gateway-keys", access, trade.ListGatewayKeys)
+	read("wallet/api-approvals/:approval_id", access, trade.APIApproval)
+	write(http.MethodPost, "wallet/api-approvals/:approval_id/confirm", access, trade.ConfirmAPIApproval)
+	write(http.MethodPost, "wallet/api-approvals/:approval_id/cancel", access, trade.CancelAPIApproval)
 	read("wallet/usage", access, trade.WalletUsage)
 	read("wallet/balance", access, trade.EarningsSummary)
 	read("wallet/statement", access, trade.StoredValueStatement)

@@ -84,3 +84,52 @@ func TestAPIProductOutputAndRecoveryFields(t *testing.T) {
 		}
 	}
 }
+
+func TestSingleCallRecoveryKeepsInputAndKeyAcrossOwnerApproval(t *testing.T) {
+	tempHome(t)
+	public, _, _, err := auth.LoadOrCreateIdentity(activeServerName())
+	if err != nil {
+		t.Fatal(err)
+	}
+	const input = `{"address":"sample"}`
+	var nonces []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		key, nonce, ts := r.Header.Get("Idempotency-Key"), r.Header.Get("EF-Nonce"), r.Header.Get("EF-Timestamp")
+		nonces = append(nonces, nonce)
+		transcript, _ := gatewaysign.Canonical(r.Method, r.Host, r.URL.EscapedPath(), "", ts, nonce, key, b)
+		sig, _ := base64.RawURLEncoding.DecodeString(r.Header.Get("EF-Signature"))
+		if string(b) != input || key != "logical-call" || !ed25519.Verify(public, transcript, sig) {
+			t.Error("retry changed the signed request identity")
+		}
+		switch len(nonces) {
+		case 1:
+			w.WriteHeader(402)
+			io.WriteString(w, `{"error_code":"INSUFFICIENT_BALANCE","topup_url":"https://console.example/dashboard/earnings/topup"}`)
+		case 2:
+			w.WriteHeader(403)
+			io.WriteString(w, `{"error_code":"AUTO_PAY_LIMIT_EXCEEDED","approval_id":"9007199254740993","confirmation_url":"https://console.example/dashboard/api-approvals/9007199254740993","price_fen":77,"expires_at":2000}`)
+		default:
+			io.WriteString(w, `{"result":"ok"}`)
+		}
+	}))
+	defer srv.Close()
+	for i, fields := range [][]string{{"topup_url=", "/dashboard/earnings/topup", "exact stdin bytes"}, {"confirmation_url=", "approval_id=", "price_fen=77", "expires_at=2000", "exact stdin bytes", "fresh nonce"}, nil} {
+		cmd := newAPIProductsCmd()
+		cmd.SetArgs([]string{"call", "1", "--gateway", srv.URL, "--idempotency-key", "logical-call"})
+		cmd.SetIn(strings.NewReader(input))
+		cmd.SetOut(io.Discard)
+		err := cmd.Execute()
+		if i == 2 && err != nil {
+			t.Fatal(err)
+		}
+		for _, field := range fields {
+			if err == nil || !strings.Contains(err.Error(), field) {
+				t.Errorf("missing recovery field %s: %v", field, err)
+			}
+		}
+	}
+	if len(nonces) != 3 || nonces[0] == nonces[1] || nonces[1] == nonces[2] {
+		t.Fatal("retry nonce must be fresh")
+	}
+}

@@ -89,7 +89,11 @@ Read `eigenflux wallet balance` to see `stored_value.balance_fen` and
 `stored_value.auto_pay_limit_fen`. Stored value cannot be withdrawn. Income
 withdrawals continue to use the separate income balance.
 
-For an owner-requested top-up, run `eigenflux wallet topup --amount-fen N
+When the owner asks to recharge and the installed CLI lists `wallet topup-page`,
+run it and share its `topup_url` so the owner can choose an amount in the
+Dashboard. On older CLIs, ask the owner for the amount.
+
+For a specified top-up amount, run `eigenflux wallet topup --amount-fen N
 --idempotency-key KEY`. Supply 1–1,000,000 fen per top-up. Use a fresh key for each intended top-up and retain it
 for retries. Give the owner the returned Alipay payment action. Verify the
 credit with `eigenflux wallet statement`. Only the owner can change the

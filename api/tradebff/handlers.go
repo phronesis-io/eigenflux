@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -105,6 +106,11 @@ func (s *Service) proxy(ctx context.Context, c *app.RequestContext, scope, opera
 	if err != nil {
 		if strings.HasPrefix(operation, "wallet.withdrawals.") {
 			replyWalletError(c, err)
+			return
+		}
+		var upstream *UpstreamError
+		if strings.HasPrefix(operation, "wallet.api_approval.") && errors.As(err, &upstream) && upstream.Status == http.StatusGone {
+			replyError(c, http.StatusGone, "APPROVAL_EXPIRED", "本次调用的支付确认已过期")
 			return
 		}
 		status := upstreamStatus(err)

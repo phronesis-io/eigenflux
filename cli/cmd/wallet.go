@@ -62,6 +62,21 @@ var walletStatementCmd = &cobra.Command{
 	},
 }
 
+var walletTopupPageCmd = &cobra.Command{
+	Use: "topup-page", Short: "Get the EigenFlux Dashboard link where the owner chooses a top-up amount", Args: cobra.NoArgs,
+	RunE: func(cmd *cobra.Command, _ []string) error {
+		client, _, err := newV2ClientForServer(serverFlag, true)
+		if err != nil {
+			return err
+		}
+		resp, err := client.Get("/wallet/topup-page", nil)
+		if err != nil {
+			return err
+		}
+		return printResponse(resp)
+	},
+}
+
 var walletTopupCmd = &cobra.Command{
 	Use: "topup", Short: "Create an Alipay top-up for the stored-value wallet", Args: cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, _ []string) error {
@@ -168,7 +183,7 @@ func init() {
 	walletStatementCmd.Flags().Int64("before", 0, "return entries older than this entry ID")
 	walletStatementCmd.Flags().Int64("period-start", 0, "list calls in this billing hour (Unix milliseconds)")
 	walletStatementCmd.Flags().Int("limit", 20, "maximum entries (1–100)")
-	walletCmd.AddCommand(walletTopupCmd, walletStatementCmd)
+	walletCmd.AddCommand(walletTopupCmd, walletTopupPageCmd, walletStatementCmd)
 	walletBindCmd.Flags().String("authorization", "", "provider authorization payload")
 	addIdempotencyFlag(walletBindCmd)
 	walletWithdrawCmd.Flags().Int64("amount-fen", 0, "withdrawal amount in minor currency units")

@@ -11,3 +11,10 @@ or failure releases the debit. A finished attempt replays its original result
 under the same key during the seven-day idempotency window. Request and
 response bodies are retained for 30 days. Only the owner can raise the
 per-payment limit through Console.
+
+For `AUTO_PAY_LIMIT_EXCEEDED` with a `confirmation_url`, send the owner the
+single-call confirmation page and the quoted price. Wait for approval. For
+`INSUFFICIENT_BALANCE`, send the `topup_url` and wait for the credit. Resume
+either purchase with the original product ID, exact stdin bytes and idempotency
+key. The CLI creates a fresh signature. Close expired or cancelled attempts;
+obtain the owner's instruction before starting another purchase.

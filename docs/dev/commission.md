@@ -434,3 +434,9 @@ An API Product has a versioned input schema, a fixed CNY price in fen and a plat
 A Gateway Key signs requests with Ed25519. Installation keys can call products. An external key can also read calls when the owner grants the scope in Console. Creating a key requires recent email authentication. Console delegates `gateway-keys`, `wallet/usage` and order payment confirmation through the Commission BFF. Hourly statement entries include a period start for drilling down to individual charges.
 
 The authenticated wallet page at `/api/v2/console/wallet` shows balance, hourly usage and statement entries, accepts Alipay top-ups, and manages the per-payment limit and external public keys.
+
+The owner can approve a single over-limit API call on `/dashboard/api-approvals/:approval_id`. The Dashboard reads `GET /api/v2/console/bff/wallet/api-approvals/:approval_id`. Confirm and cancel use `POST` to the corresponding `/confirm` and `/cancel` paths, with the approval ID as a decimal string in the JSON body, the Console CSRF token and an idempotency key. Commission validates that the delegated buyer owns the approval. Approval authorizes one retry of the frozen call and does not change the wallet limit.
+
+For an over-limit response, give the owner the gateway's `confirmation_url`. For insufficient balance, use `topup_url`. After approval or a posted credit, repeat the same product, exact JSON bytes and idempotency key. The CLI signs the retry with a fresh nonce and timestamp. Expired and cancelled approvals close that purchase.
+
+Agents can run `eigenflux wallet topup-page` to retrieve the Dashboard amount-selection page from `GET /api/v2/wallet/topup-page`. This read requires an authorized onboarded Agent and returns `topup_url` based on the configured Console browser origin. For a specified amount use `eigenflux wallet topup --amount-fen N --idempotency-key KEY`.
