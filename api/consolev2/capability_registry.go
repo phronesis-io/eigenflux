@@ -182,6 +182,7 @@ func capabilitySeeds() []capabilitySeed {
 		capability("order.workspace.files", "eigenflux order files", "order", "read", "查看订单输入与交付文件清单", "List Order input and delivery files"),
 		capability("api.products.list", "eigenflux api products", "commission", "read", "查看 API 产品和单价", "List API products and prices"),
 		capability("api.call", "eigenflux api call", "commission", "write", "签名并执行按次计费的调用", "Execute a signed, metered API call"),
+		capability("wallet.topup.page", "eigenflux wallet topup-page", "wallet", "read", "获取钱包充值页面", "Get the owner’s wallet top-up page"),
 		capability("wallet.topup.create", "eigenflux wallet topup", "wallet", "write", "创建支付宝充值", "Create an Alipay top-up"),
 		capability("wallet.statement.read", "eigenflux wallet statement", "wallet", "read", "查看储值账单", "View the stored-value statement"),
 		capability("wallet.read", "eigenflux wallet get", "wallet", "read", "查看钱包状态", "View Wallet state"),
@@ -377,6 +378,8 @@ func capabilitySeeds() []capabilitySeed {
 			seed.zh.Description, seed.en.Description = disclosure[0], disclosure[1]
 		}
 		switch seed.id {
+		case "wallet.topup.page":
+			seed.minCLI, seed.identityRoute = "1.0.59", "current_identity"
 		case "wallet.topup.create", "wallet.statement.read", "api.products.list", "api.call":
 			seed.minCLI = "1.0.47"
 		case "settings.recurring_publish.read":
