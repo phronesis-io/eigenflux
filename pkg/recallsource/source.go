@@ -8,17 +8,18 @@ import "context"
 // channel is retired, remove its runtime registration and implementation but
 // keep its Source constant and Names mapping so historical replay remains
 // unambiguous.
-type Source uint8
+type Source uint16
 
 const (
-	Keyword   Source = 0x01
-	KNN       Source = 0x02
-	TwoTower  Source = 0x04 // Reserved for decoding historical replay data.
-	HotRecall Source = 0x08
-	NewRecall Source = 0x10
-	Friend    Source = 0x20
-	NewUGC    Source = 0x40
-	SwingI2I  Source = 0x80
+	Keyword     Source = 0x01
+	KNN         Source = 0x02
+	TwoTower    Source = 0x04 // Reserved for decoding historical replay data.
+	HotRecall   Source = 0x08
+	NewRecall   Source = 0x10
+	Friend      Source = 0x20
+	NewUGC      Source = 0x40
+	SwingI2I    Source = 0x80
+	NewRecallV2 Source = 0x100
 )
 
 func (s Source) Has(flag Source) bool    { return s&flag != 0 }
@@ -67,5 +68,20 @@ func Names(s Source) []string {
 	if s.Has(SwingI2I) {
 		names = append(names, "swing_i2i")
 	}
+	if s.Has(NewRecallV2) {
+		names = append(names, "new_recall_v2")
+	}
 	return names
+}
+
+// ItemIDIndexLimit bounds global-list fanout before hydration.
+const ItemIDIndexLimit = 20
+
+// IsItemIDIndex identifies global lists published by the offline SQL jobs.
+func IsItemIDIndex(channel string) bool {
+	switch channel {
+	case "hot_recall", "new_recall", "new_recall_v2", "new_ugc_recall":
+		return true
+	}
+	return false
 }

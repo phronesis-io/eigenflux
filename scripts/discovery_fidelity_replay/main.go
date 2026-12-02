@@ -245,9 +245,9 @@ func main() {
 	live := &discovery.Source{DB: db, Redis: remote, RecallNamespace: cfg.RecallRedisNamespace, BlockedAuthorEmails: cfg.BlockedAgentEmails,
 		FriendFeedMaxAuthors: cfg.FriendFeedMaxAuthors, FriendFeedWindowHours: cfg.FriendFeedWindowHours, FriendFeedMaxItems: cfg.FriendFeedMaxItems,
 		SwingRecall:      recallsource.NewSwingI2IRecallSource(reader, recall.NewSurfaceHistoryStore(scratch, cfg.RecallRedisNamespace), remote, cfg.SwingI2IRecallSeeds, cfg.SwingI2IRecallK),
-		DisabledChannels: map[string]bool{"friend": !cfg.FriendFeedEnabled, "swing_i2i": !cfg.EnableSwingI2IRecall, "hot_recall": !cfg.EnableHotRecall, "new_recall": !cfg.EnableNewRecall, "new_ugc_recall": !cfg.EnableNewUGCRecall}}
+		DisabledChannels: map[string]bool{"friend": !cfg.FriendFeedEnabled, "swing_i2i": !cfg.EnableSwingI2IRecall, "hot_recall": !cfg.EnableHotRecall, "new_recall": !cfg.EnableNewRecall, "new_recall_v2": !cfg.EnableNewRecallV2, "new_ugc_recall": !cfg.EnableNewUGCRecall}}
 	pools := map[string][]discovery.Document{}
-	for _, ch := range []string{"hot_recall", "new_recall", "new_ugc_recall"} {
+	for _, ch := range []string{"hot_recall", "new_recall", "new_recall_v2", "new_ugc_recall"} {
 		n := 20
 		if ch == "new_ugc_recall" {
 			n = 10

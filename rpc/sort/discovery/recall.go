@@ -19,6 +19,8 @@ func (d Document) RecallSources() recallsource.Source {
 			sources |= recallsource.HotRecall
 		case "new_recall":
 			sources |= recallsource.NewRecall
+		case "new_recall_v2":
+			sources |= recallsource.NewRecallV2
 		case "friend":
 			sources |= recallsource.Friend
 		case "swing_i2i":

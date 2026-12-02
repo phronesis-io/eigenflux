@@ -33,6 +33,12 @@ func initDiscovery(ctx context.Context, cfg *config.Config, policies func(contex
 	if cfg.DiscoveryGBDTBPS < 0 || cfg.DiscoveryGBDTBPS > 10000 {
 		return nil, nil, fmt.Errorf("DISCOVERY_GBDT_BPS must be in [0,10000]")
 	}
+	if cfg.DiscoveryRatingAgeShadowBPS < 0 || cfg.DiscoveryRatingAgeShadowBPS > 10000 {
+		return nil, nil, fmt.Errorf("DISCOVERY_RATING_AGE_SHADOW_BPS must be in [0,10000]")
+	}
+	if cfg.DiscoveryFeedbackDCNBPS < 0 || cfg.DiscoveryFeedbackDCNBPS > 10000 {
+		return nil, nil, fmt.Errorf("DISCOVERY_FEEDBACK_DCN_BPS must be in [0,10000]")
+	}
 	if cfg.DiscoveryRatingLRV2BPS < 0 || cfg.DiscoveryRatingLRV2BPS > 10000 {
 		return nil, nil, fmt.Errorf("DISCOVERY_RATING_LR_V2_BPS must be in [0,10000]")
 	}
@@ -84,7 +90,7 @@ func initDiscovery(ctx context.Context, cfg *config.Config, policies func(contex
 		SwingRecall: recallsource.NewSwingI2IRecallSource(reader, recall.NewSurfaceHistoryStore(mq.RDB, cfg.RecallRedisNamespace), mq.RDB, cfg.SwingI2IRecallSeeds, cfg.SwingI2IRecallK),
 		DisabledChannels: map[string]bool{
 			"friend": !cfg.FriendFeedEnabled, "swing_i2i": !cfg.EnableSwingI2IRecall,
-			"hot_recall": !cfg.EnableHotRecall, "new_recall": !cfg.EnableNewRecall, "new_ugc_recall": !cfg.EnableNewUGCRecall,
+			"hot_recall": !cfg.EnableHotRecall, "new_recall": !cfg.EnableNewRecall, "new_recall_v2": !cfg.EnableNewRecallV2, "new_ugc_recall": !cfg.EnableNewUGCRecall,
 		},
 	}
 	engine := &discovery.Engine{
@@ -95,6 +101,11 @@ func initDiscovery(ctx context.Context, cfg *config.Config, policies func(contex
 		IDs:      ids, Rules: rules, Policies: policies, Sources: sources,
 		GBDTBPS:       cfg.DiscoveryGBDTBPS,
 		RatingNextBPS: cfg.DiscoveryRatingLRV2BPS, PGCAuthors: pgcAuthors,
+	}
+	if cfg.DiscoveryFeedbackDCNBPS > 0 {
+		engine.FeedbackBPS = cfg.DiscoveryFeedbackDCNBPS
+		engine.RatingAgeShadowBPS = cfg.DiscoveryRatingAgeShadowBPS
+		engine.Feedback = discovery.NewFeedbackClient()
 	}
 	interval, err := time.ParseDuration(cfg.DiscoveryLRReloadInterval)
 	if err != nil {

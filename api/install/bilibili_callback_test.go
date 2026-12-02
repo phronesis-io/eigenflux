@@ -43,12 +43,12 @@ func TestBilibiliTrackIDMacroFallsBackToOtherAttribution(t *testing.T) {
 }
 
 func TestBilibiliEventTimestamp(t *testing.T) {
-	tok := &Token{CopiedAt: 1604888786102, ReportedAt: 1604888888000}
+	tok := &Token{CopiedAt: 1604888786102, ReportedAt: 1604888888000, ProvisionedAt: 1604888999000}
 	if got := bilibiliEventTimestamp(tok, bilibiliEventFormSubmit); got != tok.CopiedAt {
 		t.Fatalf("FORM_SUBMIT timestamp = %d, want %d", got, tok.CopiedAt)
 	}
-	if got := bilibiliEventTimestamp(tok, bilibiliEventClueValid); got != tok.ReportedAt {
-		t.Fatalf("CLUE_VALID timestamp = %d, want %d", got, tok.ReportedAt)
+	if got := bilibiliEventTimestamp(tok, bilibiliEventClueValid); got != tok.ProvisionedAt {
+		t.Fatalf("CLUE_VALID timestamp = %d, want %d", got, tok.ProvisionedAt)
 	}
 }
 

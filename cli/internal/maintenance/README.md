@@ -94,7 +94,7 @@ pinned cycle even when the host supplies a new continuation turn ID. Transcript 
 a bounded local host adapter, not a stable cross-host protocol; unreadable current
 cycle evidence blocks stopping instead of establishing completion.
 
-Codex foreground setup uses `heartbeat guard-setup` to append owner-thread and
+Explicit Codex heartbeat hook setup uses `heartbeat guard-setup` to append owner-thread and
 Agent-fenced Stop, UserPromptSubmit, PermissionRequest and Interrupt hooks.
 Guard setup requires the exact native scheduler prompt readback. Use the existing
 native migration plan to update stale prompts in place before configuring the
@@ -171,7 +171,7 @@ acknowledged prompts stay quiet. Rules changes remain foreground
 operations under verified authority. Hook trust remains an owner operation.
 
 `heartbeat upgrade-repair-report --stdin` records the complete fixed blocker
-set and pending state. It cannot assert trust or success. Acknowledge only the
+set and pending state. Hook-free repairs finish configuration with `configured_without_hooks` and no blockers. This state carries no claim of unattended execution and does not trigger a recovery notice. Guarded repairs require independent run evidence. Acknowledge only the
 exact submitted combined prompt using `upgrade-repair-ack`; do not acknowledge
 whatever blocker set happens to be latest after an asynchronous turn. The Stop
 hook marks acceptance verified only for a post-request full completed cycle

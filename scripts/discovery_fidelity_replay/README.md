@@ -98,7 +98,7 @@ searches and read-only consumption scripts, and calculate the same content
 fingerprint near the data; full source
 text crosses the connection only for exclusion filters. A cross-language parity
 test covers Unicode, HTML escaping, slot ordering and IDs above 2^53.
-Consumption parity tests cover owner isolation, the 30-day boundary and chunking. This mode
+Set `BLOOM_LOOKBACK_DAYS` in the capture process to the serving value. Consumption parity tests cover owner isolation, the seven- and thirty-day bucket boundaries and chunking. This mode
 requires the read host's `/etc/eigenflux/runtime.env` and Python standard library;
 it creates no remote files and sends no delivery/feedback requests. The normal
 local capture transport narrows friend recall to IDs because that channel only

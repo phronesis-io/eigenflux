@@ -49,6 +49,7 @@ func (s Service) recordAsync(ctx context.Context, owner int64, x discovery.Execu
 			}
 			history = append(history, historyEntry{key, fmt.Sprint(d.Ref.ID)})
 			if x.Mode == discovery.Recommendation {
+				metrics.ObserveNewRecallV2Impression(d.Channels)
 				if d.GroupID > 0 {
 					history = append(history, historyEntry{fmt.Sprintf(impr.KeyGroupIDs, owner), fmt.Sprint(d.GroupID)})
 					if !s.DisableDedup {
@@ -150,6 +151,9 @@ func sampleValues(ctx context.Context, owner int64, x discovery.Execution, impre
 	features := map[string]any{"pipeline_version": discovery.PipelineVersion, "search_context": map[string]any{"contexts": x.Contexts, "request_mode": x.Mode, "request_time": now, "fallback_reason": x.FallbackReason}}
 	if version := reqinfo.ClientFromContext(ctx).CLIVer; version != "" {
 		features["context"] = map[string]string{"cli_ver": version}
+	}
+	if x.FeedbackOutcome != "" {
+		features["feedback_outcome"] = x.FeedbackOutcome
 	}
 	if len(x.Experiments) > 0 {
 		features["experiments"] = x.Experiments

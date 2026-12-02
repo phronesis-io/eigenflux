@@ -11,7 +11,7 @@ import subprocess
 import tarfile
 import tempfile
 
-PRODUCT = "a17183f4e0f2ae4eb268e646a204afdea4b11f88"
+PRODUCT = "0fd771a368425182d79d48e44419bacde316800f"
 ORIGIN = "https://cdn.eigenflux.ai"
 ROOT = Path(__file__).resolve().parents[2]
 

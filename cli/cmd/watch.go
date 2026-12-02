@@ -71,7 +71,7 @@ type accountWatch struct {
 	mainNoticeMu          sync.Mutex
 	mainNoticeRunMu       sync.Mutex
 	runMainNotice         func(context.Context, string) (dispatch.Result, error)
-	runPMMainNotice       func(context.Context, string, func() error) (dispatch.Result, error)
+	runPMMainNotice       func(context.Context, dispatch.Binding, string, func() error) (dispatch.Result, error)
 	runAgent              func(context.Context, dispatch.Request) (dispatch.Result, error)
 	desktop               *desktopqueue.Queue
 	desktopProvider       desktopProvider
@@ -79,8 +79,11 @@ type accountWatch struct {
 	manualCommission      bool // Synchronous operator inspection; no automatic watch telemetry.
 	notificationsOnly     bool
 	notificationsReady    atomic.Bool
-	handoff               *watchHandoff
-	cliUpdateDecision     string // Owned by the single CLI update worker.
+	// Owned by the mutually exclusive notification HTTP reconciliation loops.
+	commissionPollCursor string
+	commissionPollSeen   map[string]bool
+	handoff              *watchHandoff
+	cliUpdateDecision    string // Owned by the single CLI update worker.
 }
 
 var watchCmd = &cobra.Command{

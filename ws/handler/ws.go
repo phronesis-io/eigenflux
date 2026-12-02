@@ -51,6 +51,14 @@ func New(authClient authservice.Client, pmClient pmservice.Client, rdb *goredis.
 	return h
 }
 
+// ServeHealth completes a transport probe and closes before entering the agent hub.
+func (h *Handler) ServeHealth(_ context.Context, c *app.RequestContext) {
+	_ = h.Upgrader.Upgrade(c, func(ws *websocket.Conn) {
+		defer ws.Close()
+		_ = ws.WriteControl(websocket.CloseMessage, websocket.FormatCloseMessage(websocket.CloseNormalClosure, ""), time.Now().Add(time.Second))
+	})
+}
+
 func (h *Handler) Serve(ctx context.Context, c *app.RequestContext) {
 	// Extract token from query param.
 	token := c.Query("token")

@@ -74,7 +74,7 @@ func fireGoogleAdsInstallCallback(ref string) {
 		if !won || tok.Gclid == "" {
 			return
 		}
-		code, err := reportGoogleAdsInstallConversion(tok.Token, tok.Gclid, tok.ReportedAt)
+		code, err := reportGoogleAdsInstallConversion(tok.Token, tok.Gclid, tok.provisionedInstallAt())
 		if err != nil {
 			logger.Default().Error("Google Ads Data Manager callback failed", "ref", ref, "code", code, "err", err)
 		}

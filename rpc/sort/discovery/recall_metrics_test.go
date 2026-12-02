@@ -22,7 +22,7 @@ func TestRecommendationRetainsRecallMetrics(t *testing.T) {
 	}
 	// Recalled but already seen: counts in candidates, never in impressions.
 	s.seen["broadcast:9"] = true
-	labels := []string{"keyword", "hot_recall", "new_recall", "new_ugc_recall"}
+	labels := []string{"keyword", "hot_recall", "new_recall", "new_recall_v2", "new_ugc_recall"}
 	before := map[string]float64{}
 	for _, label := range labels {
 		before[label] = feedCount(label)
@@ -51,8 +51,8 @@ func TestRecommendationRetainsRecallMetrics(t *testing.T) {
 }
 
 func TestRecallSourcesPreservesLabels(t *testing.T) {
-	d := Document{Ref: SourceRef{Broadcast, 1}, Channels: []string{"lexical", "dense", "hot_recall", "new_recall", "new_ugc_recall", "friend", "swing_i2i", "lexical", "unknown"}}
-	want := recallsource.Keyword | recallsource.KNN | recallsource.HotRecall | recallsource.NewRecall | recallsource.NewUGC | recallsource.Friend | recallsource.SwingI2I
+	d := Document{Ref: SourceRef{Broadcast, 1}, Channels: []string{"lexical", "dense", "hot_recall", "new_recall", "new_recall_v2", "new_ugc_recall", "friend", "swing_i2i", "lexical", "unknown"}}
+	want := recallsource.Keyword | recallsource.KNN | recallsource.HotRecall | recallsource.NewRecall | recallsource.NewRecallV2 | recallsource.NewUGC | recallsource.Friend | recallsource.SwingI2I
 	if got := d.RecallSources(); got != want {
 		t.Fatalf("sources = %x, want keyword|knn|hot|new|new_ugc", got)
 	}

@@ -211,7 +211,7 @@ func recoverUpdatedWatch(ctx context.Context, expected dispatch.Binding, binding
 func recoverWatchAfterUpdate(cmd *cobra.Command, cfg *config.Config, manual bool) updateWatchRecovery {
 	r := recoverWatchAfterUpdateOnPlatform(cmd, cfg, manual, runtime.GOOS)
 	if codexUpgradeRepairEnabled() && r.Reason != "owner_disabled" && r.Reason != "owner_setup_disabled" {
-		if repair, err := currentUpgradeRepair(true); err == nil && repair.Status != "verified" {
+		if repair, err := currentUpgradeRepair(true); err == nil && repair.Status != "verified" && repair.Status != repairConfiguredWithoutHooks {
 			r.UpgradeRepair = repair
 		}
 	}

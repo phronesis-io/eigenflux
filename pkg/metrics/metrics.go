@@ -138,6 +138,11 @@ var (
 		Help: "Total items impressed (served) by recall source.",
 	}, []string{"source"})
 
+	NewRecallV2Impressions = prometheus.NewCounterVec(prometheus.CounterOpts{
+		Name: "new_recall_v2_impressions_total",
+		Help: "Delivered broadcasts from new_recall_v2 by overlap with other recall channels. Overlap with v1 takes precedence.",
+	}, []string{"overlap"})
+
 	RecallFeedTotal = prometheus.NewCounterVec(prometheus.CounterOpts{
 		Name: "recall_feed_total",
 		Help: "Total items entering feed by recall source (before dedup).",
@@ -243,7 +248,7 @@ func init() {
 		RPCRequestDuration, RPCRequestsTotal,
 		ConsumerMessagesTotal, ConsumerMessageDuration, ConsumerLag, ConsumerRetryTotal,
 		ItemPublishToProcessDuration,
-		RecallImpressionTotal, RecallFeedTotal, NewUGCInjectedTotal,
+		RecallImpressionTotal, NewRecallV2Impressions, RecallFeedTotal, NewUGCInjectedTotal,
 		SortRecallCategoryTotal, SortFeedCategoryTotal,
 		LLMCallDuration, LLMReasoningTokens, LLMCompletionTokens,
 		LRRankerReloadTotal, LRRankerFallbackTotal, LRRankerScoredItemsTotal,
@@ -254,4 +259,30 @@ func init() {
 		FriendNotificationIdentityMissingTotal,
 		CommissionNotificationDeliveryTotal, CommissionNotificationDeliveryLatency,
 	)
+}
+
+// ObserveNewRecallV2Impression classifies one delivered broadcast using the union
+// of its channels. A delivery that includes v1 and other channels counts once.
+func ObserveNewRecallV2Impression(channels []string) {
+	hasV2, hasV1, hasOther := false, false, false
+	for _, ch := range channels {
+		switch ch {
+		case "new_recall_v2":
+			hasV2 = true
+		case "new_recall":
+			hasV1 = true
+		default:
+			hasOther = true
+		}
+	}
+	if !hasV2 {
+		return
+	}
+	overlap := "v2_only"
+	if hasV1 {
+		overlap = "with_v1"
+	} else if hasOther {
+		overlap = "with_other"
+	}
+	NewRecallV2Impressions.WithLabelValues(overlap).Inc()
 }

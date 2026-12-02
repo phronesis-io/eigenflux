@@ -79,11 +79,11 @@ func fireXHSCallback(ref, eventType string) {
 		if !won || t.ClickID == "" {
 			return // already succeeded, no 聚光 click id, or not claimable
 		}
-		code, err := reportXHSConversion(t.ClickID, eventType)
+		code, err := reportXHSConversion(t, eventType)
 		if err != nil {
 			logger.Default().Error("install xhs callback failed", "ref", ref, "event_type", eventType, "code", code, "err", err)
 		}
-		if e := SetCallbackCode(db.DB, ref, eventType, code); e != nil {
+		if e := SetCallbackCode(db.DB, ref, eventType, code, t.Cb102SentAt); e != nil {
 			logger.Default().Error("install xhs callback set code failed", "ref", ref, "event_type", eventType, "err", e)
 		}
 		if code == 0 {
@@ -95,13 +95,17 @@ func fireXHSCallback(ref, eventType string) {
 // reportXHSConversion POSTs one aurora.leads conversion for clickID with the
 // given eventType and returns the platform response code (0 = accepted, >0 =
 // platform error) or -2 on a transport/token error.
-func reportXHSConversion(clickID, eventType string) (int, error) {
+func reportXHSConversion(t *Token, eventType string) (int, error) {
+	at := time.Now().UnixMilli()
+	if eventType == EventInstall {
+		at = t.provisionedInstallAt()
+	}
 	body := map[string]interface{}{
 		"advertiser_id": xhsAdvertiserID,
 		"method":        "aurora.leads",
 		"event_type":    eventType,
-		"conv_time":     time.Now().UnixMilli(),
-		"click_id":      clickID,
+		"conv_time":     at,
+		"click_id":      t.ClickID,
 	}
 	if xhsAuthEnabled {
 		token, err := getXHSAccessToken()

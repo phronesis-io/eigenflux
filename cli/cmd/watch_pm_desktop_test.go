@@ -220,7 +220,7 @@ func TestCodexPMOwnerNoticeDesktopFallback(t *testing.T) {
 			if scenario != "desktop-disabled" {
 				w.desktop = q
 			}
-			w.runPMMainNotice = func(_ context.Context, prompt string, commit func() error) (dispatch.Result, error) {
+			w.runPMMainNotice = func(_ context.Context, target dispatch.Binding, prompt string, commit func() error) (dispatch.Result, error) {
 				rules, summary, ok := strings.Cut(prompt, dispatch.PMOwnerNoticeMarker)
 				wantURL := w.binding.Endpoint + "/dashboard/messages?important=1"
 				if !ok || !strings.HasSuffix(rules, wantURL) || !strings.Contains(rules, "exactly one Markdown link") ||
@@ -349,7 +349,7 @@ func TestCodexPMDesktopQueueReceiptSurvivesInterruptedHandoff(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	w.runPMMainNotice = func(context.Context, string, func() error) (dispatch.Result, error) {
+	w.runPMMainNotice = func(context.Context, dispatch.Binding, string, func() error) (dispatch.Result, error) {
 		t.Fatal("desktop receipt was ignored after the main chat became available")
 		return dispatch.Result{}, nil
 	}

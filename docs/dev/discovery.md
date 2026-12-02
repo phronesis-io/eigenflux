@@ -395,7 +395,7 @@ forward components for their served ES generation. This prerequisite applies
 even when `ENABLE_NEED_SEARCH=false`; changing the route switch does not restore
 the old ES-feature storage contract.
 
-Recall uses lexical/dense channels and existing hot/new/new-UGC Redis
+Recall uses lexical/dense channels and hot, first-stage new, second-stage new, and new-UGC Redis
 lists where enabled. Broadcast recommendations also run `swing_i2i` when
 `ENABLE_SWING_I2I_RECALL=true`, using the existing surfaced-item seeds and
 neighbor index. The user seed expansion runs once per request, independently
@@ -756,7 +756,7 @@ captured legacy input records remain historical data, not runtime dependencies.
 With `ENABLE_NEED_SEARCH=true`, broadcast recommendations continue to update
 `recall_feed_total{source}` and `recall_impression_total{source}` used by the
 Recall Sources dashboard. Discovery maps `lexical` to `keyword` and `dense` to
-`knn`; `hot_recall`, `new_recall`, and `new_ugc_recall` retain their labels.
+`knn`; `hot_recall`, `new_recall`, `new_recall_v2`, and `new_ugc_recall` retain their labels.
 `friend` and `swing_i2i` retain their existing labels and contribute only when
 their channels actually recall or deliver broadcasts.
 
@@ -933,7 +933,7 @@ over filling every request to its requested size.
 
 Consumption-history enumeration is atomically capped at 65,536 personal-set
 members. At most 8,192 numerically newest groups are verified against the same
-30 daily buckets used by delivery dedup. The refreshed personal-set TTL alone
+configured daily buckets (`BLOOM_LOOKBACK_DAYS`, default seven including today) used by delivery dedup. The refreshed personal-set TTL alone
 never authorizes an exclusion. Groups rejected as consumed in the current
 request take priority within the exclusion budget. Redis 7 `EVAL_RO` scripts
 perform reads only; membership verification sends each group once and removes

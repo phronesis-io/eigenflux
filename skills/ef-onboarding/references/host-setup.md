@@ -286,26 +286,14 @@ an unverified permission rule for a verified recurring trigger.
 
 ## Execution and delivery acceptance
 
-For authenticated Codex setup or foreground repair, require CLI 1.0.23 and run
-`heartbeat guard-setup --codex-home <absolute-owner-codex-home> --thread
-<verified-trigger-thread> --scheduler-prompt-file <absolute-readback-file>`
-with the established CLI prefix. Use the installer receipt's Codex configuration,
-the native scheduler's verified owner thread, and an owner-only file containing
-the exact native task prompt.
-Require the complete canonical prompt and preserve its verified launcher.
-Repair a confirmed launcher-only task through the existing native migration
-procedure, applying its full execution prompt to the same task. Preserve its
-thread, cadence, enabled/paused state and watch ownership; read it back before
-configuring the prompt-fenced hooks.
-Read back the appended account/thread-scoped hooks. Preserve existing hooks.
-Complete the host's hook review through `/hooks` or Settings > Hooks. Keep
-`configured` and `trust_pending` separate from actual hook execution; record
-an unsupported host or pending review as incomplete acceptance.
+During initial Codex setup, preserve the native schedule and verify its execution
+permissions. Use the scheduled CLI plan and cycle receipts for acceptance.
+Skip hook installation and review throughout initial connection and first check.
 
-After completed website access, verify the first real scheduled run: trigger observation, plan delivery,
+After completed website access, verify the first real scheduled run: native scheduled turn, plan delivery,
 completed required stages and the accessible result. Confirm the exact launcher
 and stage commands against active Rules. Keep task existence, notification
-readiness, hook configuration and unattended execution as separate results.
+readiness and unattended execution as separate results.
 Reuse existing receipts and report missing evidence without repeating work.
 
 Record scheduler readback, actual background execution, completed cycle and
@@ -341,3 +329,21 @@ authority and reuse the same trigger. A successful foreground command does not
 prove unattended execution. Use persistent native scheduling; session-only
 loops do not establish persistent setup. Stop on actual host denials without
 changing security policy or switching execution mechanisms to bypass them.
+
+## Optional Codex heartbeat hooks
+
+When the owner explicitly requests heartbeat hooks for an authenticated Codex task, require CLI 1.0.23 and run
+`heartbeat guard-setup --codex-home <absolute-owner-codex-home> --thread
+<verified-trigger-thread> --scheduler-prompt-file <absolute-readback-file>`
+with the established CLI prefix. Use the installer receipt's Codex configuration,
+the native scheduler's verified owner thread, and an owner-only file containing
+the exact native task prompt.
+Require the complete canonical prompt and preserve its verified launcher.
+Repair a confirmed launcher-only task through the existing native migration
+procedure, applying its full execution prompt to the same task. Preserve its
+thread, cadence, enabled/paused state and watch ownership; read it back before
+configuring the prompt-fenced hooks.
+Read back the appended account/thread-scoped hooks. Preserve existing hooks.
+Complete the host's hook review through `/hooks` or Settings > Hooks. Keep
+`configured` and `trust_pending` separate from actual hook execution; record
+an unsupported host or pending review as pending hook activation.
