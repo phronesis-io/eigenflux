@@ -12,6 +12,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -442,5 +443,19 @@ func TestProbeInitializesAndCleansRuntimeWithoutModelInput(t *testing.T) {
 	defer h.mu.Unlock()
 	if h.killed["sessionId"] == nil || h.killed["expectedRuntimeId"] == nil {
 		t.Fatalf("runtime not cleaned: %v", h.killed)
+	}
+}
+
+func TestNeedsControlDiscovery(t *testing.T) {
+	for path, want := range map[string]bool{
+		"":                                    true,
+		"/tmp/workbuddy-pac-1234-abc012.sock": runtime.GOOS == "darwin",
+		"/tmp/sidecar-abc012.sock":            false,
+		"/tmp/custom.sock":                    false,
+		"/tmp/workbuddy-pac-custom.sock":      false,
+	} {
+		if got := needsControlDiscovery(path); got != want {
+			t.Errorf("needsControlDiscovery(%q) = %v, want %v", path, got, want)
+		}
 	}
 }
