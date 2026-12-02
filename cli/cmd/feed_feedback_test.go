@@ -353,7 +353,7 @@ func TestExpiredCredentialRefreshOutageKeepsFeedbackDurable(t *testing.T) {
 }
 
 func TestStartupFeedQueueFlushPolicy(t *testing.T) {
-	for _, args := range [][]string{{"feed", "feedback"}, {"feed", "event", "flush"}, {"uninstall"}, {"skills", "uninstall"}, {"uninstall-finalize"}, {"installation"}, {"migrate"}, {"version"}, {"heartbeat", "recovery-notice-ack"}} {
+	for _, args := range [][]string{{"feed", "event", "flush"}, {"uninstall"}, {"skills", "uninstall"}, {"uninstall-finalize"}, {"installation"}, {"migrate"}, {"version"}, {"heartbeat", "recovery-notice-ack"}} {
 		cmd, _, err := rootCmd.Find(args)
 		if err != nil || cmd == rootCmd {
 			t.Fatalf("%v not found: %v", args, err)
@@ -362,7 +362,7 @@ func TestStartupFeedQueueFlushPolicy(t *testing.T) {
 			t.Errorf("%v flushes the Feed queue", args)
 		}
 	}
-	for _, args := range [][]string{{"feed", "poll"}, {"heartbeat", "plan"}, {"settings", "push"}} {
+	for _, args := range [][]string{{"feed", "poll"}, {"feed", "feedback"}, {"heartbeat", "plan"}, {"settings", "push"}} {
 		cmd, _, err := rootCmd.Find(args)
 		if err != nil || !flushesFeedQueue(cmd) {
 			t.Errorf("%v must flush the Feed queue: %v", args, err)
