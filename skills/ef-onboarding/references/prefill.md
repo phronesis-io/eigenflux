@@ -5,12 +5,13 @@ discovery if needed to identify available memory and conversation sources within
 scope. Do not open personal files or content-bearing tools, including task listings, before consent.
 
 On Codex, use `list_threads` and `read_thread`, or equivalent host tools, even in a new chat,
-empty workspace, or without a project. Scan enough recent titles and summaries across projects
-unless the user limited that scope, skipping setup, test, or one-off chats to spot user
-preferences, active interests, ongoing projects, unresolved needs, and offerings. Prioritize
-conversations with concrete problems or constraints; page into earlier turns only when recent
-turns omit the goal or constraints, and stop once clear. Titles and summaries only locate
-threads; support each inferred field with substantive context, as task titles alone
+empty workspace, or without a project. List a full page of recent threads (and page further when
+most entries are setup, test, or one-off chats) across projects unless the user limited that scope
+to spot user preferences, active interests, ongoing projects, unresolved needs, and offerings.
+Read representative threads across distinct projects or topics—do not stop after only 2–3 recent
+chats—prioritizing conversations with concrete problems or constraints, and page into earlier turns
+when recent turns only show routine updates or wrap-up. Read enough substantive context to support
+each inferred field; task titles alone
 are not profile evidence.
 
 Distinguish uninspected sources, unavailable capabilities, denied or failed
@@ -113,15 +114,16 @@ Limits are Unicode characters, not bytes:
   Use 0 when the user has no priority preference.
 
 Review every supported draft field against the approved context before submission.
-Capture concrete goals, needs, capabilities, constraints, and current work when
-evidenced; retain useful de-identified detail rather than generic descriptions.
+Fill each evidenced `identity_card` field—including descriptions, `seeking`,
+`offering`, status, and `interests_negative`—with concrete, de-identified work,
+capabilities, current focus, and preferences rather than terse one-line labels.
 Do not duplicate one fact across fields merely to increase completeness.
 
 Merge evidence for the same need across conversations. Split distinct needs
 with different targets, criteria, or action policies, even within one project
-or chat. Cover every distinct supported ongoing need in the approved context,
-up to 10 (a ceiling, not a quota); leave `intent_actions` empty when none are
-supported.
+or chat. Before finalizing, recheck the thread list for distinct ongoing projects
+or needs not yet read and cover as many distinct supported needs as the context
+supports, up to 10; leave `intent_actions` empty when none are supported.
 
 In required `watch_for`, start with a short topic or project label followed by
 1–2 plain sentences stating the concrete target, problem, or constraints; avoid
