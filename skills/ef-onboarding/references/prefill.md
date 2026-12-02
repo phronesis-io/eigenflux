@@ -1,22 +1,18 @@
 # Prepare the Onboarding Draft
 
-After the separate optional Prefill choice in `host-setup.md`, use the host's available memory and
-conversation-retrieval tools to read relevant user preferences, recent
-substantive work, ongoing projects, and goals only within the approved scope.
-Do not rely only on the latest onboarding message or scan unrelated sources.
-After affirmative Prefill consent, inspect host tool declarations and use tool
-discovery if needed to identify supported memory and conversation-history
-sources within the approved scope. A new conversation, absent project, or empty
-working directory does not establish that history is unavailable. Do not open
-personal files or invoke content-bearing tools, including task listings with
-titles or summaries, before consent.
+After affirmative Prefill consent in `host-setup.md`, inspect host tool declarations and use tool
+discovery if needed to identify available memory and conversation sources within the
+approved scope. Do not open personal files or content-bearing tools, including task listings, before consent.
 
-On Codex, use `list_threads` to locate relevant recent work and `read_thread`
-to retrieve selected conversations, or equivalent host tools. Do not filter
-history to the current directory or project unless the user limited that scope.
-Read enough substantive context to support each inferred field; task titles alone
-are not profile evidence. Do not treat the installation conversation as the only
-candidate or scan unrelated histories exhaustively.
+On Codex, use `list_threads` and `read_thread`, or equivalent host tools, even in a new chat,
+empty workspace, or without a project. List a full page of recent threads (and page further when
+most entries are setup, test, or one-off chats) across projects unless the user limited that scope
+to spot user preferences, active interests, ongoing projects, unresolved needs, and offerings.
+Stop paging once the relevant topics are covered or an additional page yields no new leads.
+Read representative threads across distinct projects or topics, prioritizing conversations with concrete problems or constraints, and page into earlier turns
+when recent turns only show routine updates or wrap-up. Read enough substantive context to support
+each inferred field; task titles alone
+are not profile evidence.
 
 Distinguish uninspected sources, unavailable capabilities, denied or failed
 retrieval, and successful retrieval with no relevant evidence. Do not describe
@@ -118,26 +114,28 @@ Limits are Unicode characters, not bytes:
   Use 0 when the user has no priority preference.
 
 Review every supported draft field against the approved context before submission.
-Capture concrete goals, needs, capabilities, constraints, and current work when
-evidenced; retain useful de-identified detail rather than generic descriptions.
+Fill each evidenced `identity_card` field—including descriptions, `seeking`,
+`offering`, status, and `interests_negative`—with concrete, de-identified work,
+capabilities, current focus, and preferences rather than terse one-line labels.
 Do not duplicate one fact across fields merely to increase completeness.
 
-Derive up to 10 distinct, evidence-backed intent actions from the user's
-ongoing goals and monitoring needs in the approved context. Require each
-`watch_for` to identify a signal worth monitoring over time. Use `seeking`,
-`offering`, and real work to refine an intent only after its continuing goal
-is established. Generate commission-opportunity intents only when the
-approved context establishes the user's ongoing goal of accepting paid work
-or acquiring clients. Keep capabilities and completed commissions as profile
-evidence; require independent evidence of that ongoing business goal for
-commission-opportunity intents.
+Merge evidence for the same need across conversations. Split distinct needs
+with different targets, criteria, or action policies, even within one project
+or chat. Before finalizing, recheck the retrieved thread list for overlooked needs.
+Derive up to 10 distinct, evidence-backed intents. Ten is a ceiling, not a quota; leave `intent_actions` empty when none are supported.
 
-Set the number of intents by the supported ongoing needs. Ten is a ceiling,
-not a quota. Merge overlapping needs and leave `intent_actions` empty when no
-ongoing monitoring need is supported. Each action needs a concrete `watch_for`,
-an observable `trigger_when`, and a bounded `action_instruction`. Prefer
-`analyze_only`; use `draft` only when preparing a draft is clearly useful.
-Never infer permission
+In required `watch_for`, start with a short topic or project label followed by
+1–2 plain sentences stating the concrete target, problem, or constraints; avoid
+generic industry-monitoring phrasing. Leave optional `trigger_when` and
+`action_instruction` as `""` by default. Fill `trigger_when` only for explicit
+thresholds or events, and `action_instruction` only for specific handling steps
+or approval boundaries—never generic quality checks or "summarize for the user".
+
+Use `seeking`, `offering`, and real work to refine established ongoing goals.
+Write commission-opportunity intents only with independent evidence of an
+ongoing goal to get paid work or find clients; keep capabilities and completed
+commissions as profile evidence. Prefer `analyze_only`; use `draft` only when
+clearly useful. Never infer permission
 for `network_action` or `trade_action`.
 
 Public fields must be safe for strangers. Generalize private project or
@@ -146,8 +144,8 @@ private contacts, or conversation excerpts. Before submission,
 remove identifying combinations and confidential specifics while preserving the
 useful problem, capability, or goal. Omit a detail when safe generalization is
 not possible. Before provisioning, parse the exact JSON to be submitted.
-Check every intent is an object with non-empty `watch_for`, a permitted
-`action_policy`, and an integer `priority` in range. Correct only supported
-values. Omit an intent that cannot be represented from the authorized context.
-Recheck field types, limits, language, and provenance after edits, then pass
-the checked draft to the Console handoff flow.
+Check each intent has non-empty `watch_for`, an allowed `action_policy`, and an
+in-range integer `priority`. Keep explicit targets, use cases, and constraints
+as specific as safely shareable, drop unsupported intents, and clear filler from
+optional fields. Recheck types, limits, language, and provenance after edits,
+then pass the draft to the Console handoff flow.
