@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
@@ -28,7 +29,7 @@ func TestWatchPMOwnerNoticeRoutesByHost(t *testing.T) {
 				t.Fatal(err)
 			}
 			mainCalls := 0
-			w.runPMMainNotice = func(_ context.Context, prompt string, commit func() error) (dispatch.Result, error) {
+			w.runPMMainNotice = func(_ context.Context, _ dispatch.Binding, prompt string, commit func() error) (dispatch.Result, error) {
 				if err := commit(); err != nil {
 					return dispatch.Result{}, err
 				}
@@ -217,5 +218,75 @@ func TestWatchPMOwnerNoticeReopensCheckpointAfterOnlyReminderWasSaved(t *testing
 		return nil
 	}); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestPendingPMNoticeUsesCurrentInbox(t *testing.T) {
+	ctx := context.Background()
+	w := newDispatchWatchFixture(t, "").watch
+	w.binding.Host, w.binding.Mode = "codex", "native"
+	w.binding.MainSessionID = "01a0d200-9d41-7cd2-9214-3f04761910c4"
+	home := t.TempDir()
+	w.binding.Env = map[string]string{"CODEX_HOME": home}
+	next := "01a21b86-28e8-7310-9850-65b106d67f3f"
+	if err := os.Mkdir(filepath.Join(home, "sessions"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{w.binding.MainSessionID, next} {
+		if err := os.WriteFile(filepath.Join(home, "sessions", "rollout-"+id+".jsonl"), []byte(`{"type":"session_meta","payload":{"id":"`+id+`"}}`+"\n"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := dispatch.WriteJSON(dispatch.BindingPath(w.home, w.server.Name), w.binding); err != nil {
+		t.Fatal(err)
+	}
+	job := dispatchTestNext(t, w)
+	if err := dispatch.SavePMNotice(ctx, *w.binding, job, dispatch.PMOwnerNotice{Topic: "materials", Change: "ready", Summary: "Materials available"}); err != nil {
+		t.Fatal(err)
+	}
+	cmd, _ := bindingTestCommand()
+	for key, value := range map[string]string{"main-session-id": next, "expected-id": w.binding.MainSessionID, "expected-revision": w.binding.Revision, "codex-home": home} {
+		cmd.Flags().String(key, "", "")
+		if err := cmd.Flags().Set(key, value); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := updateWatchMainSession(cmd); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.dispatchIdentityFor(w.binding); !errors.Is(err, dispatch.ErrMainNoticeBusy) {
+		t.Fatalf("stale submission should defer: %v", err)
+	}
+	synced := make(chan error, 1)
+	go func() { synced <- w.syncPMOwnerNotice(ctx) }()
+	defer func() {
+		if err := <-synced; err != nil {
+			t.Errorf("sync after inbox change: %v", err)
+		}
+	}()
+	w.runAgent = func(_ context.Context, req dispatch.Request) (dispatch.Result, error) {
+		return dispatchTestDecision(req, "no_reply"), nil
+	}
+	if err := w.dispatchJob(ctx, job); err != nil {
+		t.Fatal(err)
+	}
+	if status := dispatchTestStatus(t, w, job.ID); status.Code != "agent_decision" || status.Status != "no_reply" {
+		t.Fatal(status)
+	}
+	calls := 0
+	w.runPMMainNotice = func(_ context.Context, target dispatch.Binding, _ string, commit func() error) (dispatch.Result, error) {
+		calls++
+		if target.MainSessionID != next {
+			t.Fatalf("used stale inbox %q", target.MainSessionID)
+		}
+		return dispatch.Result{SessionID: target.MainSessionID, RunID: "turn", Text: "delivered"}, commit()
+	}
+	for range 2 {
+		if err := w.deliverCodexPMOwnerNotice(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if calls != 1 {
+		t.Fatalf("expected one delivery, got %d", calls)
 	}
 }

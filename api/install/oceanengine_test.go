@@ -18,12 +18,12 @@ func TestNormalizeOceanengineClickID(t *testing.T) {
 }
 
 func TestOceanengineEventTimestamp(t *testing.T) {
-	tok := &Token{CopiedAt: 1604888786102, ReportedAt: 1604888888000}
+	tok := &Token{CopiedAt: 1604888786102, ReportedAt: 1604888888000, ProvisionedAt: 1604888999000}
 	if got := oceanengineEventTimestamp(tok, oceanengineEventForm); got != tok.CopiedAt {
 		t.Fatalf("form timestamp = %d, want %d", got, tok.CopiedAt)
 	}
-	if got := oceanengineEventTimestamp(tok, oceanengineEventCustomerEffective); got != tok.ReportedAt {
-		t.Fatalf("customer_effective timestamp = %d, want %d", got, tok.ReportedAt)
+	if got := oceanengineEventTimestamp(tok, oceanengineEventCustomerEffective); got != tok.ProvisionedAt {
+		t.Fatalf("customer_effective timestamp = %d, want %d", got, tok.ProvisionedAt)
 	}
 }
 

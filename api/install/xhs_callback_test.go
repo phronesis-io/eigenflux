@@ -48,7 +48,7 @@ func TestReportXHSConversionAuthOn(t *testing.T) {
 		xhsAPIBase, xhsAuthEnabled, xhsAdvertiserID, xhsToken, xhsTokenExp = oldBase, oldAuth, oldAdv, "", 0
 	}()
 
-	code, err := reportXHSConversion("click_abc", EventCopy)
+	code, err := reportXHSConversion(&Token{ClickID: "click_abc"}, EventCopy)
 	if err != nil {
 		t.Fatalf("reportXHSConversion: %v", err)
 	}
@@ -90,7 +90,7 @@ func TestReportXHSConversionAuthOff(t *testing.T) {
 		xhsAPIBase, xhsAuthEnabled, xhsAdvertiserID, xhsToken, xhsTokenExp = oldBase, oldAuth, oldAdv, "", 0
 	}()
 
-	if _, err := reportXHSConversion("click_def", EventInstall); err != nil {
+	if _, err := reportXHSConversion(&Token{ClickID: "click_def", ReportedAt: 1000, ProvisionedAt: 2000}, EventInstall); err != nil {
 		t.Fatalf("reportXHSConversion: %v", err)
 	}
 	if tokenCalled {
@@ -98,6 +98,9 @@ func TestReportXHSConversionAuthOff(t *testing.T) {
 	}
 	if leadsBody == nil {
 		t.Fatal("aurora.leads not called")
+	}
+	if leadsBody["conv_time"] != float64(2000) {
+		t.Fatalf("install conv_time = %v, want 2000", leadsBody["conv_time"])
 	}
 	if _, ok := leadsBody["access_token"]; ok {
 		t.Fatalf("access_token must be omitted when auth disabled: %v", leadsBody["access_token"])

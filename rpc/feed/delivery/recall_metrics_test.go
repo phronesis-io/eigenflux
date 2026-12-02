@@ -63,3 +63,38 @@ func TestLegacyPagesCountOnlyDeliveredRecallImpressions(t *testing.T) {
 		}
 	}
 }
+
+func TestSecondStageImpressionsByOverlap(t *testing.T) {
+	for _, tc := range []struct {
+		label    string
+		channels []string
+	}{
+		{"v2_only", []string{"new_recall_v2", "new_recall_v2"}},
+		{"with_other", []string{"new_recall_v2", "lexical_recent"}},
+		{"with_v1", []string{"hot_recall", "new_recall", "new_recall_v2"}},
+	} {
+		t.Run(tc.label, func(t *testing.T) {
+			s, e, _ := setup(t)
+			for i := range e.x.Candidates {
+				e.x.Candidates[i].Document.Channels = tc.channels
+			}
+			count := func() float64 {
+				m := &dto.Metric{}
+				metrics.NewRecallV2Impressions.WithLabelValues(tc.label).Write(m)
+				return m.GetCounter().GetValue()
+			}
+			before := count()
+			for i := 0; i < 2; i++ {
+				if _, err := s.Serve(context.Background(), 1, discovery.Request{}, discovery.Recommendation, "retry"); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if _, err := s.Serve(context.Background(), 1, discovery.Request{Query: "design"}, discovery.Search, ""); err != nil {
+				t.Fatal(err)
+			}
+			if got := count() - before; got != 1 {
+				t.Fatalf("got %v for %s, want one delivered broadcast", got, tc.label)
+			}
+		})
+	}
+}

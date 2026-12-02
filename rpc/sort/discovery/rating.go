@@ -29,8 +29,10 @@ const (
 
 var (
 	ratingContentTypes = []string{"info", "demand", "supply", "alert"}
-	ratingChannels     = []string{"dense", "friend", "hot_recall", "lexical", "lexical_recent", "new_recall", "new_ugc_recall", "swing_i2i"}
-	ratingSourceTypes  = []string{"curated", "original", "forwarded"}
+	// The ordered flags are positional weights in the deployed rating LR contract.
+	// Paired scorer inputs and delivery logs carry the complete channel list separately.
+	ratingModelChannels = []string{"dense", "friend", "hot_recall", "lexical", "lexical_recent", "new_recall", "new_ugc_recall", "swing_i2i"}
+	ratingSourceTypes   = []string{"curated", "original", "forwarded"}
 )
 
 // PGCAuthors reports, for each requested author ID, whether the author is a
@@ -89,12 +91,14 @@ type ratingRequest struct {
 	pgc         map[int64]bool
 	// heat holds the challenger's item counts; after a failed read the request
 	// uses the incumbent model.
-	heat       map[int64]RatingCounts
-	heatFailed bool
+	heat            map[int64]RatingCounts
+	heatFailed      bool
+	feedbackFailed  bool
+	feedbackVersion string
 }
 
 func ratingRanked(c Candidate) bool {
-	return c.LR != nil && discoverylr.IsRating(c.LR.Contract)
+	return c.Feedback != nil || (c.LR != nil && discoverylr.IsRating(c.LR.Contract))
 }
 
 func injected(c Candidate) bool {
@@ -125,7 +129,7 @@ func ratingVector(c Candidate, sim ratingSimilarity, channels []string, pgc bool
 	}
 	flag(pgc)
 	flag(d.KnownContact)
-	for _, ch := range ratingChannels {
+	for _, ch := range ratingModelChannels {
 		flag(slices.Contains(channels, ch))
 	}
 	for _, t := range ratingSourceTypes {
@@ -402,6 +406,7 @@ func (e *Engine) rankRating(ctx context.Context, owner int64, kinds []Kind, cont
 		candidates[i].RatingFeatures = vectors[j]
 		candidates[i].FinalScore = result.Probability
 	}
+	e.applyFeedback(ctx, owner, candidates, indices, channels, state)
 	return true
 }
 

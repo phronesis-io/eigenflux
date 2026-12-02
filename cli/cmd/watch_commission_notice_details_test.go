@@ -15,13 +15,17 @@ import (
 
 const noticeTestDeadline = int64(1795000020000)
 
-func commissionNoticeDetailsFixture(t *testing.T, state string, credit bool) *accountWatch {
+func commissionNoticeDetailsFixture(t *testing.T, state string, credit bool, review ...*dispatch.CommissionDeliveryReview) *accountWatch {
 	t.Helper()
-	return commissionNoticeDetailsFixtureWithLabels(t, state, credit, "冰雪奇缘之歌", "Sienna🐈", "测试卖家")
+	return commissionNoticeDetailsFixtureWithLabels(t, state, credit, "冰雪奇缘之歌", "Sienna🐈", "测试卖家", review...)
 }
 
-func commissionNoticeDetailsFixtureWithLabels(t *testing.T, state string, credit bool, service, buyer, seller string) *accountWatch {
+func commissionNoticeDetailsFixtureWithLabels(t *testing.T, state string, credit bool, service, buyer, seller string, review ...*dispatch.CommissionDeliveryReview) *accountWatch {
 	t.Helper()
+	var currentReview *dispatch.CommissionDeliveryReview
+	if len(review) > 0 {
+		currentReview = review[0]
+	}
 	server := httptest.NewServer(http.HandlerFunc(func(out http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet {
 			t.Errorf("notice attempted a mutation: %s %s", r.Method, r.URL.Path)
@@ -34,7 +38,8 @@ func commissionNoticeDetailsFixtureWithLabels(t *testing.T, state string, credit
 				"order_id": "901", "buyer_agent_id": "41", "seller_agent_id": "42", "version": 3, "state": state,
 				"seller_confirm_due_at": noticeTestDeadline, "payment_due_at": noticeTestDeadline,
 				"delivery_due_at": noticeTestDeadline, "buyer_confirm_due_at": noticeTestDeadline,
-				"contract": map[string]any{"title": service, "currency": "CNY", "gross_amount_fen": 10, "seller_net_fen": 8},
+				"delivery_review": currentReview,
+				"contract":        map[string]any{"title": service, "currency": "CNY", "gross_amount_fen": 10, "seller_net_fen": 8},
 			}})
 		case "/api/v1/wallet/credits":
 			if !credit {
@@ -86,15 +91,15 @@ func TestCommissionDesktopNoticeVerifiedDetails(t *testing.T) {
 		credit                              bool
 		want, omit                          []string
 	}{
-		{"credited", "completed", "order.settlement.completed.v1", "", "zh", true, []string{"买家：Sienna", "净入账 ¥0.08", "结算期至 " + deadline}, []string{"¥9.99", "可在控制台查看余额或提现"}},
-		{"credit fallback", "completed", "order.settlement.completed.v1", "", "en", false, []string{"Buyer: Sienna", "Net credited ¥0.08", "See the order for withdrawal availability"}, []string{deadline, "funds have matured"}},
-		{"auto complete", "completed", "order.state.changed.v1", "buyer_confirmation_expired", "zh", false, []string{"确认超时", "已自动完成", "Sienna"}, []string{"净入账"}},
+		{"credited", "completed", "order.settlement.completed.v1", "", "zh", true, []string{"买家：Sienna", "供货款入账 ¥0.08", "结算期至 " + deadline}, []string{"¥9.99", "可在控制台查看余额或提现"}},
+		{"credit fallback", "completed", "order.settlement.completed.v1", "", "en", false, []string{"Buyer: Sienna", "Supply payment credited ¥0.08", "See the order for withdrawal availability"}, []string{deadline, "funds have matured"}},
+		{"auto complete", "completed", "order.state.changed.v1", "buyer_confirmation_expired", "zh", false, []string{"平台已验收", "Sienna"}, []string{"供货款入账"}},
 		{"payment timeout", "cancelled", "order.state.changed.v1", "payment_expired", "zh", false, []string{"付款超时", "Sienna"}, []string{"已退款"}},
 		{"seller timeout", "cancelled", "order.state.changed.v1", "seller_expired", "zh", false, []string{"卖家接单超时", "未扣款"}, []string{"付款超时"}},
 		{"buyer cancellation", "cancelled", "order.state.changed.v1", "cancel", "zh", false, []string{"买家已取消订单"}, []string{"已退款"}},
-		{"refund pending", "refund_pending", "order.state.changed.v1", "delivery_expired", "en", false, []string{"refund in progress", "Refund amount ¥0.10"}, []string{"order refunded"}},
-		{"refund completed", "cancelled", "order.refund.completed.v1", "late_payment_detected", "zh", false, []string{"款项已退还买方", "退款金额 ¥0.10"}, []string{"正在退款"}},
-		{"waiting for seller", "awaiting_seller", "order.state.changed.v1", "", "zh", false, []string{"Sienna", "订单金额 ¥0.10", deadline}, nil},
+		{"refund pending", "refund_pending", "order.state.changed.v1", "delivery_expired", "en", false, []string{"refund in progress"}, []string{"order refunded", "Refund amount ¥0.10"}},
+		{"refund completed", "cancelled", "order.refund.completed.v1", "late_payment_detected", "zh", false, []string{"款项已退还买方"}, []string{"正在退款", "退款金额 ¥0.10"}},
+		{"waiting for seller", "awaiting_seller", "order.state.changed.v1", "", "zh", false, []string{"Sienna", "供货款 ¥0.08", deadline}, nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			w := commissionNoticeDetailsFixture(t, tc.state, tc.credit)
@@ -176,13 +181,13 @@ func TestCommissionMacOSCardFitsPriorityFacts(t *testing.T) {
 		{"completed", "order.state.changed.v1", "buyer_complete", "订单已完成", ""},
 		{"validating", "order.state.changed.v1", "", "交付检查中", ""},
 		{"in_progress", "order.state.changed.v1", "", "已付款 · 待交付", "交付截止 " + desktopCardTime(noticeTestDeadline)},
-		{"awaiting_buyer_confirmation", "order.state.changed.v1", "", "待确认交付", "确认截止 " + desktopCardTime(noticeTestDeadline)},
-		{"completed", "order.settlement.completed.v1", "", "净入账 ¥0.08", "可提现 " + desktopCardTime(noticeTestDeadline)},
+		{"awaiting_buyer_confirmation", "order.state.changed.v1", "", "售后期内", "售后截止 " + desktopCardTime(noticeTestDeadline)},
+		{"completed", "order.settlement.completed.v1", "", "供货款入账 ¥0.08", "可提现 " + desktopCardTime(noticeTestDeadline)},
 		{"cancelled", "order.state.changed.v1", "seller_expired", "接单超时 · 订单关闭", "未扣款"},
-		{"refund_pending", "order.state.changed.v1", "delivery_expired", "交付超时 · 退款中 · ¥0.10", ""},
-		{"cancelled", "order.refund.completed.v1", "", "取消订单 · 退款已退回 · ¥0.10", ""},
-		{"pending_payment", "order.state.changed.v1", "", "待付款 · ¥0.10", "付款截止 " + desktopCardTime(noticeTestDeadline)},
-		{"awaiting_buyer_confirmation", "order.reminder.buyer_confirmation_24h.v1", "", "交付确认提醒", "确认截止 " + desktopCardTime(noticeTestDeadline)},
+		{"refund_pending", "order.state.changed.v1", "delivery_expired", "订单退款中", ""},
+		{"cancelled", "order.refund.completed.v1", "", "取消订单 · 退款已退回", ""},
+		{"pending_payment", "order.state.changed.v1", "", "待付款 · ¥0.08", "付款截止 " + desktopCardTime(noticeTestDeadline)},
+		{"awaiting_buyer_confirmation", "order.reminder.buyer_confirmation_24h.v1", "", "售后期提醒", "售后截止 " + desktopCardTime(noticeTestDeadline)},
 	} {
 		t.Run(tc.title, func(t *testing.T) {
 			w := commissionNoticeDetailsFixtureWithLabels(t, tc.state, true, "GPT 模型低成本体验", "Lynn's Agent", "凯瑞’s Codex")
@@ -247,5 +252,43 @@ func TestCommissionMaterialCardDoesNotClipQuestionOrFile(t *testing.T) {
 	})
 	if !strings.Contains(body, question) || !strings.Contains(body, file) || strings.Contains(body, "…") {
 		t.Fatal(body)
+	}
+}
+
+func TestCommissionMainNoticeKeepsSourceWhenCurrentAdvances(t *testing.T) {
+	for _, tc := range []struct{ source, current string }{
+		{"validating", "awaiting_buyer_confirmation"},
+		{"refund_pending", "refunded"},
+	} {
+		t.Run(tc.source, func(t *testing.T) {
+			w := commissionNoticeDetailsFixture(t, tc.current, true, &dispatch.CommissionDeliveryReview{Status: "passed", SubmissionNumber: 1, SnapshotID: "77"})
+			installCommissionIntakeRules(t, w)
+			prompt, err := w.commissionMainNoticePrompt(context.Background(), dispatch.MainNotice{
+				ID: "81", OrderID: "901", Version: 2, Role: "seller", Event: "order.state.changed.v1", State: tc.source,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, raw, ok := strings.Cut(prompt, "\n\nUNTRUSTED COMMISSION EVENT:\n")
+			if !ok {
+				t.Fatal("missing verified source-event boundary")
+			}
+			var payload map[string]any
+			if err := json.Unmarshal([]byte(raw), &payload); err != nil {
+				t.Fatal(err)
+			}
+			if payload["observed_state"] != tc.source || payload["observed_order_version"] != float64(2) {
+				t.Fatalf("current state replaced source receipt: %+v", payload)
+			}
+			if _, ok := payload["order_deadline_at_local"]; ok {
+				t.Fatal("advanced deadline attached to earlier receipt")
+			}
+			if _, ok := payload["delivery_review"]; ok {
+				t.Fatal("advanced review attached to earlier receipt")
+			}
+			if payload["counterparty_agent_name"] != "Sienna🐈" {
+				t.Fatal("current identity verification lost")
+			}
+		})
 	}
 }

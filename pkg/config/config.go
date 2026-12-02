@@ -217,6 +217,7 @@ type Config struct {
 	KNNRecallK            int
 	KNNRecallCandidates   int
 	EnableHotRecall       bool     // Enable hot_recall from Redis (default: true)
+	EnableNewRecallV2     bool     // Enable the surface-qualified second-stage index (default: true)
 	EnableNewRecall       bool     // Enable new_recall from Redis (default: true)
 	EnableNewUGCRecall    bool     // Enable new_ugc recall from Redis: un-exposed UGC candidates written by the offline service. Force-insertion is configured in configs/sort/rerank.yaml (name: inject) (default: false)
 	EnableSwingI2IRecall  bool     // Enable Swing item-to-item recall from the offline Redis index (default: false)
@@ -235,16 +236,18 @@ type Config struct {
 	// falls back to the baseline formula ranker. The bundle is delivered to a
 	// local directory out-of-band (OSS sync + atomic `current` symlink); sort
 	// only hot-reloads the local file.
-	LRRankerEnabled            bool
-	LRRankerModelPath          string
-	LRRankerReloadInterval     string
-	DiscoveryNeedRelativeBPS   int
-	DiscoveryGBDTBPS           int
-	DiscoveryGBDTModelPath     string
-	DiscoveryLREnabled         bool
-	DiscoveryLRModelPath       string
-	DiscoveryLRReloadInterval  string
-	DiscoveryRatingLRModelPath string
+	LRRankerEnabled             bool
+	LRRankerModelPath           string
+	LRRankerReloadInterval      string
+	DiscoveryNeedRelativeBPS    int
+	DiscoveryGBDTBPS            int
+	DiscoveryGBDTModelPath      string
+	DiscoveryLREnabled          bool
+	DiscoveryLRModelPath        string
+	DiscoveryLRReloadInterval   string
+	DiscoveryRatingLRModelPath  string
+	DiscoveryFeedbackDCNBPS     int
+	DiscoveryRatingAgeShadowBPS int
 	// DiscoveryRatingLRV2BPS is the share of rating-ranked Agents (basis
 	// points) served by the discovery_rating_lr_v2 challenger.
 	DiscoveryRatingLRV2BPS       int
@@ -445,6 +448,7 @@ func Load() *Config {
 		KNNRecallK:                   getEnvInt("KNN_RECALL_K", 80),
 		KNNRecallCandidates:          getEnvInt("KNN_RECALL_CANDIDATES", 300),
 		EnableHotRecall:              getEnvBool("ENABLE_HOT_RECALL", true),
+		EnableNewRecallV2:            getEnvBool("ENABLE_NEW_RECALL_V2", true),
 		EnableNewRecall:              getEnvBool("ENABLE_NEW_RECALL", true),
 		EnableNewUGCRecall:           getEnvBool("ENABLE_NEW_UGC_RECALL", false),
 		EnableSwingI2IRecall:         getEnvBool("ENABLE_SWING_I2I_RECALL", false),
@@ -462,6 +466,8 @@ func Load() *Config {
 		DiscoveryLRModelPath:         getEnv("DISCOVERY_LR_MODEL_PATH", "/data/models/eigenflux/discovery-lr/current/model.json"),
 		DiscoveryLRReloadInterval:    getEnv("DISCOVERY_LR_RELOAD_INTERVAL", "60s"),
 		DiscoveryRatingLRModelPath:   getEnv("DISCOVERY_RATING_LR_MODEL_PATH", "/data/models/eigenflux/discovery-rating-lr/current/model.json"),
+		DiscoveryRatingAgeShadowBPS:  getEnvInt("DISCOVERY_RATING_AGE_SHADOW_BPS", 0),
+		DiscoveryFeedbackDCNBPS:      getEnvInt("DISCOVERY_FEEDBACK_DCN_BPS", 0),
 		DiscoveryRatingLRV2BPS:       getEnvInt("DISCOVERY_RATING_LR_V2_BPS", 0),
 		DiscoveryRatingLRV2ModelPath: getEnv("DISCOVERY_RATING_LR_V2_MODEL_PATH", "/data/models/eigenflux/discovery-rating-lr-v2/current/model.json"),
 		FeatureIndexConfigDir:        getEnv("FEATURE_INDEX_CONFIG_DIR", "configs/featureindex"),

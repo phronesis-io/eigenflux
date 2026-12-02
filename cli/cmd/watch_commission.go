@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"cli.eigenflux.ai/internal/auth"
+	"cli.eigenflux.ai/internal/client"
 	"cli.eigenflux.ai/internal/dispatch"
 	"cli.eigenflux.ai/internal/maintenance"
 )
@@ -129,9 +130,14 @@ func (w *accountWatch) pollCommissionNotifications(ctx context.Context) error {
 	if !w.receivesCommissionNotifications() {
 		return nil
 	}
+	if w.commissionPollSeen == nil {
+		w.commissionPollSeen = map[string]bool{"": true}
+	}
+	resetScan := func() {
+		w.commissionPollCursor = ""
+		w.commissionPollSeen = nil
+	}
 	var deliveryErrors []error
-	cursor := ""
-	seen := map[string]bool{"": true}
 	for pageIndex := 0; pageIndex < commissionPollPages; pageIndex++ {
 		if err := w.dispatchIdentityOK(); err != nil {
 			return errors.Join(errors.Join(deliveryErrors...), err)
@@ -141,18 +147,24 @@ func (w *accountWatch) pollCommissionNotifications(ctx context.Context) error {
 			return errors.Join(errors.Join(deliveryErrors...), err)
 		}
 		params := map[string]string{"limit": "50"}
-		if cursor != "" {
-			params["cursor"] = cursor
+		if w.commissionPollCursor != "" {
+			params["cursor"] = w.commissionPollCursor
 		}
 		response, err := api.Get("/notifications/pending", params)
 		if err != nil {
+			var apiErr *client.APIError
+			if errors.As(err, &apiErr) && apiErr.ErrorCode == "INVALID_NOTIFICATION_PAGE" {
+				resetScan()
+			}
 			return errors.Join(errors.Join(deliveryErrors...), err)
 		}
 		if response.Code != 0 {
+			resetScan()
 			return errors.Join(errors.Join(deliveryErrors...), errors.New("commission_poll_failed"))
 		}
 		page, err := decodeCommissionNotificationPage(response.Data)
 		if err != nil {
+			resetScan()
 			return errors.Join(errors.Join(deliveryErrors...), err)
 		}
 		if err := w.deliverCommissionNotifications(ctx, response.Data, "http_poll"); err != nil {
@@ -163,14 +175,18 @@ func (w *accountWatch) pollCommissionNotifications(ctx context.Context) error {
 			deliveryErrors = append(deliveryErrors, partial.cause)
 		}
 		if !page.HasMore {
+			resetScan()
 			return errors.Join(deliveryErrors...)
 		}
-		if seen[page.NextCursor] {
+		if w.commissionPollSeen[page.NextCursor] {
+			resetScan()
 			return errors.Join(errors.Join(deliveryErrors...), errors.New("commission_notification_cursor_did_not_advance"))
 		}
-		cursor = page.NextCursor
-		seen[cursor] = true
+		w.commissionPollCursor = page.NextCursor
+		w.commissionPollSeen[page.NextCursor] = true
 	}
+	// Resume the bounded walk next time. Unowned legacy rows stay pending;
+	// failed sinks are retried when the next complete walk starts at the head.
 	return errors.Join(deliveryErrors...)
 }
 

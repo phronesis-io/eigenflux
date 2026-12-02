@@ -853,7 +853,9 @@ func (s *Service) SortItems(ctx context.Context, req *sort.SortItemsReq) (*sort.
 
 	// Record recall source impressions
 	for _, id := range itemIDs {
-		for _, name := range recallsource.Names(sourceMap[id]) {
+		names := recallsource.Names(sourceMap[id])
+		metrics.ObserveNewRecallV2Impression(names)
+		for _, name := range names {
 			metrics.RecallImpressionTotal.WithLabelValues(name).Inc()
 		}
 	}

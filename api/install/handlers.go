@@ -230,19 +230,10 @@ func reportInstall(_ context.Context, c *app.RequestContext) {
 		event("install_report", t.Token,
 			"channel", t.Channel, "utm_source", t.UTMSource, "utm_campaign", t.UTMCampaign)
 	}
-	// Deep conversion: install success fires 聚光 event_type 102 (exactly-once
-	// per ref; retried by later reports if a prior attempt failed).
-	fireXHSCallback(t.Token, EventInstall)
-	fireXingtuCallback(t.Token, "1") // registration: server-confirmed first report
-	fireOceanengineCallbacks(t.Token, oceanengineEventCustomerEffective)
-	// Retry a failed copy-stage callback when a later install report arrives.
-	// The claim requires copied_at > 0 and is a no-op after a successful send.
+	SendProvisionedInstallConversions(t.Token)
+	// Retry eligible copy-stage callbacks when an install report arrives.
 	fireBilibiliCallback(t.Token, bilibiliEventFormSubmit)
-	fireBilibiliCallback(t.Token, bilibiliEventClueValid)
-	fireXAdsInstallCallback(t.Token)
-	fireGoogleAdsInstallCallback(t.Token)
 	fireMetaCallback(t.Token, metaCopyEvent)
-	fireMetaCallback(t.Token, metaInstallEvent)
 	// Registration attribution: the CLI's login-time report carries agent_id,
 	// which pins the acquisition channel — and for an invite-coded ref, 被谁邀请
 	// — onto the agent (first-wins). Runs on every report, not just the

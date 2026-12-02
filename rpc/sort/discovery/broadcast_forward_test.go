@@ -18,7 +18,7 @@ func TestBroadcastRecallPoolsNeedNoElasticsearch(t *testing.T) {
 	t.Cleanup(func() { es.Client = prior })
 	ctx := context.Background()
 	s := Source{Redis: r, RecallNamespace: "test"}
-	for _, channel := range []string{"hot_recall", "new_recall", "new_ugc_recall"} {
+	for _, channel := range []string{"hot_recall", "new_recall", "new_recall_v2", "new_ugc_recall"} {
 		require.NoError(t, r.Set(ctx, "test:"+channel+":active_version", "v1", 0).Err())
 		require.NoError(t, r.Set(ctx, "test:"+channel+":v1:index", "7,8", 0).Err())
 		rows, err := s.Recall(ctx, Context{}, Broadcast, channel, 1)
