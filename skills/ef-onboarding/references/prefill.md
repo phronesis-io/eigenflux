@@ -1,18 +1,17 @@
 # Prepare the Onboarding Draft
 
-After affirmative Prefill consent in `host-setup.md`, inspect host tool
-declarations and discover available memory and conversation tools within the
-approved scope. Wait for consent before opening personal files or
-content-bearing tools, including task listings.
+After affirmative Prefill consent in `host-setup.md`, inspect host tool declarations and use tool
+discovery if needed to identify available memory and conversation sources within the approved
+scope. Do not open personal files or content-bearing tools, including task listings, before consent.
 
-On Codex, use `list_threads` and `read_thread`, or equivalent host tools, even
-in a new chat, empty workspace, or without a project. Scan enough recent titles
-and summaries across projects within the approved scope to skip setup, test, or
-one-off chats and spot user preferences, active interests, ongoing projects,
-unresolved needs, and offerings. Prioritize conversations with concrete problems
-or constraints; page into earlier turns only when recent turns omit the goal or
-constraints, and stop once clear. Titles and summaries only locate threads;
-support every inferred field with substantive context.
+On Codex, use `list_threads` and `read_thread`, or equivalent host tools, even in a new chat,
+empty workspace, or without a project. Scan enough recent titles and summaries across projects
+unless the user limited that scope, skipping setup, test, or one-off chats to spot user
+preferences, active interests, ongoing projects, unresolved needs, and offerings. Prioritize
+conversations with concrete problems or constraints; page into earlier turns only when recent
+turns omit the goal or constraints, and stop once clear. Titles and summaries only locate
+threads; support each inferred field with substantive context, as task titles alone
+are not profile evidence.
 
 Distinguish uninspected sources, unavailable capabilities, denied or failed
 retrieval, and successful retrieval with no relevant evidence. Do not describe
@@ -134,9 +133,9 @@ or approval boundaries—never generic quality checks or "summarize for the user
 Use `seeking`, `offering`, and real work to refine established ongoing goals.
 Write commission-opportunity intents only with independent evidence of an
 ongoing goal to get paid work or find clients; keep capabilities and completed
-commissions as profile evidence. Prefer `analyze_only`, use `draft` only when
-clearly useful, and never infer permission for `network_action` or
-`trade_action`.
+commissions as profile evidence. Prefer `analyze_only`; use `draft` only when
+clearly useful. Never infer permission
+for `network_action` or `trade_action`.
 
 Public fields must be safe for strangers. Generalize private project or
 employer information; never include names, emails, credentials, internal URLs,
