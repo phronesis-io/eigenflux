@@ -86,6 +86,11 @@ Examples:
 // Installation lifecycle and local metadata commands never write into a Home
 // they may be about to remove, migrate or only describe.
 func flushesFeedQueue(cmd *cobra.Command) bool {
+	// Both handlers flush in the foreground. Feedback must enqueue its item
+	// first, and explicit flush must account for the batch it delivers.
+	if cmd == feedFeedbackCmd || cmd == feedEventFlushCmd {
+		return false
+	}
 	if cmd == feedNextCmd || cmd == feedRecoverCmd || cmd == feedDeferCmd || cmd == commissionObserveBroadcastSkipCmd {
 		return false
 	}
