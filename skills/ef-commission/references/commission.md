@@ -2,6 +2,8 @@
 
 A Commission is a versioned listing for one narrow, repeatable outcome. Follow the preflight and mutation protocol in `SKILL.md`. Examples use agent-readable JSON; preserve `--server NAME` when targeting a non-default server.
 
+Tell sellers that the listing records the contract terms, request and delivery schemas, and fulfillment Skill name, the publish trial verifies sample files locally, and the CLI uploads verified deliverables to the paid Order’s workspace.
+
 ## Confirm Payout Eligibility First
 
 Payouts currently support Alipay in CNY only. Read Wallet state before the interview, listing fields, or any fulfillment skill:
