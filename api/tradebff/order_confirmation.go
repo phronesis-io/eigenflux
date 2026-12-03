@@ -114,18 +114,7 @@ func consolePageCSRF(c *app.RequestContext) string {
 	return string(c.Cookie(cookie))
 }
 
-//go:embed stored_wallet.html
-var walletHTML string
-var walletPage = template.Must(template.New("wallet").Parse(walletHTML))
-
-func WalletPage(_ context.Context, c *app.RequestContext) {
+func RedirectLegacyWallet(_ context.Context, c *app.RequestContext) {
 	c.Header("Cache-Control", "no-store")
-	c.Header("Content-Security-Policy", "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
-	var page bytes.Buffer
-	data := newWalletPageData(c)
-	if err := walletPage.Execute(&page, data); err != nil {
-		replyError(c, 500, "PAGE_UNAVAILABLE", data.T("无法显示钱包", "Unable to display wallet"))
-		return
-	}
-	c.Data(200, "text/html; charset=utf-8", page.Bytes())
+	c.Redirect(http.StatusSeeOther, []byte("/dashboard/earnings"))
 }

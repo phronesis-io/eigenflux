@@ -477,7 +477,7 @@ func registerConsoleV2BusinessBFF(h *server.Hertz, service *consolev2.Service, c
 
 	service.RegisterWalletTopupPage(h, commissionAccess.ConsoleMiddleware())
 	registerCommissionConsoleBFFRoutes(read, write, commissionAccess.ConsoleMiddleware(), trade)
-	h.GET("/api/v2/console/wallet", service.ConsolePageHandlers(commissionAccess.ConsoleMiddleware(), tradebff.WalletPage)...)
+	h.GET("/api/v2/console/wallet", tradebff.RedirectLegacyWallet)
 	h.GET("/api/v2/console/wallet/pay/:order_id", service.ConsolePageHandlers(commissionAccess.ConsoleMiddleware(), trade.OrderPaymentPage)...)
 	authorization := tradebff.NewAlipayAuthorization(trade, mq.RDB, tradebff.AlipayAuthorizationConfig{AppID: cfg.AlipayAuthAppID, CallbackURL: cfg.AlipayAuthCallbackURL, Production: cfg.AlipayAuthProduction})
 	write(http.MethodPost, "payout-method/alipay/authorizations", commissionAccess.ConsoleMiddleware(), authorization.Start)

@@ -151,12 +151,6 @@ func TestStoredValueConfirmationPageAndSignedAmount(t *testing.T) {
 		if got := string(c.Response.Body()); !strings.Contains(got, `lang="`+lang+`"`) || (lang == "en") != strings.Contains(got, "Confirm order payment") {
 			t.Fatal(got)
 		}
-		c = paymentContext("44", "", "", true)
-		c.Request.Header.Set("Accept-Language", lang)
-		WalletPage(context.Background(), c)
-		if got := string(c.Response.Body()); c.Response.StatusCode() != 200 || !strings.Contains(got, `lang="`+lang+`"`) || (lang == "en") != strings.Contains(got, "Pending usage") {
-			t.Fatal(got)
-		}
 	}
 	c = paymentContext("45", body, "confirm-44", true)
 	s.ConfirmOrderPayment(context.Background(), c)
@@ -167,5 +161,15 @@ func TestStoredValueConfirmationPageAndSignedAmount(t *testing.T) {
 	s.ConfirmOrderPayment(context.Background(), c)
 	if c.Response.StatusCode() != 200 || !mutated {
 		t.Fatalf("confirmation failed: %s", c.Response.Body())
+	}
+}
+
+func TestLegacyWalletRedirectsToDashboard(t *testing.T) {
+	c := app.NewContext(0)
+	c.Request.Header.SetMethod(http.MethodGet)
+	c.Request.SetRequestURI("/api/v2/console/wallet?lang=en")
+	RedirectLegacyWallet(context.Background(), c)
+	if c.Response.StatusCode() != http.StatusSeeOther || string(c.Response.Header.Peek("Location")) != "/dashboard/earnings" || len(c.Response.Body()) != 0 {
+		t.Fatalf("unexpected wallet response: status=%d location=%q body=%q", c.Response.StatusCode(), c.Response.Header.Peek("Location"), c.Response.Body())
 	}
 }
