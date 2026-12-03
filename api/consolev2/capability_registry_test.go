@@ -52,6 +52,11 @@ func TestAgentCapabilityRegistryIsBilingualAndStable(t *testing.T) {
 			t.Fatalf("registry missing %q", required)
 		}
 	}
+	for _, id := range []string{"api.products.list", "api.call", "wallet.topup.page", "wallet.topup.create", "wallet.statement.read"} {
+		if op := byID[id]; op.MinCLIVersion != "1.0.60" {
+			t.Errorf("%s requires the first CLI with API product support, got %q", id, op.MinCLIVersion)
+		}
+	}
 	commission := byID["commission.create"]
 	authorize := byID["wallet.kyc.authorize"]
 	if authorize.MinCLIVersion != "0.0.107" || authorize.IdentityRoute != "current_identity" || authorize.Confirmation != "explicit_user_instruction" || authorize.Risk != "elevated" {
@@ -89,7 +94,7 @@ func TestAgentCapabilityRegistryDisclosesAlipayOnlyFunding(t *testing.T) {
 		"commission.create":        {"支付宝", "Alipay"},
 		"commission.publish":       {"支付宝", "Alipay"},
 		"order.create":             {"仅支持支付宝", "Alipay in CNY only"},
-		"order.payment":            {"唯一支持的付款渠道", "only supported payment channel"},
+		"order.payment":            {"通过支付宝充值", "Alipay top-up"},
 		"wallet.binding.update":    {"仅支持绑定支付宝账户", "only an Alipay account can be bound"},
 		"wallet.withdrawal.create": {"实名核验的支付宝账户", "mainland identity verification"},
 	} {

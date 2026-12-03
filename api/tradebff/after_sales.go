@@ -20,7 +20,7 @@ func (s *Service) TradeOrderAfterSales(ctx context.Context, c *app.RequestContex
 		Reason  string `json:"reason"`
 		OrderID string `json:"order_id"`
 	}
-	if !decodeOrderInputBody(c, &request, "order_id") {
+	if !decodeMutationBody(c, &request, "order_id") {
 		replyError(c, http.StatusBadRequest, "INVALID_AFTER_SALES_REQUEST", "售后申请内容无效")
 		return
 	}

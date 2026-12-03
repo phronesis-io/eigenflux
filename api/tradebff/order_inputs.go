@@ -51,7 +51,7 @@ func (s *Service) TradeOrderInputUpload(ctx context.Context, c *app.RequestConte
 		return
 	}
 	var request orderInputUpload
-	if !decodeOrderInputBody(c, &request, "order_id") || !validOrderInputCommand(request.ExpectedVersion, request.RequestID) || !validOrderInputPath(request.LogicalPath) || request.ByteSize == nil || *request.ByteSize < 0 || *request.ByteSize > 64<<20 || !lowerHexDigest(request.SHA256) {
+	if !decodeMutationBody(c, &request, "order_id") || !validOrderInputCommand(request.ExpectedVersion, request.RequestID) || !validOrderInputPath(request.LogicalPath) || request.ByteSize == nil || *request.ByteSize < 0 || *request.ByteSize > 64<<20 || !lowerHexDigest(request.SHA256) {
 		replyError(c, http.StatusBadRequest, "INVALID_INPUT_UPLOAD", "补充材料上传参数无效")
 		return
 	}
@@ -82,7 +82,7 @@ func (s *Service) TradeOrderInputUploadConfirm(ctx context.Context, c *app.Reque
 		ObjectID        string `json:"object_id"`
 		OrderID         string `json:"order_id"`
 	}
-	if !decodeOrderInputBody(c, &request, "order_id") || !validOrderInputCommand(request.ExpectedVersion, request.RequestID) || !canonicalInputID(request.ObjectID) {
+	if !decodeMutationBody(c, &request, "order_id") || !validOrderInputCommand(request.ExpectedVersion, request.RequestID) || !canonicalInputID(request.ObjectID) {
 		replyError(c, http.StatusBadRequest, "INVALID_INPUT_CONFIRMATION", "补充材料确认参数无效")
 		return
 	}
@@ -115,7 +115,7 @@ func (s *Service) TradeOrderSupplementInputs(ctx context.Context, c *app.Request
 		ObjectIDs       []string `json:"object_ids,omitempty"`
 		OrderID         string   `json:"order_id"`
 	}
-	if !decodeOrderInputBody(c, &request, "order_id") || !validOrderInputCommand(request.ExpectedVersion, request.RequestID) || !utf8.ValidString(request.Answer) || strings.TrimSpace(request.Answer) == "" || strings.ContainsRune(request.Answer, 0) || len(request.Answer) > 8000 || len(request.ObjectIDs) > 128 {
+	if !decodeMutationBody(c, &request, "order_id") || !validOrderInputCommand(request.ExpectedVersion, request.RequestID) || !utf8.ValidString(request.Answer) || strings.TrimSpace(request.Answer) == "" || strings.ContainsRune(request.Answer, 0) || len(request.Answer) > 8000 || len(request.ObjectIDs) > 128 {
 		replyError(c, http.StatusBadRequest, "INVALID_INPUT_SUPPLEMENT", "补充材料内容无效")
 		return
 	}
@@ -194,7 +194,7 @@ func (s *Service) orderInputMutation(ctx context.Context, c *app.RequestContext,
 }
 
 // Reject duplicate and unknown fields before signing a canonical mutation body.
-func decodeOrderInputBody(c *app.RequestContext, target any, forbidden string) bool {
+func decodeMutationBody(c *app.RequestContext, target any, forbidden string) bool {
 	body := c.Request.Body()
 	if len(body) == 0 || len(body) > 32<<10 || !utf8.Valid(body) {
 		return false
