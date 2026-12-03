@@ -232,6 +232,15 @@ func canonicalDir(s string) (string, error) {
 	}
 	return p, nil
 }
+
+var pacSocketName = regexp.MustCompile(`^workbuddy-pac-[0-9]+-[[:xdigit:]]+\.sock$`)
+
+// The desktop PAC endpoint speaks a separate protocol. Recover bindings that
+// used its path by discovering a live Sidecar for the selected config.
+func needsControlDiscovery(path string) bool {
+	return path == "" || (runtime.GOOS == "darwin" && pacSocketName.MatchString(filepath.Base(path)))
+}
+
 func resolve(c Config) (Config, error) {
 	if c.ConfigDir == "" {
 		h, e := os.UserHomeDir()
@@ -245,7 +254,7 @@ func resolve(c Config) (Config, error) {
 	if err != nil {
 		return c, errors.New("workbuddy_config_unavailable")
 	}
-	if c.ControlSocket == "" {
+	if needsControlDiscovery(c.ControlSocket) {
 		c.ControlSocket, err = discoverControl(c.ConfigDir)
 		if err != nil {
 			return c, err

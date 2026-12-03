@@ -87,6 +87,9 @@ func New(cfg *config.Config, database *gorm.DB, redisClient *redis.Client) *Serv
 	if s.cfg.EnableNewRecall {
 		s.recallSources = append(s.recallSources, recallsource.NewRedisRecallSource(recallReader, "new_recall", recallsource.NewRecall, "new_recall"))
 	}
+	if s.cfg.EnableNewRecallV2 {
+		s.recallSources = append(s.recallSources, recallsource.NewRedisRecallSource(recallReader, "new_recall_v2", recallsource.NewRecallV2, "new_recall_v2"))
+	}
 	if s.cfg.EnableNewUGCRecall {
 		s.recallSources = append(s.recallSources, recallsource.NewRedisRecallSource(recallReader, "new_ugc_recall", recallsource.NewUGC, "new_ugc_recall"))
 	}

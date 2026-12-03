@@ -66,6 +66,9 @@ func main() {
 		log.Fatalf("failed to initialize discovery: %v", err)
 	}
 	defer closeDiscovery()
+	if discoveryService != nil && cfg.DiscoveryRatingAgeShadowBPS > 0 {
+		discoveryService.Engine.PairedRatingPolicies = legacyService.PairedRatingPolicies
+	}
 	r, err := etcd.NewEtcdRegistry([]string{cfg.EtcdAddr})
 	if err != nil {
 		log.Fatalf("failed to create etcd registry: %v", err)

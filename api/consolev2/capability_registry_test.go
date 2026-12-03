@@ -52,6 +52,11 @@ func TestAgentCapabilityRegistryIsBilingualAndStable(t *testing.T) {
 			t.Fatalf("registry missing %q", required)
 		}
 	}
+	for _, id := range []string{"api.products.list", "api.call", "wallet.topup.page", "wallet.topup.create", "wallet.statement.read"} {
+		if op := byID[id]; op.MinCLIVersion != "1.0.60" {
+			t.Errorf("%s requires the first CLI with API product support, got %q", id, op.MinCLIVersion)
+		}
+	}
 	commission := byID["commission.create"]
 	authorize := byID["wallet.kyc.authorize"]
 	if authorize.MinCLIVersion != "0.0.107" || authorize.IdentityRoute != "current_identity" || authorize.Confirmation != "explicit_user_instruction" || authorize.Risk != "elevated" {

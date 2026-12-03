@@ -544,3 +544,32 @@ func TestUpgradeRepairUnavailableRetryCounterSurvivesRestartAndBusyResetsIt(t *t
 		t.Fatalf("busy forced foreground work %+v %v", r, err)
 	}
 }
+
+func TestHookFreeUpgradeRepair(t *testing.T) {
+	runtimeTestConfig(t, "https://repair.example.invalid", true)
+	r, err := currentUpgradeRepair(true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := reportUpgradeRepair(r.ID, repairConfiguredWithoutHooks, []string{"policy_approval"}); err == nil {
+		t.Fatal("configuration completed with unresolved permission blocker")
+	}
+	if _, err := reportUpgradeRepair(r.ID, repairConfiguredWithoutHooks, nil); err != nil {
+		t.Fatal(err)
+	}
+	r, err = currentUpgradeRepair(false)
+	if err != nil || r.Status != repairConfiguredWithoutHooks || r.Notification != "" || r.needsSchedulerPromptRecheck() {
+		t.Fatalf("unexpected hook-free receipt: %+v %v", r, err)
+	}
+	scope, _ := maintenanceScope(activeServerName())
+	if err := bindUpgradeRepairScheduler(scope, guardTestThread, strings.Repeat("d", 64)); err != nil {
+		t.Fatal(err)
+	}
+	r, err = currentUpgradeRepair(false)
+	if err != nil || r.Status != "awaiting_run" {
+		t.Fatalf("later hook activation did not resume verification: %+v %v", r, err)
+	}
+	if _, err := reportUpgradeRepair(r.ID, repairConfiguredWithoutHooks, nil); err == nil {
+		t.Fatal("guarded repair skipped verification")
+	}
+}

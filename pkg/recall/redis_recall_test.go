@@ -84,3 +84,26 @@ func TestFetchItemScoredNeighborsMissingSeedReturnsEmpty(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, got)
 }
+
+func TestSecondStageBeforeFirstPublication(t *testing.T) {
+	r, mr := setupRecallTestRedis(t)
+	reader := NewRedisRecallReader(r, "rec")
+	ctx := context.Background()
+	ids, err := reader.FetchItemIDIndex(ctx, "new_recall_v2")
+	require.NoError(t, err)
+	require.Empty(t, ids)
+	_, err = reader.FetchItemIDIndex(ctx, "hot_recall")
+	require.Error(t, err)
+	mr.Lpush("rec:new_recall_v2:active_version", "wrong-type")
+	_, err = reader.FetchItemIDIndex(ctx, "new_recall_v2")
+	require.Error(t, err)
+	mr.Del("rec:new_recall_v2:active_version")
+	mr.Set("rec:new_recall_v2:active_version", "1")
+	mr.Set("rec:new_recall_v2:1:index", "bad")
+	_, err = reader.FetchItemIDIndex(ctx, "new_recall_v2")
+	require.Error(t, err)
+	mr.Set("rec:new_recall_v2:1:index", "42")
+	ids, err = reader.FetchItemIDIndex(ctx, "new_recall_v2")
+	require.NoError(t, err)
+	require.Equal(t, []int64{42}, ids)
+}

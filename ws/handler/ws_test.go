@@ -4,14 +4,19 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"net"
+	"net/http"
 	"testing"
+	"time"
 
 	"eigenflux_server/kitex_gen/eigenflux/auth"
 	"eigenflux_server/kitex_gen/eigenflux/auth/authservice"
 	"eigenflux_server/kitex_gen/eigenflux/base"
 	"github.com/cloudwego/hertz/pkg/app/server"
 	"github.com/cloudwego/hertz/pkg/common/ut"
+	"github.com/cloudwego/hertz/pkg/network/standard"
 	"github.com/cloudwego/kitex/client/callopt"
+	clientws "github.com/gorilla/websocket"
 )
 
 type authResultClient struct {
@@ -90,5 +95,28 @@ func assertHandshakeError(t *testing.T, client *authResultClient, bearer string,
 	}
 	if payload.Error.Code != code || payload.Error.Message == "" {
 		t.Fatalf("unexpected auth error: %s", response.Body())
+	}
+}
+
+func TestHealthHandshakeClosesNormallyWithoutAgentDependencies(t *testing.T) {
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := server.New(server.WithListener(listener), server.WithTransport(standard.NewTransporter))
+	h.GET("/ws/health", New(nil, nil, nil).ServeHealth)
+	go h.Run()
+	defer h.Close()
+	client, response, err := clientws.DefaultDialer.Dial("ws://"+listener.Addr().String()+"/ws/health", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer client.Close()
+	if response.StatusCode != http.StatusSwitchingProtocols {
+		t.Fatalf("unexpected handshake status %d", response.StatusCode)
+	}
+	_ = client.SetReadDeadline(time.Now().Add(3 * time.Second))
+	if _, payload, err := client.ReadMessage(); !clientws.IsCloseError(err, clientws.CloseNormalClosure) {
+		t.Fatalf("expected normal closure before data, got %q: %v", payload, err)
 	}
 }

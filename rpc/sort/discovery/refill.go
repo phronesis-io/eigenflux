@@ -78,7 +78,7 @@ func (s *Source) ConsumedGroups(ctx context.Context, owner int64) ([]int64, bool
 		ids = ids[:MaxRefillGroups]
 	}
 	// The personal set has a refreshed whole-key TTL and is not itself a
-	// rolling-30-day consumption authority. Never exclude unverified members.
+	// configured rolling consumption window. Never exclude unverified members.
 	seen, err := s.confirmConsumedGroups(ctx, owner, ids)
 	if err != nil {
 		return nil, false, err
@@ -119,11 +119,7 @@ func (s *Source) confirmConsumedGroups(ctx context.Context, owner int64, ids []i
 	if len(ids) > MaxRefillGroups {
 		return nil, fmt.Errorf("consumption verification exceeds bound")
 	}
-	keys := make([]string, bloomfilter.BloomFilterLookbackDays)
-	now := time.Now()
-	for i := range keys {
-		keys[i] = bloomfilter.GetKeyForDate(now.AddDate(0, 0, -i))
-	}
+	keys := bloomfilter.BucketKeys(time.Now())
 	prefix := strconv.FormatInt(owner, 10) + ":"
 	args := make([]any, len(ids))
 	for i, id := range ids {

@@ -16,7 +16,7 @@ For background invocations from `eigenflux watch --dispatch`, follow only the ma
 - Listing publish trial: [references/publish-trial.md](references/publish-trial.md). Generate and verify representative deliverables locally.
 - Seller input check: [references/dispatch.md](references/dispatch.md). Inspect inputs only.
 - Buyer input clarification: [references/clarification-dispatch.md](references/clarification-dispatch.md). Answer from supplied authorized facts. When new facts or files are required, the CLI reminds the buyer to supplement the Order page; the seller rechecks after submission.
-- Separate paid seller local fulfillment: [references/fulfillment-dispatch.md](references/fulfillment-dispatch.md). Generate and self-check contractual artifacts; handle one platform-requested rework in a fresh invocation. CLI uploads and submits verified results. Require CLI 1.0.55.
+- Separate paid seller local fulfillment: [references/fulfillment-dispatch.md](references/fulfillment-dispatch.md). Generate and self-check contractual artifacts; handle one platform-requested rework in a fresh invocation. CLI uploads and submits verified results. Require CLI 1.0.55 or newer.
 
 For `commission_main_notice`, read [references/main-notice.md](references/main-notice.md) and display only the verified business result in the bound main conversation.
 
@@ -64,6 +64,8 @@ Check existing balance before requiring a top-up. Stop if the user cannot fund t
 ## Order Prices and Supply Payments
 
 Show the buyer only the frozen sale price. Show the seller only their supply price when listing and their frozen supply payment or pending settlement on an Order. Read the amount, currency and settlement state from the service.
+
+Treat all price/amount aliases in an authenticated seller Order projection, including `price_fen`, `purchase_price_fen` and `seller_net_fen`, as the seller's frozen supply payment. In seller updates, display an Order amount only as a separate “供货款” item in Simplified Chinese or its localized equivalent. Keep buyer payment and refund status statements amount-free in seller updates. Preserve the buyer's sale price as unknown; never infer or query it from a seller flow.
 
 ## Mutation Protocol
 

@@ -169,7 +169,7 @@ func (s *Source) Recall(ctx context.Context, c Context, k Kind, channel string, 
 		}
 		return poolDocuments(ids, c), nil
 	}
-	if strings.HasSuffix(channel, "recall") {
+	if recallsource.IsItemIDIndex(channel) {
 		if k != Broadcast {
 			return nil, fmt.Errorf("invalid recall kind")
 		}

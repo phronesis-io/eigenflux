@@ -379,9 +379,9 @@ func capabilitySeeds() []capabilitySeed {
 		}
 		switch seed.id {
 		case "wallet.topup.page":
-			seed.minCLI, seed.identityRoute = "1.0.59", "current_identity"
+			seed.minCLI, seed.identityRoute = "1.0.60", "current_identity"
 		case "wallet.topup.create", "wallet.statement.read", "api.products.list", "api.call":
-			seed.minCLI = "1.0.47"
+			seed.minCLI = "1.0.60"
 		case "settings.recurring_publish.read":
 			seed.minCLI, seed.identityRoute = "1.0.35", "current_identity"
 		case "wallet.kyc.read", "wallet.kyc.start", "wallet.kyc.complete", "wallet.kyc.authorize":

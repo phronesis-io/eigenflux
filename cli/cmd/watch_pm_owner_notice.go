@@ -23,7 +23,7 @@ func codexPMNoticeApplication(endpoint string) string {
 }
 
 func (w *accountWatch) codexPMOwnerNoticeLoop(ctx context.Context) error {
-	if w.binding.Host != "codex" || !w.binding.Handles("pm_push") || (!dispatch.MainNoticeBindingEnabled(*w.binding) && w.desktop == nil) {
+	if w.binding.Host != "codex" || !w.binding.Handles("pm_push") {
 		return nil
 	}
 	for ctx.Err() == nil {
@@ -45,15 +45,24 @@ func (w *accountWatch) codexPMOwnerNoticeLoop(ctx context.Context) error {
 }
 
 func (w *accountWatch) deliverCodexPMOwnerNotice(ctx context.Context) error {
-	if err := w.dispatchIdentityOK(); err != nil {
+	current, err := dispatch.ReadBinding(w.home, w.server.Name)
+	if err != nil {
 		return err
 	}
 	b := *w.binding
+	if current.Host != b.Host || current.Mode != b.Mode || current.Revision != b.Revision || !sameBindingIdentity(current, b) || current.Env["CODEX_HOME"] != b.Env["CODEX_HOME"] {
+		return errWatchConfiguration
+	}
+	// Keep the validated execution configuration. Only the selected inbox is mutable.
+	b.MainSessionID = current.MainSessionID
+	if b.MainSessionID == "" && w.desktop == nil {
+		return nil
+	}
 	entry, found, err := dispatch.NextPMNotice(ctx, b, time.Now())
 	if err != nil || !found {
 		return err
 	}
-	if err := w.dispatchIdentityOK(); err != nil {
+	if err := w.dispatchIdentityFor(&b); err != nil {
 		return err
 	}
 	if w.desktop != nil && w.desktop.Contains(pmOwnerDesktopID(w.scope, entry.ID)) {
@@ -64,7 +73,7 @@ func (w *accountWatch) deliverCodexPMOwnerNotice(ctx context.Context) error {
 		return err
 	}
 	if b.MainSessionID == "" || b.Mode == "native" && errors.Is(b.ValidateMainSession(), dispatch.ErrMainSessionUnavailable) {
-		return w.deliverPMOwnerDesktopNotice(ctx, entry)
+		return w.deliverPMOwnerDesktopNotice(ctx, b, entry)
 	}
 	data, err := json.Marshal(struct {
 		Sender  string `json:"sender,omitempty"`
@@ -77,19 +86,19 @@ func (w *accountWatch) deliverCodexPMOwnerNotice(ctx context.Context) error {
 	defer cancel()
 	claimed := false
 	commit := func() error {
-		if err := w.dispatchIdentityOK(); err != nil {
+		if err := w.dispatchIdentityFor(&b); err != nil {
 			return err
 		}
 		err := dispatch.CommitPMNotice(call, b, entry.ID)
 		claimed = err == nil
 		return err
 	}
-	result, err := w.runPMMainNotice(call, codexPMNoticeApplication(b.Endpoint)+dispatch.PMOwnerNoticeMarker+string(data), commit)
+	result, err := w.runPMMainNotice(call, b, codexPMNoticeApplication(b.Endpoint)+dispatch.PMOwnerNoticeMarker+string(data), commit)
 	if errors.Is(err, dispatch.ErrPMNoticeSuperseded) {
 		return nil
 	}
 	if errors.Is(err, dispatch.ErrMainSessionUnavailable) {
-		return w.deliverPMOwnerDesktopNotice(ctx, entry)
+		return w.deliverPMOwnerDesktopNotice(ctx, b, entry)
 	}
 	if dispatch.MainNoticeCanRetry(err) {
 		// The submission was rejected before any write. Restore the item even if

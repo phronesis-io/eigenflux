@@ -2,6 +2,7 @@ package discovery
 
 import (
 	"context"
+	"eigenflux_server/pkg/recallsource"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -254,7 +255,7 @@ func (p *slotProbe) ConsumedGroups(ctx context.Context, owner int64) ([]int64, b
 	}
 }
 func (p *slotProbe) Recall(ctx context.Context, c Context, k Kind, ch string, n int) ([]Document, error) {
-	if ch == "lexical" || strings.HasSuffix(ch, "_recall") {
+	if ch == "lexical" || recallsource.IsItemIDIndex(ch) {
 		p.mu.Lock()
 		p.inFlight++
 		p.mu.Unlock()

@@ -164,7 +164,12 @@ For raw HTTP, prefix each path with `data.`. The buyer's orderable
 approval. The seller's management view returns `supply_price_fen`; the
 `commission create` and `commission update` flag `--price-fen` submits this
 supply price. Order views return the buyer's frozen sale price or the seller's
-frozen purchase price according to the authenticated role. The buyer's Order
+frozen purchase price according to the authenticated role. Seller Order
+`price_fen`, `purchase_price_fen` and `seller_net_fen` are supply-payment aliases;
+Agent guidance displays them as a separate supply-payment item and omits amounts
+from buyer payment/refund status statements shown to the seller. Seller flows
+keep the buyer sale price unknown and do not derive or query it. Buyer flows
+retain their frozen sale price. The buyer's Order
 page accepts platform refund and complaint requests during the eligible
 window. Delivery validation and the after-sales deadline govern acceptance.
 

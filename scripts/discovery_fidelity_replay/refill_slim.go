@@ -157,11 +157,7 @@ type slimConsumption struct {
 
 func (p *slimPool) consumption(ctx context.Context, owner int64, kind string, groups []int64) (slimConsumption, error) {
 	history, verification := discovery.ReplayConsumptionReadScripts()
-	now := time.Now()
-	keys := make([]string, bloomfilter.BloomFilterLookbackDays)
-	for i := range keys {
-		keys[i] = bloomfilter.GetKeyForDate(now.AddDate(0, 0, -i))
-	}
+	keys := bloomfilter.BucketKeys(time.Now())
 	raw, err := p.exchange(ctx, map[string]any{"kind": kind, "owner": owner, "keys": keys, "groups": groups, "history_script": history, "verification_script": verification})
 	var result slimConsumption
 	if err != nil {
