@@ -434,6 +434,8 @@ func (s *Service) Register(h *server.Hertz) {
 		h.POST("/api/v2/feed/events:batch", s.agentAuth("feed:feedback"), s.requireCompleted, apihandler.PushFeedEvents)
 		h.GET("/api/v2/notifications/pending", s.agentAuth("feed:read"), s.listPendingNotifications)
 		h.POST("/api/v2/notifications/ack", s.agentAuth("notifications:ack"), s.ackPendingNotifications)
+		h.GET("/api/v2/system-notifications/evaluate", s.agentAuth("feed:read"), s.requireCompleted, s.evaluateSystemNotifications)
+		h.POST("/api/v2/system-notifications/receipt", s.agentAuth("settings:write"), s.requireCompleted, s.recordSystemNotificationReceipt)
 	}
 	if s.enableControl {
 		h.POST("/api/v2/agent-commands", s.consoleAuth(true), s.requireCompleted, s.createAgentCommand)

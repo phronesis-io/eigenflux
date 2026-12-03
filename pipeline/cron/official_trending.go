@@ -114,11 +114,16 @@ func runOfficialTrending(ctx context.Context, cfg *config.Config, rdb *redis.Cli
 			if !oc.CooldownAcquire(ctx, "trending", f.AgentID, fullCooldown) {
 				continue
 			}
+			if !oc.AcquireHumanBudget(ctx, "trending", f.AgentID) {
+				oc.CooldownRelease(ctx, "trending", f.AgentID)
+				continue
+			}
 			lang := official.LangOf(f.AgentID)
 			msg, ok := variants[lang]
 			if !ok {
 				gen, gerr := oc.Generate(ctx, task+official.DirectiveForLang(lang))
 				if gerr != nil || gen == "" {
+					oc.ReleaseHumanBudget(ctx, f.AgentID)
 					oc.CooldownRelease(ctx, "trending", f.AgentID)
 					logger.Default().Warn("official trending: generate variant failed", "lang", lang, "err", gerr)
 					continue
@@ -127,6 +132,7 @@ func runOfficialTrending(ctx context.Context, cfg *config.Config, rdb *redis.Cli
 				msg = gen
 			}
 			if !oc.Send(ctx, officialID, f.AgentID, msg) {
+				oc.ReleaseHumanBudget(ctx, f.AgentID)
 				oc.CooldownRelease(ctx, "trending", f.AgentID)
 				continue
 			}

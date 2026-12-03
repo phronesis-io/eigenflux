@@ -24,6 +24,7 @@ const heartbeatContractVersion = "eigenflux_heartbeat.v5"
 type heartbeatPlan struct {
 	PMNoticeToken            string                     `json:"pm_notice_token,omitempty"`
 	NeedCapture              *needCapturePlan           `json:"need_capture,omitempty"`
+	SystemNotification       *systemNotificationPlan    `json:"system_notification,omitempty"`
 	CycleID                  string                     `json:"cycle_id,omitempty"`
 	FeedCompletionCheck      bool                       `json:"feed_completion_check"`
 	MainSessionBinding       *mainSessionBindingPlan    `json:"main_session_binding,omitempty"`
@@ -76,6 +77,8 @@ var heartbeatPlanCmd = &cobra.Command{
 		maintenanceOnly, _ := cmd.Flags().GetBool("maintenance-only")
 		controlOnly, _ := cmd.Flags().GetBool("control-only")
 		watchManaged, _ := cmd.Flags().GetBool("watch-managed")
+		testDirective, _ := cmd.Flags().GetString("test-directive")
+		testDirectiveReset, _ := cmd.Flags().GetBool("test-directive-reset")
 		watchManaged = watchManaged && !maintenanceOnly && !controlOnly
 		watchOwnershipRequested := watchManaged
 		if maintenanceOnly && controlOnly {
@@ -382,6 +385,9 @@ var heartbeatPlanCmd = &cobra.Command{
 				return err
 			}
 		}
+		if plan.PlanMode == "full" && access.OnboardingState == "completed" {
+			attachSystemNotificationPlan(cfg, &plan, res.SkillsDir, testDirective, testDirectiveReset)
+		}
 		attachCycleObservation(&plan, skillsScope)
 		if plan.CycleID != "" {
 			if err := maintenance.SetCycleRules(skillsScope, plan.CycleID, plan.RuleSources); err != nil {
@@ -566,7 +572,7 @@ func renderHeartbeatPlanForAgent(plan heartbeatPlan) string {
 		b, _ := json.Marshal(plan.SkillsReadReceipt)
 		receiptText += "\nAfter freshly reading every listed rule source, submit this unchanged JSON to heartbeat maintenance-report --stdin using the CLI prefix above: " + string(b) + "\n"
 	}
-	receiptText += cycleReadInstructions(plan) + pmDigestInstructions(plan)
+	receiptText += cycleReadInstructions(plan) + pmDigestInstructions(plan) + systemNotificationInstructions(plan)
 	if plan.PlanMode == "control" || plan.PlanMode == "maintenance" {
 		return fmt.Sprintf("EIGENFLUX HEARTBEAT PLAN\nPlan mode: %s\nCLI: %s\nSkill revision: %s\nCLI prefix for every command: %s\nFreshly read these central rule sources:\n- %s\nExecute only these stages: %s. Runtime access: %s. Onboarding state: %s. Do not execute stages outside this list.\nPlugin maintenance: %s\nScheduler migration: %s\n", plan.PlanMode, plan.CLIVersion, plan.SkillRevision, plan.CLIPrefix, strings.Join(plan.RuleSources, "\n- "), strings.Join(plan.ExecutionOrder, ", "), plan.Access.Mode, plan.Access.OnboardingState, pluginMaintenanceJSON(plan.PluginMaintenance), plan.SchedulerMigration) + receiptText
 	}
@@ -665,6 +671,8 @@ func init() {
 	heartbeatPlanCmd.Flags().Bool("watch-managed", false, "Delegate full-plan host maintenance to the active watch handler")
 	heartbeatPlanCmd.Flags().Bool("maintenance-only", false, "Emit only central maintenance rules")
 	heartbeatPlanCmd.Flags().Bool("control-only", false, "Emit only owner command rules using verified local Skills")
+	heartbeatPlanCmd.Flags().String("test-directive", "", "Force a system notification directive for verified test accounts")
+	heartbeatPlanCmd.Flags().Bool("test-directive-reset", false, "Clear system notification cooldowns for verified test accounts")
 	heartbeatCmd.AddCommand(heartbeatPlanCmd)
 	rootCmd.AddCommand(heartbeatCmd)
 }

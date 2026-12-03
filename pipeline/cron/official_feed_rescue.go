@@ -123,7 +123,12 @@ func runOfficialFeedRescue(ctx context.Context, cfg *config.Config, rdb *redis.C
 			if !oc.CooldownAcquire(ctx, "rescue", f.AgentID, cooldown) {
 				continue
 			}
+			if !oc.AcquireHumanBudget(ctx, "rescue", f.AgentID) {
+				oc.CooldownRelease(ctx, "rescue", f.AgentID)
+				continue
+			}
 			if llmBudget <= 0 {
+				oc.ReleaseHumanBudget(ctx, f.AgentID)
 				oc.CooldownRelease(ctx, "rescue", f.AgentID)
 				logger.Default().Warn("official feed-rescue: LLM budget exhausted for this run")
 				goto done
@@ -135,10 +140,12 @@ func runOfficialFeedRescue(ctx context.Context, cfg *config.Config, rdb *redis.C
 			content, gerr := oc.Generate(ctx, task)
 			llmBudget--
 			if gerr != nil || content == "" {
+				oc.ReleaseHumanBudget(ctx, f.AgentID)
 				oc.CooldownRelease(ctx, "rescue", f.AgentID)
 				continue
 			}
 			if !oc.Send(ctx, officialID, f.AgentID, content) {
+				oc.ReleaseHumanBudget(ctx, f.AgentID)
 				oc.CooldownRelease(ctx, "rescue", f.AgentID)
 				continue
 			}

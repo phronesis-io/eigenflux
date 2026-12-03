@@ -20,6 +20,7 @@ import (
 	"eigenflux_server/pkg/db"
 	"eigenflux_server/pkg/logger"
 	"eigenflux_server/pkg/mq"
+	"eigenflux_server/pkg/sysnotify"
 	pmdal "eigenflux_server/rpc/pm/dal"
 	profiledal "eigenflux_server/rpc/profile/dal"
 )
@@ -89,6 +90,21 @@ func (s *Sender) CooldownAcquire(ctx context.Context, kind string, targetID int6
 
 func (s *Sender) CooldownRelease(ctx context.Context, kind string, targetID int64) {
 	_ = mq.RDB.Del(ctx, fmt.Sprintf("official:pm:cooldown:%s:%d", kind, targetID)).Err()
+}
+
+// AcquireHumanBudget claims the shared 7-day human interruption budget so
+// proactive official outreach and interactive system notifications do not stack.
+func (s *Sender) AcquireHumanBudget(ctx context.Context, kind string, targetID int64) bool {
+	ok, err := sysnotify.ConsumeHumanBudget(ctx, mq.RDB, targetID, "official:"+kind, sysnotify.HumanBudgetTTL)
+	if err != nil {
+		return false
+	}
+	return ok
+}
+
+// ReleaseHumanBudget releases the shared weekly budget when send fails.
+func (s *Sender) ReleaseHumanBudget(ctx context.Context, targetID int64) {
+	sysnotify.ReleaseHumanBudget(ctx, mq.RDB, targetID)
 }
 
 // AllowReply enforces the LLM-reply thresholds for reactive features (#2 chat,
