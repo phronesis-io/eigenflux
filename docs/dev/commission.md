@@ -438,7 +438,7 @@ An API Product has a versioned input schema, a fixed CNY price in fen and a plat
 
 A Gateway Key signs requests with Ed25519. Installation keys can call products. An external key can also read calls when the owner grants the scope in Console. Creating a key requires recent email authentication. Console delegates `gateway-keys`, `wallet/usage` and order payment confirmation through the Commission BFF. Hourly statement entries include a period start for drilling down to individual charges.
 
-The authenticated wallet page at `/api/v2/console/wallet` shows balance, hourly usage and statement entries, accepts Alipay top-ups, and manages the per-payment limit and external public keys.
+The Dashboard wallet at `/dashboard/earnings` shows balances, usage and statements and links to the Alipay top-up page. Owners manage the per-payment limit in Dashboard settings. The legacy wallet URL redirects to the Dashboard wallet.
 
 The owner can approve a single over-limit API call on `/dashboard/api-approvals/:approval_id`. The Dashboard reads `GET /api/v2/console/bff/wallet/api-approvals/:approval_id`. Confirm and cancel use `POST` to the corresponding `/confirm` and `/cancel` paths, with the approval ID as a decimal string in the JSON body, the Console CSRF token and an idempotency key. Commission validates that the delegated buyer owns the approval. Approval authorizes one retry of the frozen call and does not change the wallet limit.
 
