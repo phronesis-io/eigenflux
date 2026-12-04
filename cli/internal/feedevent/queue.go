@@ -156,6 +156,11 @@ func (q *Queue) FlushAcknowledged(now int64, options FlushOptions, push func([]E
 		l.release()
 		return result, err
 	}
+	// An empty queue with no retry metadata needs no atomic rewrite.
+	if len(state.Events) == 0 && len(state.FirstSeen) == 0 && state.AuthBlockedAt == 0 && state.AuthBlockedScope == "" {
+		l.release()
+		return result, nil
+	}
 	drops := state.clean(now)
 	sendable, held := state.partition(options.Scope)
 	result.Remaining, result.ScopeMismatch = len(sendable), held

@@ -163,3 +163,25 @@ func itoa(i int) string {
 	}
 	return string(b)
 }
+
+func TestEmptyFlushPreservesQueueFile(t *testing.T) {
+	q := NewQueue(t.TempDir())
+	if err := os.WriteFile(q.path, []byte("{\"events\":[]}\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	before, err := os.Stat(q.path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	flushed, remaining, err := q.Flush(time.Now().UnixMilli(), func([]Event) error {
+		t.Fatal("empty queue invoked sender")
+		return nil
+	})
+	if err != nil || flushed != 0 || remaining != 0 {
+		t.Fatalf("flush returned %d, %d, %v", flushed, remaining, err)
+	}
+	after, err := os.Stat(q.path)
+	if err != nil || !os.SameFile(before, after) {
+		t.Fatalf("empty flush replaced queue file: %v", err)
+	}
+}
