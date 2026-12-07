@@ -93,8 +93,12 @@ function Setup-Agents { }
 $ExplicitEigenfluxHome = $env:TEST_HOME
 $source = (Get-Content -Raw -Encoding UTF8 $env:INSTALLER_SOURCE).Replace("`r`n", "`n")
 $main = $source.Substring($source.IndexOf('# ── Main'))
-$steps = $main.Substring($main.IndexOf("`nInstall-Cli`n") + 1)
-$steps = $steps.Substring(0, $steps.IndexOf("`nSetup-Agents`n") + "`nSetup-Agents`n".Length)
+$start = [regex]::Match($main, '(?m)^[ \t]*Install-Cli[ \t]*\r?$')
+$finish = [regex]::Match($main, '(?m)^[ \t]*Setup-Agents[ \t]*\r?$')
+if (-not $start.Success -or -not $finish.Success -or $finish.Index -le $start.Index) {
+    throw 'Installer referral-flow boundaries are missing'
+}
+$steps = $main.Substring($start.Index, $finish.Index + $finish.Length - $start.Index)
 $flow = [scriptblock]::Create($ast.ParamBlock.Extent.Text + "`n" + $steps)
 & $flow -Ref $env:TEST_REF -Endpoint $env:TEST_ENDPOINT
 ''', encoding='utf-8-sig')

@@ -73,7 +73,9 @@ func installStatus(ctx context.Context, c *app.RequestContext) {
 		return
 	}
 	var body struct {
-		Entries []statusCredential `json:"entries"`
+		Entries     []statusCredential `json:"entries"`
+		AnonymousID string             `json:"anonymous_id"`
+		Platform    string             `json:"platform"`
 	}
 	raw, _ := c.Body()
 	if len(raw) > 2048 || json.Unmarshal(raw, &body) != nil || len(body.Entries) == 0 || len(body.Entries) > 10 {
@@ -101,6 +103,8 @@ func installStatus(ctx context.Context, c *app.RequestContext) {
 		}
 		for _, row := range rows {
 			states[row.Token] = row.Status
+			// Existing App refs can be associated only after status-key proof.
+			rememberGrowthSource(db.DB, row.Token, body.AnonymousID, body.Platform, time.Now().UnixMilli())
 		}
 	}
 	reply(c, http.StatusOK, 0, "success", states)

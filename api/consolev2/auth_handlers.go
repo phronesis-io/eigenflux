@@ -680,6 +680,7 @@ func (s *Service) provision(ctx context.Context, c *app.RequestContext) {
 	// An authenticated receipt replay can retry delivery of that same signal.
 	install.SendProvisionedInstallConversions(req.Ref)
 	if created {
+		install.RecordGrowthProvision(db, req.Ref, agentID, observedRuntime.Name, wallNow)
 		if attribution.Channel != "" {
 			logger.Default().Info("install", "ev", "install_acq_channel", "ref", req.Ref,
 				"channel", attribution.Channel, "agent_id", agentID, "via", "v2_provision")

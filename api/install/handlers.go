@@ -47,6 +47,8 @@ func Register(h *server.Hertz, baseURL string) {
 	g.POST("/report", reportInstall)
 	g.POST("/copy", reportCopy)
 	g.POST("/status", installStatus)
+	g.POST("/executions", reportGrowthExecution)
+	h.POST("/api/v1/growth/events:batch", growthBatch)
 	g.GET("/google-ads/oauth/authorize", googleAdsOAuthAuthorize)
 	g.GET("/google-ads/oauth/callback", googleAdsOAuthCallback)
 	// Agent join entry: the /install page hands the user a command pointing here
@@ -56,14 +58,21 @@ func Register(h *server.Hertz, baseURL string) {
 }
 
 type mintBody struct {
-	UTMSource     string `json:"utm_source"`
-	UTMMedium     string `json:"utm_medium"`
-	UTMCampaign   string `json:"utm_campaign"`
-	UTMContent    string `json:"utm_content"`
-	UTMTerm       string `json:"utm_term"`
-	Referrer      string `json:"referrer"`
-	EntryChannel  string `json:"entry_channel"`
-	StatusKeyHash string `json:"status_key_hash"`
+	AnonymousID      string `json:"anonymous_id"`
+	Platform         string `json:"platform"`
+	CreatorID        string `json:"creator_id"`
+	ReferralID       string `json:"referral_id"`
+	FirstTouchSource string `json:"first_touch_source"`
+	LastTouchSource  string `json:"last_touch_source"`
+	TestRunID        string `json:"test_run_id"`
+	UTMSource        string `json:"utm_source"`
+	UTMMedium        string `json:"utm_medium"`
+	UTMCampaign      string `json:"utm_campaign"`
+	UTMContent       string `json:"utm_content"`
+	UTMTerm          string `json:"utm_term"`
+	Referrer         string `json:"referrer"`
+	EntryChannel     string `json:"entry_channel"`
+	StatusKeyHash    string `json:"status_key_hash"`
 	// Platform click identifiers from the landing URL (paid traffic). Xingtu's
 	// non-app landing page supplies `clickid`; the frontend normalizes it to the
 	// dedicated xingtu_click_id field so it is never confused with Xiaohongshu's
@@ -178,6 +187,7 @@ func mintRef(ctx context.Context, c *app.RequestContext) {
 		reply(c, http.StatusInternalServerError, 500, err.Error(), nil)
 		return
 	}
+	rememberGrowthSource(db.DB, t.Token, body.AnonymousID, body.Platform, t.CreatedAt, map[string]string{"creator_id": body.CreatorID, "referral_id": body.ReferralID, "first_touch_source": body.FirstTouchSource, "last_touch_source": body.LastTouchSource, "test_run_id": body.TestRunID})
 	event("install_ref_new", t.Token, "channel", t.Channel,
 		"paid", t.ClickID != "" || t.BilibiliTrackID != "" || t.Twclid != "" || t.Gclid != "" || t.XingtuClickID != "" || t.OceanengineClickID != "" || t.MetaFbc != "", "invite_code", t.InviteCode,
 		"stage", "landing_token", "preview_checked", true,

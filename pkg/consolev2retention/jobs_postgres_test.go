@@ -12,6 +12,17 @@ import (
 	"gorm.io/gorm"
 )
 
+// Boundary fixtures use the same clock as the retention SQL, without assuming
+// millisecond synchronization between a host process and its database VM.
+func postgresFixtureNow(t *testing.T, conn *sql.Conn) int64 {
+	t.Helper()
+	var now int64
+	if err := conn.QueryRowContext(context.Background(), `SELECT (extract(epoch FROM clock_timestamp())*1000)::bigint`).Scan(&now); err != nil {
+		t.Fatal(err)
+	}
+	return now
+}
+
 func TestPostgresCommandExpiryDoesNotFenceLiveLease(t *testing.T) {
 	dsn := os.Getenv("PG_DSN")
 	if dsn == "" {
@@ -37,7 +48,7 @@ func TestPostgresCommandExpiryDoesNotFenceLiveLease(t *testing.T) {
 	) ON COMMIT PRESERVE ROWS`); err != nil {
 		t.Fatal(err)
 	}
-	now := time.Now().UnixMilli()
+	now := postgresFixtureNow(t, conn)
 	old := now - 31*DayMS
 	if _, err := conn.ExecContext(context.Background(), `INSERT INTO agent_commands
 		(command_id, status, created_at, claim_owner_runtime_id, claim_token_hash, claim_until)
@@ -116,7 +127,7 @@ func TestPostgresExpiredCommandReopensUnexpiredAttention(t *testing.T) {
 	) ON COMMIT PRESERVE ROWS`); err != nil {
 		t.Fatal(err)
 	}
-	now := time.Now().UnixMilli()
+	now := postgresFixtureNow(t, conn)
 	if _, err := conn.ExecContext(context.Background(), `INSERT INTO agent_attention_items
 		(attention_id, agent_id, producer, status, response_status, selected_action_key, expires_at, updated_at, item_revision)
 		VALUES (10, 20, 'agent', 'pending', 'pending', 'contact', $1, $2, 3),
