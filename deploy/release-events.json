@@ -399,5 +399,14 @@
     "title": "Broadcast recall adds a second exposure stage and checks seven daily group buckets",
     "description": "After the full Sort rollout, fresh recommendations can include a separately attributed surface-qualified pool and can repeat groups last delivered before the configured daily window (default seven buckets). Existing cached pages retain their prior selection. The offline index refresh has its own deployment time.",
     "pr": "https://github.com/phronesis-io/eigenflux/pull/641"
+  },
+  {
+    "id": "new-recall-v2-delivery-budget",
+    "kind": "behavior",
+    "deploy_scope": "full",
+    "dashboards": ["recommendation-effect"],
+    "title": "Feed enforces the second-stage exposure budget",
+    "description": "Following the full Feed rollout, broadcast delivery reserves up to two second-stage slots per item across agents and index versions. Legacy v2 impression metrics move from Sort prefetch to Feed delivery. Historical samples retain their original attribution. The offline scheduler resumes independently.",
+    "pr": "https://github.com/phronesis-io/eigenflux/pull/651"
   }
 ]
