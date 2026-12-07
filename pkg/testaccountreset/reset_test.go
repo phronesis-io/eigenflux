@@ -182,6 +182,24 @@ func TestPostgresReset(t *testing.T) {
 	exec(`INSERT INTO agent_cli_account_switches (switch_id_hash, source_agent_id, principal_id, source_console_session_id, status, expires_at, created_at)
 		VALUES ($1, $2, $3, $4, 'pending_target', $5, $6)`, fmt.Sprintf("sw-%d", base), target, principal, session, now+3600000, now)
 
+	// The new analytics tables must not retain the reset test Agent. Shared
+	// account identities remain independent of a particular Agent reset.
+	growthKey := fmt.Sprintf("growth-reset-%d", base)
+	growthRef := fmt.Sprintf("reset-%d", base)
+	var growthUser int64
+	if err := db.QueryRowContext(ctx, `INSERT INTO growth_accounts(account_key,first_verified_at,created_at) VALUES($1,$2,$2) RETURNING user_id`, growthKey, now).Scan(&growthUser); err != nil {
+		t.Fatal(err)
+	}
+	exec(`INSERT INTO install_tokens(token,created_at) VALUES($1,$2)`, growthRef, now)
+	t.Cleanup(func() {
+		db.ExecContext(ctx, `DELETE FROM install_tokens WHERE token=$1`, growthRef)
+		db.ExecContext(ctx, `DELETE FROM growth_accounts WHERE account_key=$1`, growthKey)
+	})
+	exec(`INSERT INTO growth_agent_accounts(agent_id,user_id,updated_at) VALUES($1,$2,$3)`, target, growthUser, now)
+	exec(`INSERT INTO growth_agent_links(install_ref,agent_id,created_at) VALUES($1,$2,$3)`, growthRef, target, now)
+	exec(`INSERT INTO growth_identity_heads(anonymous_id,session_id,agent_id,user_id,updated_at) VALUES($1,$1,$2,$3,$4)`, growthKey, target, growthUser, now)
+	exec(`INSERT INTO growth_events(event_id,event_name,platform,origin,agent_id,event_at,received_at) VALUES($1,'agent_connect_result','server','server',$2,$3,$3)`, growthKey, target, now)
+
 	if _, err := ResetPostgres(ctx, db, otherEmail, testGuard, true); !errors.Is(err, ErrNotTestAccount) {
 		t.Fatalf("non-test email: got %v, want ErrNotTestAccount", err)
 	}
@@ -237,6 +255,8 @@ func TestPostgresReset(t *testing.T) {
 	}
 
 	for table, where := range map[string]string{
+		"growth_events": "agent_id = $1", "growth_agent_links": "agent_id = $1",
+		"growth_identity_heads": "agent_id = $1", "growth_agent_accounts": "agent_id = $1",
 		"agents": "agent_id = $1", "agent_profiles": "agent_id = $1", "agent_settings": "agent_id = $1",
 		"agent_sessions": "agent_id = $1", "raw_items": "author_agent_id = $1", "processed_items": "item_id = $1",
 		"agent_onboarding_v2": "agent_id = $1", "agent_context_revisions": "agent_id = $1",
