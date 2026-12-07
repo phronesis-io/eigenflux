@@ -408,5 +408,16 @@
     "title": "Feed enforces the second-stage exposure budget",
     "description": "Following the full Feed rollout, broadcast delivery reserves up to two second-stage slots per item across agents and index versions. Legacy v2 impression metrics move from Sort prefetch to Feed delivery. Historical samples retain their original attribution. The offline scheduler resumes independently.",
     "pr": "https://github.com/phronesis-io/eigenflux/pull/651"
+  },
+  {
+    "id": "cross-platform-growth-v1",
+    "kind": "instrumentation",
+    "deploy_scope": "full",
+    "dashboards": [
+      "cross-platform-growth"
+    ],
+    "title": "网页与 App 跨端增长埋点开始采集",
+    "description": "仅部署后开始记录，不回填历史行为。网页和 App 需分别发布后覆盖对应客户端；安装执行为安装器自报，入网、认领与有效动作由服务端确认。实例、执行、Agent 和账号分开统计；旧 App 升级、未知来源与未成熟留存窗口不计为新装或零值。不包含推送埋点。",
+    "pr": "https://github.com/phronesis-io/eigenflux/pull/652"
   }
 ]
