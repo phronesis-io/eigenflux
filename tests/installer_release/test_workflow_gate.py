@@ -10,7 +10,7 @@ ROOT = Path(__file__).resolve().parents[2]
 
 
 class WorkflowGateTest(unittest.TestCase):
-    def gate(self, filenames, status=0):
+    def gate(self, filenames, status=0, event="push"):
         workflow = (ROOT / ".github/workflows/release-installer.yml").read_text()
         lines = workflow.split("        run: |\n", 1)[1].splitlines()
         body = []
@@ -21,14 +21,13 @@ class WorkflowGateTest(unittest.TestCase):
         script = textwrap.dedent("\n".join(body))
         with tempfile.TemporaryDirectory() as temp:
             directory = Path(temp)
-            gh = directory / "gh"
-            gh.write_text('#!/bin/sh\nprintf "%s\\n" "$TEST_FILES"\nexit "$TEST_STATUS"\n')
-            gh.chmod(0o755)
+            stub = directory / "git"
+            stub.write_text('#!/bin/sh\nif [ -n "$TEST_FILES" ]; then printf "%s\\n" "$TEST_FILES"; fi\nexit "$TEST_STATUS"\n')
+            stub.chmod(0o755)
             output = directory / "output"
             output.touch()
             env = dict(os.environ, PATH=f"{temp}:/usr/bin:/bin", RUNNER_TEMP=temp,
-                       GITHUB_OUTPUT=str(output), GH_REPO="phronesis-io/eigenflux",
-                       PR_NUMBER="123", TEST_FILES=filenames, TEST_STATUS=str(status))
+                       GITHUB_OUTPUT=str(output), RELEASE_EVENT=event, BEFORE_SHA="1" * 40, AFTER_SHA="2" * 40, TEST_FILES=filenames, TEST_STATUS=str(status))
             result = subprocess.run(["bash", "--noprofile", "--norc", "-eo", "pipefail", "-c", script],
                                     env=env, capture_output=True, text=True)
             return result.returncode, output.read_text()
@@ -38,19 +37,25 @@ class WorkflowGateTest(unittest.TestCase):
         self.assertEqual(self.gate(files), (0, "installer=true\n"))
 
     def test_unrelated_changes_do_not_publish(self):
-        self.assertEqual(self.gate("skills/install.md\nstatic/install.ps1\nstatic/install.sh.backup"), (0, ""))
+        self.assertEqual(self.gate(""), (0, ""))
 
-    def test_github_failure_does_not_publish(self):
+    def test_git_failure_does_not_publish(self):
         code, output = self.gate("static/install.sh", 1)
         self.assertNotEqual(code, 0)
         self.assertEqual(output, "")
+
+    def test_manual_retry_uses_current_main_without_a_push_diff(self):
+        self.assertEqual(self.gate("", status=1, event="workflow_dispatch"), (0, "installer=true\n"))
 
     def test_only_changed_release_jobs_enter_concurrency(self):
         workflow = (ROOT / ".github/workflows/release-installer.yml").read_text()
         self.assertNotRegex(workflow, r"(?m)^concurrency:")
         gate, release = workflow.split("  release-installer:\n", 1)
         self.assertIn("  check-installer:\n", gate)
-        self.assertIn("if: github.event.pull_request.merged == true", gate)
+        self.assertNotIn("pull_request_target:", workflow)
+        self.assertIn("  push:\n    branches: [main]", workflow)
+        self.assertIn("  workflow_dispatch:", workflow)
+        self.assertIn('git diff --name-only "$BEFORE_SHA" "$AFTER_SHA" -- static/install.sh .github/workflows/release-installer.yml', gate)
         self.assertNotIn("concurrency:", gate)
         self.assertIn("installer: ${{ steps.changed.outputs.installer }}", gate)
         self.assertIn("    needs: check-installer\n", release)

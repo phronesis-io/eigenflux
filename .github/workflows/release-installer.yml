@@ -1,34 +1,40 @@
 name: Release Installer
 
 on:
-  pull_request_target:
-    types: [closed]
+  push:
     branches: [main]
+  workflow_dispatch:
 
 permissions:
   contents: read
-  pull-requests: read
 
 jobs:
   check-installer:
-    if: github.event.pull_request.merged == true
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
       installer: ${{ steps.changed.outputs.installer }}
     steps:
-      # Paginate instead of relying on the trigger's 300-file path-filter limit.
-      - name: Check whether the merged PR changed install.sh
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+          persist-credentials: false
+      # Inspect exact main commits; do not depend on GitHub's 300-file path filter.
+      - name: Check whether main changed the installer or its publisher workflow
         id: changed
         env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-          PR_NUMBER: ${{ github.event.pull_request.number }}
+          RELEASE_EVENT: ${{ github.event_name }}
+          BEFORE_SHA: ${{ github.event.before }}
+          AFTER_SHA: ${{ github.sha }}
         run: |
-          gh api --paginate "repos/$GH_REPO/pulls/$PR_NUMBER/files?per_page=100" \
-            --jq '.[].filename' > "$RUNNER_TEMP/installer-pr-files"
-          if grep -Fxq 'static/install.sh' "$RUNNER_TEMP/installer-pr-files"; then
+          if [[ "$RELEASE_EVENT" == workflow_dispatch || "$BEFORE_SHA" =~ ^0+$ ]]; then
             echo 'installer=true' >> "$GITHUB_OUTPUT"
+          else
+            git diff --name-only "$BEFORE_SHA" "$AFTER_SHA" -- static/install.sh .github/workflows/release-installer.yml > "$RUNNER_TEMP/installer-main-files"
+            if [[ -s "$RUNNER_TEMP/installer-main-files" ]]; then
+              echo 'installer=true' >> "$GITHUB_OUTPUT"
+            fi
           fi
   release-installer:
     needs: check-installer
