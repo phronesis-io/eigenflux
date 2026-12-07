@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"net/http"
 	"net/url"
 	"os"
@@ -274,6 +275,28 @@ func TestConsoleV2ProvisionHandoffAndOnboardingFlow(t *testing.T) {
 		!strings.Contains(invalidProvision["error"].(map[string]interface{})["message"].(string), "intent_actions[1].priority") {
 		t.Fatalf("invalid provision priority: status=%d payload=%#v", invalidStatus, invalidProvision)
 	}
+	provisionDraftWithName := func(name string) json.RawMessage {
+		t.Helper()
+		copyDraft := maps.Clone(draft)
+		identity := maps.Clone(draft["identity_card"].(map[string]interface{}))
+		identity["agent_name"] = name
+		copyDraft["identity_card"] = identity
+		encoded, err := json.Marshal(copyDraft)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return encoded
+	}
+	assertDraftNameRejection := func(status int, payload map[string]interface{}) {
+		t.Helper()
+		if status != http.StatusBadRequest || responseErrorCode(t, payload) != "INVALID_DRAFT" ||
+			payload["error"].(map[string]interface{})["message"] != "identity_card.agent_name must be at most 100 characters" {
+			t.Fatalf("overlong draft name: status=%d payload=%#v", status, payload)
+		}
+	}
+	legacyName := strings.Repeat("名", 101)
+	invalidStatus, invalidProvision = sendProvision(firstEntitlement+"-long-name", provisionDraftWithName(legacyName))
+	assertDraftNameRejection(invalidStatus, invalidProvision)
 	first := provision(firstEntitlement)
 	agentID := first["agent_id"].(string)
 	agentIDInt := mustParseInt64(t, agentID)
@@ -466,14 +489,38 @@ func TestConsoleV2ProvisionHandoffAndOnboardingFlow(t *testing.T) {
 	if status != 401 {
 		t.Fatalf("rotated access token remained valid, status=%d", status)
 	}
-	second := provision("integration-repeat-" + time.Now().Format("150405.000000000"))
+	if err := gdb.Exec(`UPDATE agent_onboarding_drafts
+		SET draft_data = jsonb_set(draft_data, '{identity_card,agent_name}', to_jsonb(?::text))
+		WHERE agent_id = ? AND revision = 1`, legacyName, agentIDInt).Error; err != nil {
+		t.Fatal(err)
+	}
+	invalidStatus, invalidProvision = sendProvision(firstEntitlement+"-changed-long-name", provisionDraftWithName(strings.Repeat("新", 101)))
+	assertDraftNameRejection(invalidStatus, invalidProvision)
+	status, secondPayload := sendProvision(firstEntitlement+"-legacy-name", provisionDraftWithName(legacyName))
+	if status != http.StatusOK {
+		t.Fatalf("provision with unchanged legacy draft name: status=%d payload=%#v", status, secondPayload)
+	}
+	second := responseData(t, secondPayload)
 	if second["agent_id"] != agentID || second["created"] != false {
-		t.Fatalf("same public key did not reuse stable Agent: first=%#v second=%#v", first, second)
+		t.Fatal("same public key did not reuse stable Agent")
+	}
+	var retainedNames struct {
+		OfficialName string
+		DraftName    string
+	}
+	if err := gdb.Raw(`SELECT a.agent_name AS official_name, d.draft_data #>> '{identity_card,agent_name}' AS draft_name
+		FROM agents a JOIN agent_onboarding_v2 o USING (agent_id)
+		JOIN agent_onboarding_drafts d USING (agent_id, revision)
+		WHERE a.agent_id = ? AND o.revision = 2`, agentIDInt).Scan(&retainedNames).Error; err != nil {
+		t.Fatal(err)
+	}
+	if retainedNames.OfficialName != "Integration Agent" || retainedNames.DraftName != legacyName {
+		t.Fatal("provision did not preserve the official name and the editable legacy draft")
 	}
 
 	browserNonce := strings.Repeat("n", 32)
 	status, handoffPayload, _ := performJSON(t, h, "POST", "/api/v2/console/handoffs", map[string]interface{}{"browser_nonce": browserNonce},
-		ut.Header{Key: "Authorization", Value: "Bearer " + accessToken},
+		ut.Header{Key: "Authorization", Value: "Bearer " + second["access_token"].(string)},
 		ut.Header{Key: "X-Client-Host", Value: "codex"},
 		ut.Header{Key: "X-CLI-Ver", Value: "0.0.35"},
 		ut.Header{Key: "X-Client-Device-Name", Value: "Lynn-MacBook-Pro"})
@@ -560,6 +607,19 @@ func TestConsoleV2ProvisionHandoffAndOnboardingFlow(t *testing.T) {
 	const saveDraftPath = "/api/v2/console/onboarding-draft"
 	agentAuth := []ut.Header{{Key: "Authorization", Value: "Bearer " + accessToken}}
 	consoleAuth := []ut.Header{{Key: "Cookie", Value: cookieHeader}, {Key: "X-CSRF-Token", Value: csrf}}
+	for _, target := range []struct {
+		path string
+		auth []ut.Header
+	}{
+		{saveDraftPath, consoleAuth},
+		{"/api/v2/agents/me/onboarding-draft", agentAuth},
+	} {
+		status, rejected, _ := performJSON(t, h, "PUT", target.path, putDraftRequest{
+			ExpectedRevision: 2, IdempotencyKey: "long-draft-name-" + agentID,
+			Draft: provisionDraftWithName(strings.Repeat("新", 101)),
+		}, target.auth...)
+		assertDraftNameRejection(status, rejected)
+	}
 	legacyIntents := json.RawMessage(`[{"watch_for":"One","action_policy":"analyze_only","priority":"high"},{"watch_for":"Two","action_policy":"analyze_only","priority":1.5},"Legacy intent"]`)
 	if err := gdb.Exec(`UPDATE agent_onboarding_drafts
 		SET draft_data = jsonb_set(draft_data, '{intent_actions}', ?::jsonb)
@@ -570,6 +630,10 @@ func TestConsoleV2ProvisionHandoffAndOnboardingFlow(t *testing.T) {
 	for k, v := range draft {
 		legacyDraft[k] = v
 	}
+	correctedName := "Corrected Agent Name"
+	identity := maps.Clone(draft["identity_card"].(map[string]interface{}))
+	identity["agent_name"] = correctedName
+	legacyDraft["identity_card"] = identity
 	legacyDraft["intent_actions"] = legacyIntents
 	draftRevision := int64(2)
 	for _, step := range []int16{2, 3} {
@@ -598,6 +662,13 @@ func TestConsoleV2ProvisionHandoffAndOnboardingFlow(t *testing.T) {
 			t.Fatalf("legacy draft confirm at step %d: status=%d payload=%v", step, status, confirmed)
 		}
 		draftRevision = int64(responseData(t, confirmed)["revision"].(float64))
+	}
+	var confirmedName string
+	if err := gdb.Raw(`SELECT agent_name FROM agents WHERE agent_id = ?`, agentIDInt).Scan(&confirmedName).Error; err != nil {
+		t.Fatal(err)
+	}
+	if confirmedName != correctedName {
+		t.Fatal("Console confirmation did not persist the corrected name")
 	}
 	status, blockedLegacy, _ := performJSON(t, h, "POST", "/api/v2/agents/me/onboarding-draft/confirm", confirmStepRequest{
 		Step: 4, ExpectedOnboardingRevision: draftRevision, IdempotencyKey: "legacy-blocked-" + agentID,

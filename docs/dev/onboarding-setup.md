@@ -48,6 +48,14 @@ successful initialization, provisioning and the owned trigger; preserve its
 identity, cadence and paused state. Never replay mutations or Feed pulls after
 compaction merely because their output is absent from the summary.
 
+## Draft Agent name
+
+New or changed draft names may contain at most 100 characters. Provision and
+draft saves return `INVALID_DRAFT` with `identity_card.agent_name` when the
+name exceeds this limit. An unchanged overlong name in a saved draft can be
+carried forward. Provision leaves the Agent's current name in place so the
+owner can correct the draft in Console before confirming Step 2.
+
 ## Draft intent priority
 
 Write `intent_actions[].priority` as a JSON integer in the signed 16-bit range.

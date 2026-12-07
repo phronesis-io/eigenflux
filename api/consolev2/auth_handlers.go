@@ -313,7 +313,7 @@ func (s *Service) provision(ctx context.Context, c *app.RequestContext) {
 		fail(c, http.StatusBadRequest, "INVALID_REF", "ref must be an EF-xxxxxxxx install token", nil)
 		return
 	}
-	if len([]rune(req.AgentName)) > 100 {
+	if utf8.RuneCountInString(req.AgentName) > onboardingAgentNameMaxChars {
 		fail(c, http.StatusBadRequest, "INVALID_AGENT_NAME", "agent_name exceeds 100 characters", nil)
 		return
 	}
@@ -574,6 +574,9 @@ func (s *Service) provision(ctx context.Context, c *app.RequestContext) {
 				reason = "existing_identity_required"
 				return errUnauthorized
 			}
+			if err := validateOnboardingDraftName(draftObject, nil); err != nil {
+				return err
+			}
 			agentID = newAgentID
 			aliasToken, tokenErr := randomToken("", 18)
 			if tokenErr != nil {
@@ -664,6 +667,11 @@ func (s *Service) provision(ctx context.Context, c *app.RequestContext) {
 		return nil
 	})
 	failure.agentID, failure.principalID = agentID, principalID
+	var draftValidationErr *onboardingDraftWriteError
+	if errors.As(err, &draftValidationErr) {
+		rejectOnboardingDraft(ctx, c, "provision", "draft_validation_failed", draftValidationErr)
+		return
+	}
 	if errors.Is(err, errUnauthorized) {
 		failure.reject(http.StatusUnauthorized, "BOOTSTRAP_PROOF_REJECTED", reason, "bootstrap grant or nonce is invalid, consumed, or expired", nil, nil)
 		return
@@ -743,9 +751,7 @@ func effectiveProvisionAgentName(topLevelName string, draft map[string]interface
 }
 
 // persistExistingProvisionDraft carries the stable Agent Home prefill into
-// Console V2 when provision reuses an existing key-bound identity. The old
-// path only issued credentials, which made the CLI default appear in Console
-// even though the handoff draft contained the preserved Agent name.
+// Console V2 when provision reuses an existing key-bound identity.
 func persistExistingProvisionDraft(tx *gorm.DB, agentID int64, onboardingState string,
 	incoming map[string]interface{}, requestedProvenance map[string]string, requestID string, now int64) error {
 	if onboardingState == "completed" {
@@ -776,6 +782,9 @@ func persistExistingProvisionDraft(tx *gorm.DB, agentID int64, onboardingState s
 	}
 	_, previous, err := normalizeOnboardingDraftJSON(previousRaw)
 	if err != nil {
+		return err
+	}
+	if err := validateOnboardingDraftName(incoming, previous); err != nil {
 		return err
 	}
 	merged, provenance, _ := mergeOnboardingDraft(previous, incoming,
@@ -809,7 +818,7 @@ func persistExistingProvisionDraft(tx *gorm.DB, agentID int64, onboardingState s
 	nameEntry := provenance["identity_card.agent_name"]
 	if onboardingState != "migration_pending" &&
 		nameExists && nameOK && name != "" && !nameEntry.HumanConfirmed &&
-		name != "EigenFlux Agent" {
+		name != "EigenFlux Agent" && utf8.RuneCountInString(name) <= onboardingAgentNameMaxChars {
 		if err := tx.Exec(`UPDATE agents SET agent_name = ?, updated_at = ? WHERE agent_id = ?`, name, now, agentID).Error; err != nil {
 			return err
 		}
