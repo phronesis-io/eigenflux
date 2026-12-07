@@ -32,6 +32,7 @@ err()  { printf "${RED}%s${NC}\n" "$1" >&2; }
 # to its ad campaign). Parsed up front; unknown args are ignored so existing
 # `curl | sh` invocations are unaffected.
 INSTALL_REF=""
+INSTALL_METHOD_FLAG=""
 # Explicit "who is running me" declaration, for hosts that invoke the installer
 # on the user's behalf. Beats every env sniff in detect_invoking_host below.
 HOST_FLAG=""
@@ -51,6 +52,12 @@ while [ $# -gt 0 ]; do
       [ $# -gt 0 ] && shift
       ;;
     --ref=*) INSTALL_REF="${1#*=}"; shift ;;
+    --method)
+      INSTALL_METHOD_FLAG="${2:-}"
+      shift
+      [ $# -gt 0 ] && shift
+      ;;
+    --method=*) INSTALL_METHOD_FLAG="${1#*=}"; shift ;;
     --host)
       HOST_FLAG="${2:-}"
       shift
@@ -66,6 +73,7 @@ while [ $# -gt 0 ]; do
     --help|-h)
       printf 'Usage: curl -fsSL %s/install.sh | sh -s -- [options]\n\n' "$EIGENFLUX_API_URL"
       printf '  --ref EF-xxxxxxxx   Referral code from the /install page (optional)\n'
+      printf '  --method METHOD     Caller-declared installation method: agent|terminal\n'
       printf '  --host NAME         Host doing the install: openclaw|claude-code|codex|terminal\n'
       printf '                      (default: auto-detected from the environment)\n'
       printf '  --homedir PATH      Explicit EigenFlux Agent Home (highest priority)\n'
@@ -429,7 +437,6 @@ install_skills() {
   [ -n "$EF_BIN" ] && SKILLS_DIR="$("$EF_BIN" skills path $HOST_ARG 2>/dev/null || true)"
   [ -n "$SKILLS_DIR" ] || SKILLS_DIR="$HOME/.agents/skills"
   TMP_DIR=$(mktemp -d)
-  trap "rm -rf '$TMP_DIR'" EXIT
 
   TARBALL_URL="https://github.com/${GITHUB_REPO}/archive/refs/heads/${BRANCH}.tar.gz"
   if ! curl -fsSL "$TARBALL_URL" | tar xz -C "$TMP_DIR" 2>/dev/null; then
@@ -1262,15 +1269,66 @@ report_attribution() {
   return 0
 }
 
+# Per-execution diagnostics are independent from the legacy referral conversion.
+# Missing reports stay unknown; neither a copied command nor a fetched document
+# establishes that this installer ran. No logs, paths or credentials are sent.
+growth_execution_report() {
+  [ -n "${GROWTH_EXECUTION_ID:-}" ] || return 0
+  growth_phase="$1"
+  growth_result="$2"
+  growth_code="$3"
+  growth_seconds=$(date +%s)
+  growth_duration=$(( (growth_seconds - GROWTH_START_SECONDS) * 1000 ))
+  [ "$growth_duration" -ge 0 ] || growth_duration=0
+  growth_failure_stage=""
+  if [ "$growth_phase" = result ] && [ "$growth_result" = failure ]; then growth_failure_stage="$GROWTH_STAGE"; fi
+  case "$(uname -s)" in Darwin) growth_os=darwin ;; Linux) growth_os=linux ;; *) growth_os=unknown ;; esac
+  case "$(uname -m)" in x86_64|amd64) growth_arch=amd64 ;; aarch64|arm64) growth_arch=arm64 ;; *) growth_arch=unknown ;; esac
+  growth_payload=$(printf '{"ref":"%s","execution_id":"%s","phase":"%s","result":"%s","actual_agent_type":"%s","install_method":"%s","duration_ms":%s,"failure_stage":"%s","error_code":"%s","installer_version":"%s","os":"%s","arch":"%s"}' \
+    "$INSTALL_REF" "$GROWTH_EXECUTION_ID" "$growth_phase" "$growth_result" "${INVOKING_HOST:-unknown}" "$GROWTH_INSTALL_METHOD" "$growth_duration" "$growth_failure_stage" "$growth_code" "${INSTALLER_VERSION:-unknown}" "$growth_os" "$growth_arch")
+  curl -fsS --connect-timeout 1 --max-time 3 -H 'Content-Type: application/json' \
+    -d "$growth_payload" "${EIGENFLUX_API_URL}/api/v1/install/executions" >/dev/null 2>&1 || :
+  return 0
+}
+
+growth_execution_exit() {
+  growth_exit_code="$1"
+  trap - 0
+  if [ "$growth_exit_code" -eq 0 ]; then growth_status=success; else growth_status=failure; fi
+  growth_execution_report result "$growth_status" "$growth_exit_code" || :
+  if [ -n "${TMP_DIR:-}" ]; then rm -rf "$TMP_DIR" || :; fi
+  exit "$growth_exit_code"
+}
+
+growth_execution_start() {
+  GROWTH_EXECUTION_ID=""
+  GROWTH_STAGE=bootstrap
+  GROWTH_START_SECONDS=$(date +%s)
+  GROWTH_INSTALL_METHOD="${INSTALL_METHOD_FLAG:-${EIGENFLUX_INSTALL_METHOD:-unknown}}"
+  case "$GROWTH_INSTALL_METHOD" in agent|terminal) ;; *) GROWTH_INSTALL_METHOD=unknown ;; esac
+  if printf '%s' "$INSTALL_REF" | grep -Eq '^EF-[0-9A-Za-z]{8}$'; then
+    GROWTH_EXECUTION_ID=$(od -An -N16 -tx1 /dev/urandom 2>/dev/null | tr -d ' \n')
+    [ "${#GROWTH_EXECUTION_ID}" -eq 32 ] || GROWTH_EXECUTION_ID=""
+  fi
+  trap 'growth_execution_exit $?' 0
+  growth_execution_report start '' '' || :
+}
+
 # ── Main ──────────────────────────────────────────────────────
 
 info "EigenFlux installer ${INSTALLER_VERSION} (source ${INSTALLER_SOURCE_COMMIT})"
+growth_execution_start
+GROWTH_STAGE=cli
 install_cli
 report_attribution
+GROWTH_STAGE=config
 migrate_config
 persist_install_ref
+GROWTH_STAGE=skills
 install_skills
+GROWTH_STAGE=provision
 provision_agent_v2
+GROWTH_STAGE=host_setup
 setup_agents
 
 if [ "${EIGENFLUX_SKIP_AGENT_SETUP:-}" != "1" ]; then

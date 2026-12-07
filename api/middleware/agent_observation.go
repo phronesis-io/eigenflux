@@ -86,6 +86,9 @@ func ObserveSuccessfulAgentRequest(ctx context.Context, c *app.RequestContext, d
 	}
 	active := agentActivityRoute(string(c.Method()), path)
 	versionOnly := agentVersionRoute(string(c.Method()), path)
+	if database != nil && successfulAgentResponse(c) && (!legacy || (len(c.GetHeader("X-CLI-Ver")) > 0 && len(c.GetHeader("Origin")) == 0 && len(c.GetHeader("Sec-Fetch-Site")) == 0)) {
+		observeGrowthNetwork(ctx, c, database, agentID, path)
+	}
 	if database == nil || (!active && !versionOnly) || !successfulAgentResponse(c) {
 		return
 	}

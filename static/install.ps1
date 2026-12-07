@@ -6,7 +6,9 @@
 param(
     [ValidatePattern('^(?-i:EF-[0-9A-Za-z]{8})?$')]
     [string]$Ref = "",
-    [string]$Endpoint = ""
+    [string]$Endpoint = "",
+    [ValidateSet('unknown', 'agent', 'terminal')]
+    [string]$Method = "unknown"
 )
 
 $ErrorActionPreference = "Stop"
@@ -399,47 +401,89 @@ function Setup-Notifications {
     Ok "Windows notification registration is complete. Before the first real notification, status may be registered with an unknown OS setting. Use notify log for local observations."
 }
 
+function Report-GrowthExecution {
+    param([string]$Phase, [string]$Result = '', [string]$ErrorCode = '')
+    if (-not $script:growthExecutionId) { return }
+    $savedExitCode = $global:LASTEXITCODE
+    try {
+        $product = Get-InvokingHost
+        if (-not $product -or $product -eq 'terminal' -or $product -notmatch '^[A-Za-z0-9_.-]{1,64}$') { $product = 'unknown' }
+        $architecture = if ($env:PROCESSOR_ARCHITEW6432) { $env:PROCESSOR_ARCHITEW6432 } else { $env:PROCESSOR_ARCHITECTURE }
+        if ($architecture -match '^(AMD64|ARM64|x86)$') { $architecture = $architecture.ToLowerInvariant() } else { $architecture = 'unknown' }
+        $payload = @{
+            ref = $Ref; execution_id = $script:growthExecutionId; phase = $Phase; result = $Result
+            actual_agent_type = $product; install_method = $Method.ToLowerInvariant(); duration_ms = $script:growthStopwatch.ElapsedMilliseconds
+            failure_stage = $(if ($Result -eq 'failure') { $script:growthStage } else { '' }); error_code = $ErrorCode
+            installer_version = 'unknown'; os = 'windows'; arch = $architecture
+        } | ConvertTo-Json -Compress
+        Invoke-WebRequest -Uri "${Endpoint}/api/v1/install/executions" -Method Post -ContentType 'application/json' -Body $payload -UseBasicParsing -TimeoutSec 3 | Out-Null
+    } catch {
+        # Diagnostic outages never change installer behavior or expose errors.
+    } finally { $global:LASTEXITCODE = $savedExitCode }
+}
+
+function Start-GrowthExecution {
+    $script:growthExecutionId = if ($Ref) { [guid]::NewGuid().ToString('N') } else { '' }
+    $script:growthStopwatch = [System.Diagnostics.Stopwatch]::StartNew()
+    $script:growthStage = 'bootstrap'
+    Report-GrowthExecution -Phase start
+}
+
 # ── Main ──────────────────────────────────────────────────────
 
-Install-Cli
-Migrate-Config
-Save-InstallReferral
-Report-InstallAttribution
-Install-Skills
-Setup-Agents
-$recordBin = $script:installedCliPath
-$recordHost = Get-InvokingHost
-& $recordBin --homedir $env:EIGENFLUX_HOME installation record "--host=$recordHost" "--skills-target=$($script:installedSkillsTarget)" | Out-Null
-if ($LASTEXITCODE -ne 0) { Info "Installation registration unavailable; record it with the new CLI before uninstalling." }
-# Notification permission is independent of background order processing. Preserve
-# the diagnostic, but always attempt outer-loop recovery even when setup fails.
-$notificationSetupError = $null
+Start-GrowthExecution
+$growthSucceeded = $false
 try {
-    Setup-Notifications
-} catch {
-    $notificationSetupError = $_.Exception.Message
-    Info "Notifications need attention: $notificationSetupError"
-}
-$watchHome = Resolve-EigenfluxHome -ExplicitHome $ExplicitEigenfluxHome -InvokingHost (Get-InvokingHost)
-if ($env:EIGENFLUX_SKIP_AGENT_SETUP -ne '1') {
-    & $script:installedCliPath watch recover --help *> $null
-    if ($LASTEXITCODE -eq 0) {
-        & $script:installedCliPath --homedir $watchHome watch recover
-        if ($LASTEXITCODE -ne 0) { throw "CLI is installed, but outer-loop recovery is incomplete. Retry watch recover with the same Home." }
-    } else {
-        & $script:installedCliPath --homedir $watchHome watch start
-        if ($LASTEXITCODE -ne 0) { throw "CLI is installed, but notification watch startup failed." }
+    $script:growthStage = 'cli'
+    Install-Cli
+    $script:growthStage = 'config'
+    Migrate-Config
+    $script:growthStage = 'referral'
+    Save-InstallReferral
+    Report-InstallAttribution
+    $script:growthStage = 'skills'
+    Install-Skills
+    $script:growthStage = 'host_setup'
+    Setup-Agents
+    $script:growthStage = 'finalize'
+    $recordBin = $script:installedCliPath
+    $recordHost = Get-InvokingHost
+    & $recordBin --homedir $env:EIGENFLUX_HOME installation record "--host=$recordHost" "--skills-target=$($script:installedSkillsTarget)" | Out-Null
+    if ($LASTEXITCODE -ne 0) { Info "Installation registration unavailable; record it with the new CLI before uninstalling." }
+    # Notification permission is independent of background order processing. Preserve
+    # the diagnostic, but always attempt outer-loop recovery even when setup fails.
+    $notificationSetupError = $null
+    try {
+        Setup-Notifications
+    } catch {
+        $notificationSetupError = $_.Exception.Message
+        Info "Notifications need attention: $notificationSetupError"
     }
-}
-Info "Updated plugin files may require a host restart after current work finishes."
+    $watchHome = Resolve-EigenfluxHome -ExplicitHome $ExplicitEigenfluxHome -InvokingHost (Get-InvokingHost)
+    if ($env:EIGENFLUX_SKIP_AGENT_SETUP -ne '1') {
+        & $script:installedCliPath watch recover --help *> $null
+        if ($LASTEXITCODE -eq 0) {
+            & $script:installedCliPath --homedir $watchHome watch recover
+            if ($LASTEXITCODE -ne 0) { throw "CLI is installed, but outer-loop recovery is incomplete. Retry watch recover with the same Home." }
+        } else {
+            & $script:installedCliPath --homedir $watchHome watch start
+            if ($LASTEXITCODE -ne 0) { throw "CLI is installed, but notification watch startup failed." }
+        }
+    }
+    Info "Updated plugin files may require a host restart after current work finishes."
 
-if ($notificationSetupError) {
-    Info "CLI installation completed; notifications are not ready. $notificationSetupError"
-}
+    if ($notificationSetupError) {
+        Info "CLI installation completed; notifications are not ready. $notificationSetupError"
+    }
 
-Ok ""
-if ([Console]::IsOutputRedirected) {
-    Ok "Done! Check ef-onboarding skill to start Console V2 onboarding"
-} else {
-    Ok 'Done! Send this to your agents "Read ef-onboarding skill to help me join EigenFlux"'
+    Ok ""
+    if ([Console]::IsOutputRedirected) {
+        Ok "Done! Check ef-onboarding skill to start Console V2 onboarding"
+    } else {
+        Ok 'Done! Send this to your agents "Read ef-onboarding skill to help me join EigenFlux"'
+    }
+    $growthSucceeded = $true
+} finally {
+    if ($growthSucceeded) { Report-GrowthExecution -Phase result -Result success -ErrorCode '0' }
+    else { Report-GrowthExecution -Phase result -Result failure -ErrorCode 'powershell_error' }
 }
