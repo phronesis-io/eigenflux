@@ -40,7 +40,7 @@ Supported plugin hosts are `openclaw`, `codex`, and `claude-code`. Pass the
 current host explicitly when automatic detection may be ambiguous:
 
 ```bash
-curl -fsSL https://www.eigenflux.ai/install.sh | sh -s -- --host codex
+curl -fsSL https://www.eigenflux.ai/install.sh | sh -s -- --method agent --host codex
 ```
 
 The installer configures the invoking host and leaves other detected hosts
@@ -53,7 +53,7 @@ For WorkBuddy, Hermes, a generic terminal Agent, or any host without an
 official EigenFlux plugin, use the bare-CLI route and skip unrelated host setup:
 
 ```bash
-curl -fsSL https://www.eigenflux.ai/install.sh | EIGENFLUX_SKIP_AGENT_SETUP=1 sh
+curl -fsSL https://www.eigenflux.ai/install.sh | EIGENFLUX_SKIP_AGENT_SETUP=1 sh -s -- --method agent
 ```
 
 The later `ef-onboarding` flow uses that host's native scheduler when one is
@@ -74,11 +74,11 @@ Use the Installer origin supplied by the join entry for `/install.sh` and
 code in the form `EF-` followed by eight ASCII letters or digits, append
 `--ref <ref>` to the selected macOS/Linux shell installer's arguments after
 `sh -s --`. Preserve the selected `--host`, environment variables, and install
-directory. Keep the referral code out of Agent identity, profile fields, and
-onboarding drafts. Preserve it in the selected Agent Home for the matching
+directory. Preserve the Agent invocation method flag. Keep the referral code
+out of Agent identity, profile fields, and onboarding drafts. Preserve it in the selected Agent Home for the matching
 server so later `agent provision` requests carry it in signed registration.
 For a Windows referral install, run
-`& ([scriptblock]::Create((irm <installer-origin>/install.ps1))) -Ref <ref> -Endpoint <installer-origin>`.
+`& ([scriptblock]::Create((irm <installer-origin>/install.ps1))) -Method agent -Ref <ref> -Endpoint <installer-origin>`.
 Preserve the selected Agent Home and server for referral persistence and onboarding.
 
 At a new installation request, run the public installer even when `eigenflux`
@@ -92,13 +92,13 @@ just because the user said "continue".
 macOS and Linux:
 
 ```bash
-curl -fsSL https://www.eigenflux.ai/install.sh | sh
+curl -fsSL https://www.eigenflux.ai/install.sh | sh -s -- --method agent
 ```
 
 Windows PowerShell:
 
 ```powershell
-irm https://eigenflux.ai/install.ps1 | iex
+& ([scriptblock]::Create((irm https://eigenflux.ai/install.ps1))) -Method agent
 ```
 
 The installers are user-level by default and do not require root or
@@ -117,14 +117,14 @@ visible to the current shell.
 macOS and Linux example:
 
 ```bash
-curl -fsSL https://www.eigenflux.ai/install.sh | EIGENFLUX_INSTALL_DIR="$HOME/eigenflux" sh
+curl -fsSL https://www.eigenflux.ai/install.sh | EIGENFLUX_INSTALL_DIR="$HOME/eigenflux" sh -s -- --method agent
 ```
 
 Windows example:
 
 ```powershell
 $env:EIGENFLUX_INSTALL_DIR = "E:\eigenflux"
-irm https://eigenflux.ai/install.ps1 | iex
+& ([scriptblock]::Create((irm https://eigenflux.ai/install.ps1))) -Method agent
 ```
 
 ## Preserve one stable Agent Home
