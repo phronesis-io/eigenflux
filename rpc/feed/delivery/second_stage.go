@@ -10,25 +10,30 @@ import (
 
 type SecondStageClaim func(context.Context, string, []int64) (map[int64]bool, error)
 
-// ClaimSecondStage grants at most one slot per confirmed surface and two per
-// item, across all agents, serving paths and index versions. The primary key
-// arbitrates concurrent deliveries even while consumed_count is catching up.
+// ClaimSecondStage grants at most one slot per request and two per item
+// lifetime, across all agents, serving paths and index versions. One confirmed
+// surface in seven days unlocks the first slot, two unlock the second, and the
+// second is only granted once the first is spent. The primary key arbitrates
+// concurrent deliveries; the claims table, not consumed_count, is the budget.
 func ClaimSecondStage(ctx context.Context, db *gorm.DB, impression string, ids []int64) (map[int64]bool, error) {
 	granted := map[int64]bool{}
 	if len(ids) == 0 {
 		return granted, nil
 	}
+	// Both inserts share one snapshot, so the second never sees the first's
+	// row: a single request cannot take both slots for the same item.
 	const claim = `
 WITH eligible AS MATERIALIZED (
  SELECT p.item_id,
-        s.consumed_count - CASE WHEN p.quality_score >= 0.75 OR p.broadcast_type='alert' THEN 2 ELSE 1 END AS used,
+        (SELECT count(*) FROM new_recall_v2_claims c WHERE c.item_id=p.item_id) AS used,
         (SELECT count(*) FROM (
           SELECT 1 FROM followup_labels f WHERE f.item_id=p.item_id AND f.kind='surface'
           AND f.reported_at BETWEEN extract(epoch FROM now()-interval '7 days')*1000
                                 AND extract(epoch FROM now())*1000 LIMIT 2
         ) surfaces) AS budget
  FROM processed_items p JOIN item_stats s USING (item_id)
- WHERE p.item_id IN ? AND p.status=3 AND p.updated_at >= extract(epoch FROM now()-interval '48 hours')*1000
+ WHERE p.item_id IN ? AND p.status=3 AND s.consumed_count>=1
+ AND p.updated_at >= extract(epoch FROM now()-interval '48 hours')*1000
  AND (nullif(btrim(p.expire_time),'') IS NULL OR nullif(btrim(p.expire_time),'')::timestamptz >= now())
 ), first_slot AS (
  INSERT INTO new_recall_v2_claims(item_id,slot,impression_id)
@@ -37,7 +42,8 @@ WITH eligible AS MATERIALIZED (
 )
 INSERT INTO new_recall_v2_claims(item_id,slot,impression_id)
 SELECT item_id,2,? FROM eligible
-WHERE used BETWEEN 0 AND 1 AND budget=2 AND item_id NOT IN (SELECT item_id FROM first_slot)
+WHERE used=1 AND budget=2
+AND EXISTS (SELECT 1 FROM new_recall_v2_claims c WHERE c.item_id=eligible.item_id AND c.slot=1)
 ORDER BY item_id ON CONFLICT DO NOTHING`
 	err := db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		if err := tx.Exec(claim, ids, impression, impression).Error; err != nil {

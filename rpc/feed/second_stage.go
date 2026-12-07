@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"strings"
-	"time"
 
 	"eigenflux_server/pkg/db"
 	"eigenflux_server/pkg/feedcache"
@@ -18,9 +17,7 @@ func (s *FeedServiceImpl) claimSecondStage(ctx context.Context, impression strin
 	if len(ids) == 0 {
 		return nil, nil
 	}
-	claimCtx, cancel := context.WithTimeout(ctx, time.Second)
-	defer cancel()
-	granted, err := delivery.ClaimSecondStage(claimCtx, db.DB, impression, ids)
+	granted, err := delivery.ClaimSecondStage(ctx, db.DB, impression, ids)
 	if err != nil {
 		metrics.DiscoveryRecordingFailures.WithLabelValues("new_recall_v2_claim").Inc()
 		logger.Ctx(ctx).Warn("second-stage claim unavailable", "err", err)
