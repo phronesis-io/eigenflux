@@ -35,7 +35,7 @@ func (s *FeedServiceImpl) Discovery(ctx context.Context, r *sortapi.DiscoveryReq
 	if err != nil {
 		return transport.Response(nil, err), nil
 	}
-	service := delivery.Service{Redis: db.RDB, IDs: s.impressionIDGen, Executor: sortExecutor{}, StreamMaxLen: s.config.MqStreamMaxLen, DisableDedup: s.config.ShouldDisableDedup()}
+	service := delivery.Service{ClaimSecondStage: s.claimSecondStage, Redis: db.RDB, IDs: s.impressionIDGen, Executor: sortExecutor{}, StreamMaxLen: s.config.MqStreamMaxLen, DisableDedup: s.config.ShouldDisableDedup()}
 	response, err := service.Serve(ctx, r.AgentId, request, discovery.Mode(r.Operation), r.GetIdempotencyKey())
 	if err == nil {
 		err = filterActiveDiscoveryAgents(ctx, db.DB, &response)

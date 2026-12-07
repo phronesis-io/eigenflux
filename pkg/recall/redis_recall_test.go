@@ -3,6 +3,7 @@ package recall
 import (
 	"context"
 	"testing"
+	"time"
 
 	"github.com/alicebob/miniredis/v2"
 	"github.com/redis/go-redis/v9"
@@ -106,4 +107,19 @@ func TestSecondStageBeforeFirstPublication(t *testing.T) {
 	ids, err = reader.FetchItemIDIndex(ctx, "new_recall_v2")
 	require.NoError(t, err)
 	require.Equal(t, []int64{42}, ids)
+}
+
+func TestSecondStageDetectsStalledScheduler(t *testing.T) {
+	r, mr := setupRecallTestRedis(t)
+	reader := NewRedisRecallReader(r, "rec")
+	stale := time.Now().UTC().Add(-5 * time.Hour).Format("20060102T150405Z")
+	mr.Set("rec:new_recall_v2:active_version", stale)
+	mr.Set("rec:new_recall_v2:"+stale+":index", "42")
+	_, err := reader.FetchItemIDIndex(context.Background(), "new_recall_v2")
+	require.ErrorContains(t, err, "stale")
+	fresh := time.Now().UTC().Format("20060102T150405Z")
+	mr.Set("rec:new_recall_v2:active_version", fresh)
+	ids, err := reader.FetchItemIDIndex(context.Background(), "new_recall_v2")
+	require.NoError(t, err)
+	require.Empty(t, ids)
 }

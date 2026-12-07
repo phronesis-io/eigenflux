@@ -98,6 +98,25 @@ v1. `with_other` includes overlap with other channels when v1 is absent. The
 three counters partition v2 deliveries. The v1 and v2 SQL predicates are
 disjoint at a single snapshot, but their active versions publish independently.
 
+Feed reserves second-stage slots in `new_recall_v2_claims` when constructing
+a recommendation response or a hydrated legacy page. Each item has at most
+two slots across all agents and offline publications, and one request claims
+at most one slot. One confirmed surface in seven days unlocks the first slot,
+two unlock the second, and the second is only granted once the first is spent.
+The claims table is the budget: later exposures do not consume it. Feed
+requires the item to have been consumed at least once and checks the 48-hour
+item window and expiry. Concurrent requests compete for the same slots.
+Reusing an impression for the same item reuses its reservation. If a response
+fails after reservation, the slot stays spent to preserve the upper bound.
+A depleted v2-only candidate drops out, which can shorten a page. An item
+independently recalled elsewhere keeps its other sources.
+Legacy v2 impression counters are emitted by Feed on the actual page.
+
+The production scheduler reads its own schedule file. It must enable
+`new-recall-v2` every two hours and `hot-recall` every four hours. Check the
+version timestamp as well as the Redis payload: an empty publication can have
+no payload. Sort reports timestamped v2 versions older than four hours through the existing channel-failure signal.
+
 For rating analysis, join delivered replay rows to feedback using the impression
 and item identifiers and use the full `item_features.search.document.channels`
 array on Discovery deliveries. Paired feedback scoring also receives this union

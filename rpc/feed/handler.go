@@ -268,13 +268,9 @@ func (s *FeedServiceImpl) handleRefresh(ctx context.Context, agentID int64, limi
 		}, nil
 	}
 
-	var toReturn []feedcache.Entry
-	var toCache []feedcache.Entry
-	if len(rankedEntries) <= int(limit) {
-		toReturn = rankedEntries
-	} else {
-		toReturn = rankedEntries[:limit]
-		toCache = rankedEntries[limit:]
+	toReturn, toCache, err := legacyBudgetPage(ctx, impressionID, rankedEntries, int(limit), s.claimSecondStage)
+	if err != nil {
+		return nil, err
 	}
 
 	if len(toCache) > 0 {
@@ -379,6 +375,16 @@ func (s *FeedServiceImpl) handleLoadMore(ctx context.Context, agentID int64, lim
 		}
 	}
 
+	hydrated := resolvedEntries[:0]
+	for _, entry := range resolvedEntries {
+		if pi, ok := itemMap[entry.GroupID]; ok && pi.ItemId == entry.ItemID {
+			hydrated = append(hydrated, entry)
+		}
+	}
+	resolvedEntries, _, err = legacyBudgetPage(ctx, impressionID, hydrated, int(limit), s.claimSecondStage)
+	if err != nil {
+		return nil, err
+	}
 	feedItems := s.buildFeedItems(ctx, agentID, groupIDsFromCacheEntries(resolvedEntries), itemMap)
 
 	go func() {

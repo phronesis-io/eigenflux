@@ -5,6 +5,7 @@ import (
 	"eigenflux_server/pkg/metrics"
 	"eigenflux_server/rpc/sort/discovery"
 	dto "github.com/prometheus/client_model/go"
+	"github.com/stretchr/testify/require"
 	"testing"
 )
 
@@ -97,4 +98,36 @@ func TestSecondStageImpressionsByOverlap(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestExhaustedSecondStageFallsThroughOnFrozenPage(t *testing.T) {
+	s, e, _ := setup(t)
+	base := e.x.Candidates[0]
+	base.Document.Ref.Type = discovery.Broadcast
+	e.x.Candidates = nil
+	for i, channels := range [][]string{{"new_recall_v2"}, {"new_recall_v2", "hot_recall"}, {"new_recall_v2"}} {
+		c := base
+		c.Document.Ref.ID = int64(i + 1)
+		c.Document.GroupID = int64(i + 1)
+		c.Document.Channels = channels
+		e.x.Candidates = append(e.x.Candidates, c)
+	}
+	var checked []int64
+	s.ClaimSecondStage = func(_ context.Context, _ string, ids []int64) (map[int64]bool, error) {
+		checked = append(checked, ids...)
+		return map[int64]bool{3: true}, nil
+	}
+	ctx := context.Background()
+	first, more, err := s.ServePage(ctx, 1, "refresh", 1, nil)
+	require.NoError(t, err)
+	require.True(t, more)
+	require.Len(t, first.Items, 1)
+	require.EqualValues(t, 2, first.Items[0].Ref.ID)
+	require.Equal(t, []int64{1, 2}, checked)
+	next, more, err := s.ServePage(ctx, 1, "load_more", 1, nil)
+	require.NoError(t, err)
+	require.False(t, more)
+	require.Len(t, next.Items, 1)
+	require.EqualValues(t, 3, next.Items[0].Ref.ID)
+	require.Equal(t, []int64{1, 2, 3}, checked)
 }

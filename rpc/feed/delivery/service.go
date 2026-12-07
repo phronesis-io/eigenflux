@@ -22,11 +22,12 @@ type Executor interface {
 	Execute(context.Context, int64, discovery.Request, discovery.Mode, int64) (discovery.Execution, error)
 }
 type Service struct {
-	Redis        *redis.Client
-	IDs          discovery.IDGenerator
-	Executor     Executor
-	StreamMaxLen int64
-	DisableDedup bool
+	ClaimSecondStage SecondStageClaim
+	Redis            *redis.Client
+	IDs              discovery.IDGenerator
+	Executor         Executor
+	StreamMaxLen     int64
+	DisableDedup     bool
 }
 type cached struct {
 	Hash     string             `json:"hash"`
@@ -122,6 +123,15 @@ func (s Service) Serve(ctx context.Context, owner int64, r discovery.Request, mo
 			mode = discovery.Search
 		}
 		x.Mode = mode
+		if mode == discovery.Recommendation {
+			x.Candidates, err = s.applySecondStage(ctx, impression, x.Candidates)
+			if err != nil {
+				return empty, err
+			}
+			if len(x.Candidates) == 0 && x.Status == "ok" {
+				x.Status = "exhausted"
+			}
+		}
 		response = responseFor(x, impression)
 		if operation == "search_prefetch" {
 			state, session, err := s.freezeSearch(ctx, owner, r, x, impression, now)
