@@ -48,7 +48,14 @@ func setup(t *testing.T) (Service, *executor, *redis.Client) {
 		x.Candidates = append(x.Candidates, discovery.Candidate{Context: c, Document: discovery.Document{Ref: discovery.SourceRef{Type: kind, ID: 77}, GroupID: 88, AuthorID: 2, Preview: "result"}, Score: discovery.Score{Value: .9, Eligible: true, Version: "test", ScorerType: "rules"}})
 	}
 	e := &executor{x: x}
-	return Service{Redis: r, IDs: &ids{}, Executor: e}, e, r
+	claim := func(_ context.Context, _ string, ids []int64) (map[int64]bool, error) {
+		allowed := map[int64]bool{}
+		for _, id := range ids {
+			allowed[id] = true
+		}
+		return allowed, nil
+	}
+	return Service{ClaimSecondStage: claim, Redis: r, IDs: &ids{}, Executor: e}, e, r
 }
 func TestSearchRecordingAndIdempotency(t *testing.T) {
 	s, e, r := setup(t)

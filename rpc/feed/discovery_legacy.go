@@ -54,7 +54,7 @@ func (s *FeedServiceImpl) fetchDiscoveryFeed(ctx context.Context, owner int64, a
 		}
 		return nil
 	}
-	service := delivery.Service{Redis: db.RDB, IDs: s.impressionIDGen, Executor: sortExecutor{}, StreamMaxLen: s.config.MqStreamMaxLen, DisableDedup: s.config.ShouldDisableDedup()}
+	service := delivery.Service{ClaimSecondStage: s.claimSecondStage, Redis: db.RDB, IDs: s.impressionIDGen, Executor: sortExecutor{}, StreamMaxLen: s.config.MqStreamMaxLen, DisableDedup: s.config.ShouldDisableDedup()}
 	r, hasMore, err := service.ServePage(ctx, owner, action, limit, prepare)
 	if err != nil {
 		out.Items = []*feed.FeedItem{}

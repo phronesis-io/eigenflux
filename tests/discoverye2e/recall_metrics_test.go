@@ -2,12 +2,14 @@ package discoverye2e
 
 import (
 	"context"
+	"eigenflux_server/rpc/feed/delivery"
 	"fmt"
 	"io"
 	"net/http"
 	"os"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -75,6 +77,14 @@ func TestFirstAndSecondStageRecallDeliverIndependently(t *testing.T) {
 	ctx := context.Background()
 	second := s.item + 1000
 	s.addSocialNeighbor(t, second)
+	now := time.Now().UnixMilli()
+	s.sql(t, "INSERT INTO item_stats(item_id,author_agent_id,consumed_count,created_at,updated_at) VALUES (?,?,2,?,?) ON CONFLICT(item_id) DO UPDATE SET consumed_count=2", second, s.author, now, now)
+	s.sql(t, "INSERT INTO followup_labels(id,agent_id,item_id,kind,dedup_key,reported_at,created_at) VALUES(?,?,?,'surface',?,?,?)", second, s.owner, second, fmt.Sprint(second), now, now)
+	t.Cleanup(func() {
+		s.sql(t, "DELETE FROM new_recall_v2_claims WHERE item_id=?", second)
+		s.sql(t, "DELETE FROM followup_labels WHERE item_id=?", second)
+		s.sql(t, "DELETE FROM item_stats WHERE item_id=?", second)
+	})
 	publish := func(channel string, id int64) {
 		key := namespace + ":" + channel
 		require.NoError(t, mq.RDB.Set(ctx, key+":active_version", "v1", time.Minute).Err())
@@ -117,4 +127,42 @@ func TestFirstAndSecondStageRecallDeliverIndependently(t *testing.T) {
 			return err == nil && len(labels) == 1 && labels[0] == channel
 		}, 10*time.Second, 50*time.Millisecond)
 	}
+	// An additional surface unlocks exactly one more slot across concurrent
+	// impressions. Re-reading a previously admitted impression is idempotent.
+	claim := func(key string) (bool, error) {
+		got, err := delivery.ClaimSecondStage(ctx, s.db, key, []int64{second})
+		return got[second], err
+	}
+	same, err := claim(result.ImpressionID)
+	require.NoError(t, err)
+	require.True(t, same)
+	denied, err := claim("before-second-surface")
+	require.NoError(t, err)
+	require.False(t, denied)
+	s.sql(t, "INSERT INTO followup_labels(id,agent_id,item_id,kind,dedup_key,reported_at,created_at) VALUES(?,?,?,'surface',?,?,?)", second+1, s.other, second, fmt.Sprint(second+1), now, now)
+	var wg sync.WaitGroup
+	type attempt struct {
+		granted bool
+		err     error
+	}
+	results := make(chan attempt, 24)
+	for i := range cap(results) {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			ok, err := claim(fmt.Sprintf("%s-%d", result.ImpressionID, i))
+			results <- attempt{ok, err}
+		}()
+	}
+	wg.Wait()
+	close(results)
+	wins := 0
+	for r := range results {
+		require.NoError(t, r.err)
+		if r.granted {
+			wins++
+		}
+	}
+	require.Equal(t, 1, wins)
+
 }

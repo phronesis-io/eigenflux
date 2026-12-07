@@ -57,6 +57,14 @@ func (r *RedisRecallReader) FetchItemIDIndex(ctx context.Context, key string) ([
 		return nil, err
 	}
 
+	// The scheduler timestamps v2 publications in UTC. A missing payload is
+	// valid for a fresh empty run, but an old pointer signals a stalled job.
+	if key == "new_recall_v2" {
+		published, parseErr := time.Parse("20060102T150405Z", version)
+		if parseErr == nil && time.Since(published) > 4*time.Hour {
+			return nil, fmt.Errorf("recall: stale %s publication %s", key, version)
+		}
+	}
 	redisKey := fmt.Sprintf("%s:%s:%s:index", r.namespace, key, version)
 	val, err := r.rdb.Get(ctx, redisKey).Result()
 	if err != nil {

@@ -853,8 +853,8 @@ func (s *Service) SortItems(ctx context.Context, req *sort.SortItemsReq) (*sort.
 
 	// Record recall source impressions
 	for _, id := range itemIDs {
-		names := recallsource.Names(sourceMap[id])
-		metrics.ObserveNewRecallV2Impression(names)
+		// Legacy Feed accounts for v2 after the actual page claims its slots.
+		names := recallsource.Names(sourceMap[id] &^ recallsource.NewRecallV2)
 		for _, name := range names {
 			metrics.RecallImpressionTotal.WithLabelValues(name).Inc()
 		}

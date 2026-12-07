@@ -87,7 +87,13 @@ func (s Service) ServePage(ctx context.Context, owner int64, action string, limi
 		}
 		state.Execution.Candidates = state.Execution.Candidates[count:]
 		var overflow []discovery.Candidate
+		prior := len(selected.Candidates)
 		selected.Candidates, overflow = discovery.SelectRecommendationPage(append(selected.Candidates, batch.Candidates...), limit, state.Execution.SourceLimits)
+		allowed, err := s.applySecondStage(ctx, state.Impression, selected.Candidates[prior:])
+		if err != nil {
+			return empty, false, err
+		}
+		selected.Candidates = append(selected.Candidates[:prior], allowed...)
 		deferred = append(deferred, overflow...)
 	}
 	// If no candidate can fit this page (for example a zero source quota), do
