@@ -17,7 +17,7 @@ import (
 )
 
 func TestWorkBuddyAutomaticSetup(t *testing.T) {
-	for _, scenario := range []string{"success", "sidecar_not_ready", "probe_failed", "foreign_task", "other_binding", "identity_changed", "restart_failed", "existing_workbuddy", "disabled"} {
+	for _, scenario := range []string{"success", "opted_out", "explicit_rebind", "sidecar_not_ready", "probe_failed", "foreign_task", "other_binding", "identity_changed", "restart_failed", "existing_workbuddy", "disabled"} {
 		t.Run(scenario, func(t *testing.T) {
 			w := newCommissionWatch(t, "https://example.test", "commission_order")
 			existing := *w.binding
@@ -31,8 +31,16 @@ func TestWorkBuddyAutomaticSetup(t *testing.T) {
 				existing.AgentID = "other"
 				dispatch.WriteJSON(notificationWatchPath(w.home, w.server.Name), existing)
 			}
+			if scenario == "opted_out" || scenario == "explicit_rebind" {
+				owner := w.notificationIdentity()
+				owner.DispatchDisabled = true
+				if err := dispatch.WriteJSON(notificationWatchPath(w.home, w.server.Name), owner); err != nil {
+					t.Fatal(err)
+				}
+			}
 			var calls []string
 			cmd := &cobra.Command{}
+			cmd.Flags().Bool("rebind", scenario == "explicit_rebind", "")
 			cmd.SetContext(context.Background())
 			cmd.SetOut(&bytes.Buffer{})
 			deps := workBuddySetupDeps{
@@ -80,8 +88,8 @@ func TestWorkBuddyAutomaticSetup(t *testing.T) {
 				},
 			}
 			err := setupWorkBuddyWatch(cmd, deps)
-			wantOK := scenario == "success" || scenario == "existing_workbuddy"
-			if (err == nil) != (wantOK || scenario == "disabled") {
+			wantOK := scenario == "explicit_rebind" || scenario == "success" || scenario == "existing_workbuddy"
+			if (err == nil) != (wantOK || scenario == "disabled" || scenario == "opted_out") {
 				t.Fatalf("err=%v", err)
 			}
 			b, readErr := dispatch.ReadBinding(w.home, w.server.Name)
@@ -98,7 +106,7 @@ func TestWorkBuddyAutomaticSetup(t *testing.T) {
 			} else if scenario != "other_binding" && !os.IsNotExist(readErr) {
 				t.Fatalf("failed setup wrote binding: %v", readErr)
 			}
-			if scenario == "other_binding" && len(calls) > 0 {
+			if (scenario == "other_binding" || scenario == "opted_out") && len(calls) > 0 {
 				t.Fatal("took over another host")
 			}
 			if scenario == "sidecar_not_ready" && strings.Join(calls, ",") != "discover" {

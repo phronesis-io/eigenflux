@@ -50,6 +50,15 @@ func startNotificationLaunchAgent(ctx context.Context, task NotificationTask, ho
 	if uid <= 0 || !filepath.IsAbs(task.Home) || task.Server == "" || task.AgentID == "" || task.PrincipalID == "" {
 		return Result{}, errors.New("macOS notification setup requires a desktop user and pinned dispatch account")
 	}
+	if task.ExistingOnly {
+		if !regexp.MustCompile(`^[a-f0-9]{32}$`).MatchString(task.Scope) || !filepath.IsAbs(task.CLI) {
+			return Result{}, errors.New("watch transition requires an account scope and absolute CLI")
+		}
+		task.LaunchAgent = filepath.Join(home, "Library", "LaunchAgents", "ai.eigenflux.watch."+task.Scope+".plist")
+		if _, err := os.Lstat(task.LaunchAgent); errors.Is(err, os.ErrNotExist) {
+			return Result{Status: "not_managed"}, nil
+		}
+	}
 	files := []string{task.LaunchAgent}
 	if task.LaunchAgent == "" {
 		var err error
@@ -85,6 +94,11 @@ func startNotificationLaunchAgent(ctx context.Context, task NotificationTask, ho
 		definition = notificationLaunchDefinition{Label: "ai.eigenflux.watch." + task.Scope}
 		create = true
 	}
+	if task.ExistingOnly && (definition.Label != "ai.eigenflux.watch."+task.Scope ||
+		definition.EnvironmentVariables["EIGENFLUX_WATCH_EXPECTED_AGENT"] != task.AgentID ||
+		definition.EnvironmentVariables["EIGENFLUX_WATCH_EXPECTED_PRINCIPAL"] != task.PrincipalID) {
+		return Result{}, errors.New("watch LaunchAgent account identity does not match")
+	}
 	if definition.Disabled {
 		return Result{Status: "skipped_disabled", Manager: "launchd", Target: definition.Label}, nil
 	}
@@ -97,7 +111,7 @@ func startNotificationLaunchAgent(ctx context.Context, task NotificationTask, ho
 	if err != nil {
 		return Result{}, fmt.Errorf("read LaunchAgent enabled state: %w", err)
 	}
-	if regexp.MustCompile(`(?m)^\s*"` + regexp.QuoteMeta(definition.Label) + `"\s*=>\s*true\s*$`).Match(disabled) {
+	if regexp.MustCompile(`(?m)^\s*"` + regexp.QuoteMeta(definition.Label) + `"\s*=>\s*(true|disabled)\s*$`).Match(disabled) {
 		return Result{Status: "skipped_disabled", Manager: "launchd", Target: target}, nil
 	}
 	if err := definition.launchLogPaths.validate(home); err != nil {
@@ -110,13 +124,14 @@ func startNotificationLaunchAgent(ctx context.Context, task NotificationTask, ho
 	if create && printErr == nil {
 		return Result{}, errors.New("watch task exists without a verifiable owned launcher; preserve it")
 	}
+	if task.ExistingOnly && printErr == nil && !strings.Contains(string(raw), "\n\tpath = "+selected+"\n") {
+		return Result{}, errors.New("loaded watch LaunchAgent path does not match its account plist")
+	}
 	pid := launchPID.FindSubmatch(raw)
 	if len(pid) > 0 {
-		if notificationModeChanged(definition, task) && task.Dispatch {
-			// Notification-only watch cannot admit Agent work. Its verified
-			// account service can stop before binding is promoted to dispatch.
+		if task.ExistingOnly && task.PrepareOnly || notificationModeChanged(definition, task) && task.Dispatch {
 			if err = stopLaunchAgent(ctx, target, run, 250*time.Millisecond); err != nil {
-				return Result{}, fmt.Errorf("unload notification-only watch: %w", err)
+				return Result{}, fmt.Errorf("unload account watch: %w", err)
 			}
 			printErr = errLaunchAgentAbsent
 		} else {

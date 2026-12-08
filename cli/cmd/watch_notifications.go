@@ -39,6 +39,20 @@ func readNotificationWatch(home, server string) (dispatch.Binding, error) {
 	return b, nil
 }
 
+func notificationDispatchDisabled(expected dispatch.Binding) (bool, error) {
+	owner, err := readNotificationWatch(expected.Home, expected.Server)
+	if os.IsNotExist(err) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if !sameBindingIdentity(owner, expected) {
+		return false, errWatchIdentity
+	}
+	return owner.DispatchDisabled, nil
+}
+
 func (w *accountWatch) enableNotificationsOnly() error {
 	return auth.WithV2CredentialsLockContext(context.Background(), w.server.Name, 35*time.Second, func() error {
 		credentials, err := auth.LoadV2Credentials(w.server.Name)
@@ -54,7 +68,7 @@ func (w *accountWatch) enableNotificationsOnly() error {
 
 func (w *accountWatch) writeNotificationOwner() error {
 	if _, err := os.Stat(dispatch.BindingPath(w.home, w.server.Name)); err == nil {
-		return errors.New("an execution binding already owns this account; use its watch --dispatch")
+		return errors.New("an execution binding already owns this account; run watch unbind to switch to notifications only")
 	} else if !os.IsNotExist(err) {
 		return err
 	}
@@ -65,6 +79,9 @@ func (w *accountWatch) writeNotificationOwner() error {
 	}
 	if err != nil && !os.IsNotExist(err) {
 		return err
+	}
+	if err == nil {
+		return nil // Preserve the existing owner's dispatch preference.
 	}
 	return dispatch.WriteJSON(notificationWatchPath(w.home, w.server.Name), expected)
 }
@@ -109,6 +126,9 @@ func newWatchStartCommand() *cobra.Command {
 			cmd.SetContext(context.WithValue(ctx, watchSetupObservationKey{}, observation))
 			defer func() { observation.finish(resultErr); cmd.SetContext(previous) }()
 			host, _ := cmd.Flags().GetString("host")
+			if rebind, _ := cmd.Flags().GetBool("rebind"); rebind && host == "" {
+				return errors.New("--rebind requires --host workbuddy")
+			}
 			if host != "" {
 				if host != "workbuddy" {
 					watchSetupOutcome(cmd, "failed", "unsupported_host")
@@ -174,6 +194,7 @@ func newWatchStartCommand() *cobra.Command {
 			return json.NewEncoder(cmd.OutOrStdout()).Encode(result)
 		},
 	}
+	cmd.Flags().Bool("rebind", false, "explicitly restore execution after watch unbind")
 	cmd.Flags().String("host", "", "automatically discover and bind WorkBuddy on Windows")
 	return cmd
 }

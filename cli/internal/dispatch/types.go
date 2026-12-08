@@ -34,6 +34,9 @@ type Binding struct {
 	TimeoutSeconds int               `json:"timeout_seconds"`
 	// PM replies are always sent by the CLI in this runner. Existing plugin mode is separate.
 	Events []string `json:"events"`
+
+	// Set on notification ownership after the owner explicitly unbinds dispatch.
+	DispatchDisabled bool `json:"dispatch_disabled,omitempty"`
 }
 
 type Message struct {

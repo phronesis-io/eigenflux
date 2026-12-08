@@ -156,3 +156,17 @@ func TestCommissionReadinessQueueFailureKeepsProtection(t *testing.T) {
 		t.Fatalf("could not recover failed queue write: %v", err)
 	}
 }
+
+func TestWatchUnbindPreservesActiveOrderReadiness(t *testing.T) {
+	j := commissionJournal(t)
+	acceptedReadiness(t, j, 901)
+	if err := CheckJournalForUnbind(j.binding); err == nil {
+		t.Fatal("unbind would orphan active order readiness")
+	}
+	if err := j.RetireCommissionReadiness("901"); err != nil {
+		t.Fatal(err)
+	}
+	if err := CheckJournalForUnbind(j.binding); err != nil {
+		t.Fatal(err)
+	}
+}

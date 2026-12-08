@@ -79,6 +79,16 @@ func TestCommissionExecutionOutboxRestartRecoveryAndStaleAcknowledgement(t *test
 	if j.CommissionExecutionReports()[0].OrderID != "901" {
 		t.Fatal("mutable context escaped")
 	}
+	if err := CheckJournalForUnbind(j.binding); err == nil {
+		t.Fatal("unbind would strand the unacknowledged report")
+	}
+	if err := j.AcknowledgeCommissionExecution(reports[0]); err != nil {
+		t.Fatal(err)
+	}
+	if err := CheckJournalForUnbind(j.binding); err != nil {
+		t.Fatalf("delivered report still prevents unbind: %v", err)
+	}
+
 }
 
 func TestCommissionExecutionVerifiedReconcileUsesAcknowledgedFenceOnce(t *testing.T) {

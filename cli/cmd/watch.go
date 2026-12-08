@@ -202,6 +202,13 @@ func (w *accountWatch) run(parent context.Context, out io.Writer) error {
 	ctx, cancel := context.WithCancel(parent)
 	defer cancel()
 	w.handoff = newWatchHandoff()
+	if w.binding != nil {
+		release, err := w.guardDispatchAdmissions(ctx)
+		if err != nil {
+			return err
+		}
+		defer release()
+	}
 	live := newWatchLiveRecorder(w)
 	defer live.stop()
 	events := make(chan watchEvent, 64)
@@ -222,6 +229,10 @@ func (w *accountWatch) run(parent context.Context, out io.Writer) error {
 	}
 	w.emit = func(kind string, data interface{}) error {
 		if w.journal != nil && w.binding.Handles(kind) && kind != "pm_push" {
+			if !w.handoff.admit(true) {
+				return nil
+			}
+			defer w.handoff.end()
 			raw, err := json.Marshal(data)
 			if err == nil {
 				err = w.journal.AddHint(kind, raw)
@@ -493,6 +504,13 @@ func (w *accountWatch) pmLoop(ctx context.Context) error {
 // Account switching clears the same cache under the credential lock. Validate
 // and write within that lock so a frame from the old socket cannot repopulate it.
 func (w *accountWatch) deliverPM(ctx context.Context, kind string, data json.RawMessage, transport string) error {
+	// The HTTP poll already holds admission across its destructive fetch.
+	if w.journal != nil && transport != "http_poll" {
+		if !w.handoff.admit(true) {
+			return nil
+		}
+		defer w.handoff.end()
+	}
 	return auth.WithV2CredentialsLockContext(ctx, w.server.Name, 35*time.Second, func() error {
 		credentials, err := auth.LoadV2Credentials(w.server.Name)
 		if err != nil {

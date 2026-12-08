@@ -61,6 +61,11 @@ automatic sync uses local validation only and makes no latest-release claim;
 manual recovery performs the remote check. Existing user edits and rollback
 protection remain intact.
 
+An explicit `watch unbind` persists the notification owner for the same
+Home, server, endpoint and identity. Its dispatch opt-out suppresses initial
+Codex session bootstrap and automatic WorkBuddy binding. Earlier notification
+owners without this preference retain their existing bootstrap behavior.
+
 ## Code map
 
 Windows WorkBuddy discovery reports an absent lazy Sidecar separately from a

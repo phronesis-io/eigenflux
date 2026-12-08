@@ -69,13 +69,16 @@ func setupWorkBuddyWatch(cmd *cobra.Command, deps workBuddySetupDeps) error {
 	if err != nil {
 		return err
 	}
-	if previous, readErr := readNotificationWatch(expected.Home, expected.Server); readErr == nil {
-		if !sameBindingIdentity(previous, expected) {
-			return errWatchIdentity
-		}
-	} else if !os.IsNotExist(readErr) {
-		return readErr
+	endTransition, err := watchConfigurationTransition(expected)
+	if err != nil {
+		return err
 	}
+	defer endTransition()
+	disabled, err := notificationDispatchDisabled(expected)
+	if err != nil {
+		return err
+	}
+	rebind, _ := cmd.Flags().GetBool("rebind")
 	old, readErr := dispatch.ReadBinding(expected.Home, expected.Server)
 	if readErr == nil {
 		if !sameBindingIdentity(old, expected) {
@@ -95,6 +98,10 @@ func setupWorkBuddyWatch(cmd *cobra.Command, deps workBuddySetupDeps) error {
 		}
 	} else if !os.IsNotExist(readErr) {
 		return readErr
+	}
+	if os.IsNotExist(readErr) && disabled && !rebind {
+		watchSetupOutcome(cmd, "skipped", "user_disabled")
+		return json.NewEncoder(cmd.OutOrStdout()).Encode(map[string]string{"status": "notifications_configured", "mode": "notifications_only"})
 	}
 	watchSetupStage(cmd, "skills")
 	rules, err := deps.rules()
@@ -187,13 +194,20 @@ func setupWorkBuddyWatch(cmd *cobra.Command, deps workBuddySetupDeps) error {
 		}
 		currentBinding, currentErr := dispatch.ReadBinding(expected.Home, expected.Server)
 		if os.IsNotExist(readErr) {
+			disabled, err := notificationDispatchDisabled(expected)
+			if err != nil {
+				return err
+			}
+			if disabled && !rebind {
+				return errors.New("dispatch was explicitly unbound during setup")
+			}
 			if !os.IsNotExist(currentErr) {
 				return errors.New("binding changed during setup; retry")
 			}
 		} else if currentErr != nil || currentBinding.Revision != old.Revision || !sameBindingIdentity(currentBinding, expected) {
 			return errors.New("binding changed during setup; retry")
 		}
-		return dispatch.WriteJSON(dispatch.BindingPath(expected.Home, expected.Server), b)
+		return commitWatchExecutionBinding(b, rebind)
 	})
 	ownerRelease()
 	ownerRelease = nil

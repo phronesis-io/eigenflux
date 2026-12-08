@@ -245,7 +245,12 @@ func inspectMainSessionBinding(allowInitialBootstrap bool) (*mainSessionBindingP
 		if !allowInitialBootstrap || meta.Host != "codex" || meta.Mode != "skill" {
 			return nil, nil
 		}
-		if _, err := watchBindingIdentity(); err != nil {
+		expected, err := watchBindingIdentity()
+		if err != nil {
+			return nil, err
+		}
+		disabled, err := notificationDispatchDisabled(expected)
+		if err != nil || disabled {
 			return nil, err
 		}
 		return &mainSessionBindingPlan{Status: "bootstrap_required"}, nil

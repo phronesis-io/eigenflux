@@ -89,6 +89,10 @@ var watchBindCmd = &cobra.Command{
 	Use: "bind", Short: "Bind this account to an explicitly configured local Agent", Args: cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, _ []string) error {
 		file, _ := cmd.Flags().GetString("config")
+		rebind, _ := cmd.Flags().GetBool("rebind")
+		if file == "" && rebind {
+			return errors.New("--rebind requires --config")
+		}
 		if file == "" {
 			return updateWatchMainSession(cmd)
 		}
@@ -99,11 +103,28 @@ var watchBindCmd = &cobra.Command{
 		if err != nil {
 			return err
 		}
+		preflight, _ := cmd.Flags().GetBool("preflight")
+		if !preflight {
+			endTransition, err := watchConfigurationTransition(expected)
+			if err != nil {
+				return err
+			}
+			defer endTransition()
+		}
 		release, err := lockMainSessionWrite(cmd, expected)
 		if err != nil {
 			return err
 		}
 		defer release()
+		disabled, err := notificationDispatchDisabled(expected)
+		if err != nil {
+			return err
+		}
+		if disabled && !rebind {
+			if _, readErr := dispatch.ReadBinding(expected.Home, expected.Server); os.IsNotExist(readErr) {
+				return errors.New("dispatch was explicitly unbound; restoring it requires --rebind")
+			}
+		}
 		f, err := os.Open(file)
 		if err != nil {
 			return err
@@ -148,7 +169,6 @@ var watchBindCmd = &cobra.Command{
 		} else if !os.IsNotExist(readErr) {
 			return readErr
 		}
-		preflight, _ := cmd.Flags().GetBool("preflight")
 		if preflight {
 			return mainSessionPreflight(cmd, target, "", "")
 		}
@@ -169,12 +189,38 @@ var watchBindCmd = &cobra.Command{
 			if !sameBindingIdentity(expected, current) {
 				return errWatchIdentity
 			}
-			return dispatch.WriteJSON(dispatch.BindingPath(b.Home, b.Server), b)
+			return commitWatchExecutionBinding(b, rebind)
 		}); err != nil {
 			return err
 		}
 		return json.NewEncoder(cmd.OutOrStdout()).Encode(map[string]any{"status": "bound", "mode": b.Mode, "host": b.Host, "agent_id": b.AgentID, "binding_revision": b.Revision, "events": b.Events, "execution": "run watch --dispatch after stopping the old consumer"})
 	},
+}
+
+// Caller holds the watch and credential locks. An unsuccessful bind must retain the opt-out.
+func commitWatchExecutionBinding(b dispatch.Binding, rebind bool) error {
+	b.DispatchDisabled = false
+	if err := dispatch.WriteJSON(dispatch.BindingPath(b.Home, b.Server), b); err != nil {
+		return err
+	}
+	if !rebind {
+		return nil
+	}
+	owner, err := readNotificationWatch(b.Home, b.Server)
+	if os.IsNotExist(err) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if !sameBindingIdentity(owner, b) {
+		return errWatchIdentity
+	}
+	if !owner.DispatchDisabled {
+		return nil
+	}
+	owner.DispatchDisabled = false
+	return dispatch.WriteJSON(notificationWatchPath(b.Home, b.Server), owner)
 }
 
 var watchStatusCmd = &cobra.Command{
@@ -192,7 +238,11 @@ var watchStatusCmd = &cobra.Command{
 				if !sameBindingIdentity(owner, expected) {
 					state = "identity_changed"
 				}
-				return json.NewEncoder(cmd.OutOrStdout()).Encode(map[string]any{"status": state, "mode": "notifications_only", "agent_id": owner.AgentID, "events": []string{"commission_order"}, "execution_enabled": false, "runtime_verified": false, "runtime": readWatchLiveStatus(expected, true, time.Now())})
+				status := map[string]any{"status": state, "mode": "notifications_only", "agent_id": owner.AgentID, "events": []string{"commission_order"}, "execution_enabled": false, "runtime_verified": false, "runtime": readWatchLiveStatus(expected, true, time.Now())}
+				if state == "notifications_configured" && owner.DispatchDisabled {
+					status["dispatch_disabled"] = true
+				}
+				return json.NewEncoder(cmd.OutOrStdout()).Encode(status)
 			}
 			if !os.IsNotExist(ownerErr) {
 				return ownerErr
@@ -324,6 +374,7 @@ var watchReconcileCmd = &cobra.Command{
 func init() {
 	watchCmd.Flags().Bool("dispatch", false, "Execute events using this account's local Agent binding (replaces plugin consumption)")
 	watchDoctorCmd.Flags().Bool("probe-main", false, "Read existing Codex host connectivity and exact bound target without starting a turn")
+	watchBindCmd.Flags().Bool("rebind", false, "explicitly restore execution after watch unbind")
 	watchBindCmd.Flags().String("config", "", "local Agent binding JSON file; identity is pinned from this account")
 	watchRetryCmd.Flags().String("order-id", "", "Recover one seller order absent from notification intake; stop watch first")
 	watchReconcileCmd.Flags().Bool("verified", false, "confirm you inspected Agent execution and the business outcome")

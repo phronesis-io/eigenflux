@@ -170,7 +170,7 @@ func recoverUpdatedWatch(ctx context.Context, expected dispatch.Binding, binding
 		r.DesktopStatus = live.DesktopStatus
 		if r.RuntimeReady && r.VersionVerified {
 			r.Status = "ready"
-			if expected.Host == "codex" && !deps.ordinaryWatch {
+			if expected.Host == "codex" && !deps.ordinaryWatch && (binding != nil || !expected.DispatchDisabled) {
 				if binding == nil {
 					r.Status = "pending"
 					r.Reason = "main_session_bootstrap_required"
@@ -361,7 +361,12 @@ func recoverWatchAfterUpdateOnPlatform(cmd *cobra.Command, cfg *config.Config, m
 
 	if binding == nil {
 		expected.Host = clientMetaForServerName(expected.Server).Host
-		if expected.Host == "workbuddy" && goos != "linux" {
+		expected.DispatchDisabled, err = notificationDispatchDisabled(expected)
+		if err != nil {
+			r.Status, r.Reason = "blocked", "identity_changed"
+			return r
+		}
+		if expected.Host == "workbuddy" && goos != "linux" && !expected.DispatchDisabled {
 			watchSetupStage(cmd, "skills")
 			if err := syncRules(expected); err != nil {
 				r.Status = "blocked"
@@ -397,14 +402,18 @@ func recoverWatchAfterUpdateOnPlatform(cmd *cobra.Command, cfg *config.Config, m
 				r.Reason = "owner_disabled"
 				return r
 			}
-			watchSetupStage(cmd, "binding")
-			b, err = dispatch.ReadBinding(expected.Home, expected.Server)
-			if err != nil {
-				r.Status = "blocked"
-				r.Reason = "binding_invalid"
-				return r
+			if setupResult.Status == "notifications_configured" {
+				expected.DispatchDisabled = true // The owner opted out during recovery.
+			} else {
+				watchSetupStage(cmd, "binding")
+				b, err = dispatch.ReadBinding(expected.Home, expected.Server)
+				if err != nil {
+					r.Status = "blocked"
+					r.Reason = "binding_invalid"
+					return r
+				}
+				binding = &b
 			}
-			binding = &b
 		}
 	}
 	ctx, cancel := context.WithTimeout(cmd.Context(), 20*time.Second)

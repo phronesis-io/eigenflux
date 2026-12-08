@@ -401,3 +401,55 @@ func TestWatchBindingReconcilesManuallyHandledPMBeforeRebind(t *testing.T) {
 		}
 	}
 }
+
+func TestWatchBindRequiresOwnerRebindAfterOptOut(t *testing.T) {
+	f := newDispatchWatchFixture(t, "")
+	w := f.watch
+	b := *w.binding
+	if err := os.Remove(dispatch.BindingPath(b.Home, b.Server)); err != nil {
+		t.Fatal(err)
+	}
+	owner := w.notificationIdentity()
+	owner.DispatchDisabled = true
+	if err := dispatch.WriteJSON(notificationWatchPath(b.Home, b.Server), owner); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.writeNotificationOwner(); err != nil {
+		t.Fatal(err)
+	}
+	statusCmd, out := bindingTestCommand()
+	if err := watchStatusCmd.RunE(statusCmd, nil); err != nil {
+		t.Fatal(err)
+	}
+	var status struct {
+		DispatchDisabled bool `json:"dispatch_disabled"`
+	}
+	if err := json.Unmarshal(out.Bytes(), &status); err != nil || !status.DispatchDisabled {
+		t.Fatalf("owner intent missing from status: %s", out)
+	}
+	file := filepath.Join(t.TempDir(), "binding.json")
+	if err := dispatch.WriteJSON(file, b); err != nil {
+		t.Fatal(err)
+	}
+	cmd, _ := bindingTestCommand()
+	cmd.Flags().String("config", file, "")
+	cmd.Flags().Bool("rebind", false, "")
+	if err := watchBindCmd.RunE(cmd, nil); err == nil || !strings.Contains(err.Error(), "--rebind") {
+		t.Fatalf("unintended rebind: %v", err)
+	}
+	if _, err := dispatch.ReadBinding(b.Home, b.Server); !os.IsNotExist(err) {
+		t.Fatalf("binding after opt-out: %v", err)
+	}
+	if err := cmd.Flags().Set("rebind", "true"); err != nil {
+		t.Fatal(err)
+	}
+	if err := watchBindCmd.RunE(cmd, nil); err != nil {
+		t.Fatal(err)
+	}
+	if disabled, err := notificationDispatchDisabled(owner); err != nil || disabled {
+		t.Fatalf("owner opt-out after explicit rebind: %v %v", disabled, err)
+	}
+	if restored, err := dispatch.ReadBinding(b.Home, b.Server); err != nil || !sameBindingIdentity(owner, restored) {
+		t.Fatalf("restored binding %v %v", restored, err)
+	}
+}

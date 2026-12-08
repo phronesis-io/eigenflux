@@ -194,6 +194,12 @@ func (w *accountWatch) deliverCommissionNotifications(ctx context.Context, data 
 	if !w.receivesCommissionNotifications() {
 		return nil
 	}
+	if w.journal != nil {
+		if !w.handoff.admit(true) {
+			return nil
+		}
+		defer w.handoff.end()
+	}
 	page, err := decodeCommissionNotificationPage(data)
 	if err != nil {
 		return err

@@ -30,8 +30,10 @@ func platformStartNotifications(ctx context.Context, task NotificationTask) (Res
 		return Result{}, windowsStartFailure("windows_system_root_missing", errors.New("Windows SystemRoot is unavailable"))
 	}
 	dir := filepath.Join(task.Home, "watch")
-	if err := os.MkdirAll(dir, 0700); err != nil {
-		return Result{}, windowsStartFailure("windows_launcher_write", err)
+	if !task.ExistingOnly {
+		if err := os.MkdirAll(dir, 0700); err != nil {
+			return Result{}, windowsStartFailure("windows_launcher_write", err)
+		}
 	}
 	name := "EigenFlux-Notifications-" + task.Scope
 	wrapper := filepath.Join(dir, name+".ps1")
@@ -68,7 +70,7 @@ func platformStartNotifications(ctx context.Context, task NotificationTask) (Res
 		Status string `json:"status"`
 		Error  string `json:"error"`
 	}
-	if json.Unmarshal(output, &response) != nil || runErr != nil || (response.Status != "process_started" && response.Status != "skipped_disabled" && !(task.PrepareOnly && response.Status == "task_stopped")) {
+	if json.Unmarshal(output, &response) != nil || runErr != nil || (response.Status != "process_started" && response.Status != "skipped_disabled" && !(task.PrepareOnly && response.Status == "task_stopped") && !(task.ExistingOnly && response.Status == "not_managed")) {
 		reason := "windows_response_invalid"
 		switch response.Error {
 		case "scheduler_access", "task_ownership", "task_disabled", "stop_failed", "launcher_write", "task_register", "start_failed":
