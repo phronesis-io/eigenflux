@@ -155,15 +155,16 @@ func TestMaintenancePostgresAgentAuthIdentityAndIdempotency(t *testing.T) {
 				t.Fatalf("PM maintenance batch: %d", status)
 			}
 		}
-		var rows []struct{ Result, Code, Recheck string }
+		var rows []struct{ Result, Stage, Code, Recheck string }
 		if err := tx.Raw(`SELECT properties->>'result' AS result, properties->>'error_code' AS code,
+			coalesce(properties->>'reason_category', '') AS stage,
 			coalesce(properties->>'pm_notice_recheck', '') AS recheck
 			FROM telemetry_events_v2 WHERE agent_id=42 AND event_type='maintenance_attempt'
 			AND properties->>'attempt_id'=? ORDER BY result`, noticeID).Scan(&rows).Error; err != nil {
 			t.Fatal(err)
 		}
 		if len(rows) != 2 || rows[0].Result != "desktop_submission_unknown" || rows[0].Code != "timeout" ||
-			rows[0].Recheck != "" || rows[1].Result != "unconfirmed" || rows[1].Code != "timeout" || rows[1].Recheck != "failed" {
+			rows[0].Recheck != "" || rows[1].Result != "unconfirmed" || rows[1].Stage != "readback" || rows[1].Code != "timeout" || rows[1].Recheck != "failed" {
 			t.Fatalf("invalid correlated PM timeline after duplicate upload: %+v", rows)
 		}
 	})

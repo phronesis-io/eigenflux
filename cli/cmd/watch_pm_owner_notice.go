@@ -56,9 +56,6 @@ func (w *accountWatch) deliverCodexPMOwnerNotice(ctx context.Context) error {
 	}
 	// Keep the validated execution configuration. Only the selected inbox is mutable.
 	b.MainSessionID = current.MainSessionID
-	if b.MainSessionID == "" && w.desktop == nil {
-		return nil
-	}
 	if err := w.flushPMDesktopFallback(ctx, b); err != nil {
 		return err
 	}
@@ -69,6 +66,15 @@ func (w *accountWatch) deliverCodexPMOwnerNotice(ctx context.Context) error {
 	if err := w.dispatchIdentityFor(&b); err != nil {
 		return err
 	}
+	if b.MainSessionID == "" && w.desktop == nil {
+		if w.pmUnavailableNoticeID != entry.ID {
+			w.pmUnavailableNoticeID = entry.ID
+			w.recordPMNoticeDiagnostic(entry.ID, "fallback_selected", "main_unavailable")
+			w.recordPMNoticeDiagnostic(entry.ID, "fallback_unavailable", "desktop_unavailable")
+		}
+		return nil
+	}
+	w.pmUnavailableNoticeID = ""
 	if w.desktop != nil && w.desktop.Contains(pmOwnerDesktopID(w.scope, entry.ID)) {
 		err := dispatch.CommitPMNotice(ctx, b, entry.ID)
 		if errors.Is(err, dispatch.ErrPMNoticeSuperseded) {

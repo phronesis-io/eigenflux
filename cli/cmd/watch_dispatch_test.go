@@ -135,14 +135,6 @@ func newDispatchWatchFixture(t *testing.T, sendMode string) *dispatchWatchFixtur
 			<-r.Context().Done()
 		case "/api/v2/maintenance/events:batch":
 			_, _ = io.WriteString(w, `{"code":0,"data":{}}`)
-		case "/api/v2/pm/owner-notices":
-			var receipt struct {
-				ResultID string `json:"result_id"`
-			}
-			if err := json.NewDecoder(r.Body).Decode(&receipt); err != nil || receipt.ResultID == "" {
-				t.Errorf("missing owner notice result ID: %v", err)
-			}
-			_ = json.NewEncoder(w).Encode(map[string]any{"code": 0, "data": receipt})
 		case "/api/v2/pm/history":
 			if f.onHistory != nil {
 				f.onHistory()

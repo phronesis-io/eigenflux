@@ -329,6 +329,17 @@ func TestCodexPMOwnerNoticeDesktopFallback(t *testing.T) {
 				requirePMNoticeDiagnostic(t, w, *rows, noticeEntry.ID, "kept_silent", "recheck_inconclusive")
 			case "confirmed-desktop-disabled", "desktop-disabled":
 				requirePMNoticeDiagnostic(t, w, *rows, noticeEntry.ID, "fallback_unavailable", "desktop_unavailable")
+				if scenario == "desktop-disabled" {
+					events := 0
+					for _, row := range *rows {
+						if row["notice_id"] == noticeEntry.ID && row["status"] == "fallback_unavailable" {
+							events++
+						}
+					}
+					if events != 1 {
+						t.Fatalf("expected one unavailable diagnostic during repeated polls, got %d", events)
+					}
+				}
 			case "delivered":
 				for _, row := range *rows {
 					if strings.HasPrefix(row["status"], "fallback_") || row["status"] == "kept_silent" {
