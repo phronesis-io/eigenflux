@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"cli.eigenflux.ai/internal/dispatch"
+	"cli.eigenflux.ai/internal/maintenance"
 )
 
 func TestWatchPMOwnerNoticeRoutesByHost(t *testing.T) {
@@ -288,5 +289,85 @@ func TestPendingPMNoticeUsesCurrentInbox(t *testing.T) {
 	}
 	if calls != 1 {
 		t.Fatalf("expected one delivery, got %d", calls)
+	}
+}
+
+func TestWatchPMOwnerNoticeRecordsFailureWithoutReplaying(t *testing.T) {
+	ctx := context.Background()
+	f := newDispatchWatchFixture(t, "")
+	w := f.watch
+	rows := capturePMNoticeDiagnostics(w)
+	w.binding.Host, w.binding.MainSessionID = "codex", "bound-main"
+	if err := dispatch.WriteJSON(dispatch.BindingPath(w.home, w.server.Name), w.binding); err != nil {
+		t.Fatal(err)
+	}
+	if err := dispatch.SavePMNotice(ctx, *w.binding, dispatchTestNext(t, w),
+		dispatch.PMOwnerNotice{Topic: "materials", Change: "ready", Summary: "Ready"}); err != nil {
+		t.Fatal(err)
+	}
+	entry, found, err := dispatch.NextPMNotice(ctx, *w.binding, time.Now())
+	if err != nil || !found {
+		t.Fatalf("expected pending notice: %v", err)
+	}
+	calls := 0
+	w.runPMMainNotice = func(_ context.Context, _ dispatch.Binding, _ string, commit func() error) (dispatch.Result, error) {
+		calls++
+		if err := commit(); err != nil {
+			return dispatch.Result{}, err
+		}
+		return dispatch.Result{}, errors.New("main_notice_owner_request_failed")
+	}
+	for range 2 {
+		if err := w.deliverCodexPMOwnerNotice(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	state, err := maintenance.Snapshot(w.maintenanceScope())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var receipts []maintenance.Event
+	for _, e := range state.Events {
+		if e.Phase == "pm_owner_notice" {
+			receipts = append(receipts, e)
+		}
+	}
+	if calls != 1 || len(receipts) != 1 {
+		t.Fatalf("expected one submission and one receipt, got %d and %d", calls, len(receipts))
+	}
+	requirePMNoticeDiagnostic(t, w, *rows, entry.ID, "main_checkpointed", "")
+	got := receipts[0]
+	if got.AttemptID != entry.ID || got.Result != "unconfirmed" || got.ReasonCategory != "submit" ||
+		got.ErrorCode != "main_notice_owner_request_failed" || got.PMReadback != "" {
+		t.Fatalf("unexpected receipt: %+v", got)
+	}
+}
+
+func TestPMNoticeDiagnosticSummarySyncUsesSameNoticeID(t *testing.T) {
+	ctx := context.Background()
+	w := newDispatchWatchFixture(t, "").watch
+	rows := capturePMNoticeDiagnostics(w)
+	w.binding.Host = "codex"
+	if err := dispatch.WriteJSON(dispatch.BindingPath(w.home, w.server.Name), w.binding); err != nil {
+		t.Fatal(err)
+	}
+	job := dispatchTestNext(t, w)
+	decision := dispatch.PMOwnerNotice{Topic: "materials", Change: "ready", Summary: "A private summary"}
+	if err := dispatch.SavePMNotice(ctx, *w.binding, job, decision); err != nil {
+		t.Fatal(err)
+	}
+	if err := dispatch.QueuePMNoticeUpload(ctx, *w.binding, job, decision); err != nil {
+		t.Fatal(err)
+	}
+	entry, found, err := dispatch.NextPMNotice(ctx, *w.binding, time.Now())
+	if err != nil || !found {
+		t.Fatalf("expected pending notice: %v", err)
+	}
+	if err := w.syncPMOwnerNotice(ctx); err != nil {
+		t.Fatal(err)
+	}
+	requirePMNoticeDiagnostic(t, w, *rows, entry.ID, "summary_synced", "")
+	if got, err := dispatch.ClaimPMNoticeUpload(ctx, *w.binding, time.Now()); err != nil || got.ResultID != "" {
+		t.Fatalf("summary upload was not retired: %v", err)
 	}
 }

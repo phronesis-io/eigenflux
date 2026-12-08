@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"cli.eigenflux.ai/internal/desktopnotify"
+	"cli.eigenflux.ai/internal/desktopqueue"
 	"cli.eigenflux.ai/internal/dispatch"
 )
 
@@ -25,10 +26,12 @@ func desktopPMInboxURL(endpoint string, query url.Values) (string, error) {
 }
 
 func (w *accountWatch) deliverPMOwnerDesktopNotice(ctx context.Context, b dispatch.Binding, entry dispatch.PMNoticeEntry) error {
+	w.recordPMNoticeDiagnostic(entry.ID, "fallback_selected", "main_unavailable")
 	restore := func(cause error) error {
 		return errors.Join(cause, dispatch.RetryCodexPMNotice(context.WithoutCancel(ctx), b, entry, false, time.Now(), false))
 	}
 	if w.desktop == nil {
+		w.recordPMNoticeDiagnostic(entry.ID, "fallback_unavailable", "desktop_unavailable")
 		return restore(nil)
 	}
 	if err := w.dispatchIdentityFor(&b); err != nil {
@@ -36,6 +39,7 @@ func (w *accountWatch) deliverPMOwnerDesktopNotice(ctx context.Context, b dispat
 	}
 	message, err := pmOwnerDesktopMessage(w.server.Endpoint, w.scope, b.AgentID, entry.ID, []dispatch.PMNoticeEntry{entry})
 	if err != nil {
+		w.recordPMNoticeDiagnostic(entry.ID, "fallback_enqueue_failed", "invalid_desktop_target")
 		return restore(err)
 	}
 	err = dispatch.HandoffPMNotice(ctx, b, entry.ID, func() error {
@@ -45,9 +49,67 @@ func (w *accountWatch) deliverPMOwnerDesktopNotice(ctx context.Context, b dispat
 		return nil
 	}
 	if err != nil {
+		w.recordPMNoticeDiagnostic(entry.ID, "fallback_enqueue_failed", pmFallbackWriteCode(err))
 		return restore(err)
 	}
+	w.recordPMNoticeDiagnostic(entry.ID, "fallback_queued", "")
 	return w.emit("pm_owner_notice", map[string]string{"status": "desktop_queued", "notice_id": entry.ID})
+}
+
+func (w *accountWatch) flushPMDesktopFallback(ctx context.Context, b dispatch.Binding) error {
+	var noticeID string
+	pending, err := dispatch.HandoffPMDesktopFallback(ctx, b, func(entry dispatch.PMNoticeEntry) (bool, error) {
+		if err := w.dispatchIdentityOK(); err != nil {
+			return false, err
+		}
+		if w.desktop == nil {
+			w.recordPMNoticeDiagnostic(entry.ID, "fallback_unavailable", "desktop_unavailable")
+			return false, nil
+		}
+		message, err := pmOwnerDesktopMessage(w.server.Endpoint, w.scope, b.AgentID, entry.ID, []dispatch.PMNoticeEntry{entry})
+		if err != nil {
+			w.recordPMNoticeDiagnostic(entry.ID, "fallback_enqueue_failed", "invalid_desktop_target")
+			return false, err
+		}
+		if err := w.desktop.EnqueueHeld(message, b.Revision); err != nil {
+			w.recordPMNoticeDiagnostic(entry.ID, "fallback_enqueue_failed", pmFallbackWriteCode(err))
+			return false, err
+		}
+		noticeID = entry.ID
+		return true, nil
+	})
+	if err != nil || w.desktop == nil {
+		if noticeID != "" {
+			w.recordPMNoticeDiagnostic(noticeID, "fallback_release_failed", "local_write_failed")
+		}
+		return err
+	}
+	if err := w.dispatchIdentityOK(); err != nil {
+		return err
+	}
+	held := make(map[string]bool, len(pending))
+	for id := range pending {
+		held[pmOwnerDesktopID(w.scope, id)] = true
+	}
+	released, err := w.desktop.ReleaseHandedOff(b.Revision, held)
+	for _, id := range released {
+		if err != nil {
+			w.recordPMNoticeDiagnostic(w.pmNoticeIDForDesktop(id), "fallback_release_failed", "local_write_failed")
+		} else {
+			w.recordPMNoticeDiagnostic(w.pmNoticeIDForDesktop(id), "fallback_queued", "")
+		}
+	}
+	if err != nil || noticeID == "" {
+		return err
+	}
+	return w.emit("pm_owner_notice", map[string]string{"status": "desktop_queued", "notice_id": noticeID})
+}
+
+func pmFallbackWriteCode(err error) string {
+	if errors.Is(err, desktopqueue.ErrFull) || errors.Is(err, dispatch.ErrPMDesktopFallbackFull) {
+		return "queue_full"
+	}
+	return "local_write_failed"
 }
 
 func pmOwnerDesktopMessage(endpoint, scope, agentID, noticeID string, entries []dispatch.PMNoticeEntry) (desktopnotify.Message, error) {
@@ -78,8 +140,10 @@ func pmOwnerDesktopMessage(endpoint, scope, agentID, noticeID string, entries []
 	return desktopnotify.Message{ID: pmOwnerDesktopID(scope, noticeID), Title: title, Body: body, URL: target}, nil
 }
 
+const pmOwnerDesktopPrefix = "pm-owner:"
+
 func pmOwnerDesktopID(scope, noticeID string) string {
-	return "pm-owner:" + scope + ":" + noticeID
+	return pmOwnerDesktopPrefix + scope + ":" + noticeID
 }
 
 // One reminder per unresolved conversation/reason, using the oldest retained

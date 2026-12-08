@@ -64,6 +64,7 @@ func (w *accountWatch) enableDispatch() error {
 		runner.BeforeSubmit = beforeSubmit
 		return runner.Run(ctx, prompt)
 	}
+	w.recheckPMMainNotice = dispatch.RecheckCodexPMNotice
 	w.runMainNotice = func(ctx context.Context, prompt string) (dispatch.Result, error) {
 		if err := w.dispatchIdentityFor(&b); err != nil {
 			return dispatch.Result{}, err

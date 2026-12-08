@@ -223,11 +223,112 @@ func (r MainNoticeRunner) runCodexEnvelopeOnIPC(ctx context.Context, ipc *codexO
 			Turn mainNoticeTurn `json:"turn"`
 		} `json:"result"`
 	}
-	if handledBy != owner || json.Unmarshal(raw, &response) != nil || response.Result.Turn.ID == "" || baseline[response.Result.Turn.ID] || response.Result.Turn.Status != "inProgress" && response.Result.Turn.Status != "completed" {
+	if handledBy != owner || json.Unmarshal(raw, &response) != nil || response.Result.Turn.ID == "" || baseline[response.Result.Turn.ID] {
 		return Result{}, errors.New("main_notice_turn_unconfirmed")
 	}
-	return reader.waitCodexHiddenTurn(r.Target.SessionID, response.Result.Turn.ID, allowSilent)
+	turnID := response.Result.Turn.ID
+	switch response.Result.Turn.Status {
+	case "failed":
+		return Result{}, &codexNoticeReadbackError{cause: errCodexNoticeTurnFailed, session: r.Target.SessionID, turn: turnID}
+	case "inProgress", "completed":
+	default:
+		return Result{}, errors.New("main_notice_turn_unconfirmed")
+	}
+	result, err := reader.waitCodexHiddenTurn(r.Target.SessionID, turnID, allowSilent)
+	if err != nil {
+		return Result{}, &codexNoticeReadbackError{cause: err, session: r.Target.SessionID, turn: turnID}
+	}
+	return result, nil
 }
+
+type codexNoticeReadbackError struct {
+	cause         error
+	session, turn string
+}
+
+func (e *codexNoticeReadbackError) Error() string { return e.cause.Error() }
+func (e *codexNoticeReadbackError) Unwrap() error { return e.cause }
+
+// CodexPMNoticeFailure returns only fixed diagnostic codes. The checkpoint
+// immediately precedes the write; an acknowledged turn identifies readback.
+func CodexPMNoticeFailure(err error, checkpointed bool) (stage, code string) {
+	stage = "pre_submit"
+	if checkpointed {
+		stage = "submit"
+	}
+	var readback *codexNoticeReadbackError
+	if errors.As(err, &readback) {
+		stage = "readback"
+	}
+	switch {
+	case err == nil:
+		return "readback", "invalid_receipt"
+	case errors.Is(err, errCodexNoticeTurnFailed):
+		return stage, "turn_failed"
+	case errors.Is(err, errCodexNoticeNoFinal):
+		return stage, "empty_final"
+	default:
+		return stage, SafeDiagnostic(err).Code
+	}
+}
+
+// RecheckCodexPMNotice reads an acknowledged turn once after allowing
+// persistence to catch up. An uncertain IPC response supplies no turn ID.
+func RecheckCodexPMNotice(ctx context.Context, binding Binding, original error) string {
+	var receipt *codexNoticeReadbackError
+	if !errors.As(original, &receipt) || binding.Host != "codex" ||
+		receipt.session == "" || receipt.session != binding.MainSessionID || receipt.turn == "" {
+		return ""
+	}
+	timer := time.NewTimer(5 * time.Second)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return ""
+	case <-timer.C:
+	}
+	call, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	reader, closeReader, err := openMainNoticeReader(call, binding)
+	if err != nil {
+		return "inconclusive"
+	}
+	defer closeReader()
+	return reader.recheckCodexPMNotice(receipt.session, receipt.turn)
+}
+
+func (p *mainNoticeRPC) recheckCodexPMNotice(session, id string) string {
+	turn, err := p.readCodexHiddenTurn(session, id, 5)
+	if err != nil || turn.ID == "" {
+		return "inconclusive"
+	}
+	result, err := codexHiddenTurnResult(turn, session, false)
+	if result.RunID != "" {
+		return "delivered"
+	}
+	// An omitted item list cannot prove nothing was shown. A failed turn
+	// can also have already surfaced partial assistant output.
+	if turn.Items == nil {
+		return "inconclusive"
+	}
+	for _, item := range turn.Items {
+		if item.Type == "userMessage" || item.Type == "agentMessage" && strings.TrimSpace(item.Text) != "" {
+			return "inconclusive"
+		}
+	}
+	if turn.Status == "failed" {
+		return "failed"
+	}
+	if errors.Is(err, errCodexNoticeNoFinal) {
+		return "no_final"
+	}
+	return "inconclusive"
+}
+
+var (
+	errCodexNoticeTurnFailed = errors.New("main_notice_completion_unconfirmed")
+	errCodexNoticeNoFinal    = errors.New("main_notice_completion_unconfirmed")
+)
 
 func (p *mainNoticeRPC) waitMainNoticeTurn(session, id string) (Result, error) {
 	return p.waitCodexHiddenTurn(session, id, false)
@@ -237,42 +338,14 @@ func (p *mainNoticeRPC) waitCodexHiddenTurn(session, id string, allowSilent bool
 	for {
 		// Read only the newest receipt; unrelated historical turns can contain
 		// large tool bodies. A displaced target is never inferred or replayed.
-		turns, err := p.mainNoticeTurns(session, 1, "full")
+		turn, err := p.readCodexHiddenTurn(session, id, 1)
 		if err != nil {
 			return Result{}, err
 		}
-		for _, turn := range turns {
-			if turn.ID != id {
-				continue
-			}
-			if len(turn.Error) > 0 && string(turn.Error) != "null" || turn.Status == "failed" {
-				return Result{}, errors.New("main_notice_completion_unconfirmed")
-			}
-			// A read-only server can temporarily expose an unfinished on-disk
-			// turn as interrupted. Only completed plus its own final is success.
-			if turn.Status != "completed" {
-				continue
-			}
-			if allowSilent && turn.Items == nil {
-				return Result{}, errors.New("main_notice_items_unconfirmed")
-			}
-			text := ""
-			for _, item := range turn.Items {
-				if item.Type == "userMessage" {
-					return Result{}, errors.New("main_notice_visible_input_unexpected")
-				}
-				if item.Type == "agentMessage" && item.Phase == "final_answer" {
-					text = item.Text
-				}
-				if allowSilent && item.Type == "agentMessage" && item.Phase != "final_answer" && strings.TrimSpace(item.Text) != "" {
-					return Result{}, errors.New("main_notice_unexpected_commentary")
-				}
-			}
-			if strings.TrimSpace(text) == "" && !allowSilent {
-				return Result{}, errors.New("main_notice_completion_unconfirmed")
-			}
-			return Result{Text: text, SessionID: session, RunID: id}, nil
+		if result, err := codexHiddenTurnResult(turn, session, allowSilent); err != nil || result.RunID != "" {
+			return result, err
 		}
+
 		tick := time.NewTimer(time.Second)
 		select {
 		case <-p.ctx.Done():
@@ -281,4 +354,47 @@ func (p *mainNoticeRPC) waitCodexHiddenTurn(session, id string, allowSilent bool
 		case <-tick.C:
 		}
 	}
+}
+
+func (p *mainNoticeRPC) readCodexHiddenTurn(session, id string, limit int) (mainNoticeTurn, error) {
+	turns, err := p.mainNoticeTurns(session, limit, "full")
+	if err != nil {
+		return mainNoticeTurn{}, err
+	}
+	for _, turn := range turns {
+		if turn.ID == id {
+			return turn, nil
+		}
+	}
+	return mainNoticeTurn{}, nil
+}
+
+func codexHiddenTurnResult(turn mainNoticeTurn, session string, allowSilent bool) (Result, error) {
+	if len(turn.Error) > 0 && string(turn.Error) != "null" || turn.Status == "failed" {
+		return Result{}, errCodexNoticeTurnFailed
+	}
+	// A read-only server can temporarily expose an unfinished on-disk
+	// turn as interrupted. Only completed plus its own final is success.
+	if turn.Status != "completed" {
+		return Result{}, nil
+	}
+	if allowSilent && turn.Items == nil {
+		return Result{}, errors.New("main_notice_items_unconfirmed")
+	}
+	text := ""
+	for _, item := range turn.Items {
+		if item.Type == "userMessage" {
+			return Result{}, errors.New("main_notice_visible_input_unexpected")
+		}
+		if item.Type == "agentMessage" && item.Phase == "final_answer" {
+			text = item.Text
+		}
+		if allowSilent && item.Type == "agentMessage" && item.Phase != "final_answer" && strings.TrimSpace(item.Text) != "" {
+			return Result{}, errors.New("main_notice_unexpected_commentary")
+		}
+	}
+	if strings.TrimSpace(text) == "" && !allowSilent {
+		return Result{}, errCodexNoticeNoFinal
+	}
+	return Result{Text: text, SessionID: session, RunID: turn.ID}, nil
 }

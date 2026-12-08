@@ -132,3 +132,54 @@ func TestPMOwnerNoticeTelemetryContract(t *testing.T) {
 		}
 	}
 }
+
+func TestPMOwnerNoticeEnrichesOnlyValidUnconfirmedReceipts(t *testing.T) {
+	event := validMaintenanceEvent()
+	event.Component, event.Phase, event.Source, event.Result = "watch", "pm_owner_notice", "codex", "unconfirmed"
+	properties := map[string]interface{}{"attempt_id": event.AttemptID, "result": event.Result}
+	addPMNoticeDetails(properties, event, "readback:timeout:delivered")
+	if properties["reason_category"] != "readback" || properties["error_code"] != "timeout" ||
+		properties["pm_notice_recheck"] != "delivered" || properties["attempt_id"] != event.AttemptID ||
+		properties["result"] != "unconfirmed" {
+		t.Fatalf("incorrect receipt properties: %+v", properties)
+	}
+	for _, detail := range []string{"", "readback:private message:delivered", "submit:timeout:delivered", "readback:timeout:invented"} {
+		rejected := map[string]interface{}{}
+		addPMNoticeDetails(rejected, event, detail)
+		if len(rejected) != 0 {
+			t.Errorf("accepted invalid details %q", detail)
+		}
+	}
+	event.Result = "submitted"
+	properties = map[string]interface{}{}
+	addPMNoticeDetails(properties, event, "readback:timeout:delivered")
+	if len(properties) != 0 {
+		t.Fatal("successful initial receipt was enriched")
+	}
+}
+
+func TestPMNoticeDiagnosticValidation(t *testing.T) {
+	now := time.Now()
+	for _, tc := range []struct {
+		status, code string
+		valid        bool
+	}{
+		{"main_checkpointed", "", true},
+		{"kept_silent", "recheck_unavailable", true},
+		{"fallback_enqueue_failed", "queue_full", true},
+		{"desktop_setup_blocked", "permission_denied", true},
+		{"desktop_submission_unknown", "toast_show", true},
+		{"desktop_submitted", "", true},
+		{"desktop_submitted", "permission_denied", false},
+		{"desktop_submission_unknown", "raw provider detail", false},
+		{"desktop_visible", "", false},
+	} {
+		e := validMaintenanceEvent()
+		e.Phase, e.Component, e.Source = "pm_notice_diagnostic", "watch", "codex"
+		e.Platform, e.FromVersion, e.ToVersion, e.RunningVersion = "darwin", "1.0.44", "", ""
+		e.Result, e.ErrorCode = tc.status, tc.code
+		if err := validateMaintenanceEvent(e, now); (err == nil) != tc.valid {
+			t.Errorf("%s/%s: %v", tc.status, tc.code, err)
+		}
+	}
+}

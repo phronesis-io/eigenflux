@@ -284,8 +284,49 @@ compatibility with earlier diagnostic clients.
 
 `pm_owner_notice` uses the existing maintenance batch and account-scoped
 deduplication. The `codex` source records `submitted` or `unconfirmed` for
-a main conversation submission. The `watch` and `heartbeat` sources report
+a main conversation submission. Unconfirmed Codex receipts can include
+`reason_category` (`pre_submit`, `submit`, or `readback`), a fixed `error_code`,
+and an optional `pm_notice_recheck` (`delivered`, `failed`, `no_final`, or
+`inconclusive`). These fields enrich the original row with the same
+`attempt_id` and leave its initial `result` intact. The PM details header is
+optional and ignored by older gateways. A missing recheck means the turn
+could not be safely targeted or Watch stopped before checking. No historical
+receipt is rewritten. The `watch` and `heartbeat` sources report
 the OS submission result as `submitted`, `disabled`, or `failed`.
+
+Codex Watch also writes `pm_notice_diagnostic` to its local Watch log and
+uploads it through maintenance. Local `notice_id` and online `attempt_id`
+are the same opaque ID as the PM result. The diagnostic tracks the summary
+sync receipt, the main submission checkpoint and deferral, the reason to
+stay silent or select desktop fallback, and enqueue, release and OS outcomes.
+`desktop_checkpointed` confirms only a durable local checkpoint.
+`desktop_submitted` means the OS accepted the submission. It does not establish
+banner visibility. `desktop_submission_unknown` means Watch cannot safely retry.
+A setup failure is attributed to the oldest pending PM reminder. The existing
+Watch setup event describes the device-wide block. The existing PM funnel
+counts exclude these diagnostics.
+
+For a support case, use its Agent ID and the specific notice ID with the
+account-scoped diagnostic query below. The IDs are bind parameters. Desktop
+submissions in the existing aggregate use a separate notification hash, so
+the per-notice query gets the desktop result from the diagnostic phase.
+
+```sql
+SELECT event_at, properties->>'phase' AS phase,
+       properties->>'result' AS result,
+       properties->>'reason_category' AS failure_stage,
+       properties->>'error_code' AS error_code,
+       properties->>'pm_notice_recheck' AS readback
+FROM telemetry_events_v2
+WHERE event_type = 'maintenance_attempt'
+  AND agent_id = $1
+  AND properties->>'attempt_id' = $2
+  AND properties->>'phase' IN ('pm_owner_notice', 'pm_notice_diagnostic')
+ORDER BY event_at, event_id;
+```
+
+Ship the Console API before the CLI. A rolled-back API may discard new
+diagnostic rows while continuing to accept the existing maintenance events.
 
 Query `telemetry_events_v2` through the existing Grafana read-only data
 source. Group the six events over the same half-open window by type, source,

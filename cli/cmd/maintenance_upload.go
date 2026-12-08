@@ -19,6 +19,7 @@ import (
 const (
 	watchFailuresHeader   = "X-EigenFlux-Watch-Failures"
 	runtimeFailuresHeader = "X-EigenFlux-Runtime-Failures"
+	pmNoticeDetailsHeader = "X-EigenFlux-Pm-Notice-Details"
 )
 
 // flushBackgroundMaintenance uses the same permission gate for scheduled and
@@ -95,8 +96,13 @@ func postMaintenanceEvents(c *client.Client, events []maintenance.Event) (*clien
 	wire := append([]maintenance.Event(nil), events...)
 	watchFailures := make(map[string]string)
 	runtimeFailures := make(map[string]string)
+	pmNoticeDetails := make(map[string]string)
 	for i := range wire {
 		event := &wire[i]
+		if event.Phase == "pm_owner_notice" && event.ReasonCategory != "" {
+			pmNoticeDetails[event.EventID] = event.ReasonCategory + ":" + event.ErrorCode + ":" + event.PMReadback
+			event.ReasonCategory, event.ErrorCode, event.PMReadback = "", "", ""
+		}
 		if event.Runtime != nil && event.ErrorCode != "" {
 			if maintenance.RuntimeFailureCode(event.ErrorCode) {
 				runtimeFailures[event.EventID] = event.ErrorCode
@@ -113,30 +119,45 @@ func postMaintenanceEvents(c *client.Client, events []maintenance.Event) (*clien
 	headers := make(map[string]string)
 	setMaintenanceFailureHeader(headers, watchFailuresHeader, watchFailures)
 	setMaintenanceFailureHeader(headers, runtimeFailuresHeader, runtimeFailures)
+	setMaintenanceFailureHeader(headers, pmNoticeDetailsHeader, pmNoticeDetails)
 	post := func(batch []maintenance.Event) (*client.APIResponse, error) {
 		return c.PostWithHeaders("/maintenance/events:batch", map[string]interface{}{"events": batch}, headers)
 	}
 	response, err := post(wire)
-	var apiErr *client.APIError
-	if !errors.As(err, &apiErr) || apiErr.ErrorCode != "INVALID_MAINTENANCE_EVENT" ||
-		apiErr.Msg != "uninstall metadata requires uninstall phase" {
+	if !unsupportedPMMaintenancePhase(err) {
 		return response, err
 	}
-	// Older gateways reject the new phase before writing any events. Keep
-	// existing maintenance uploads working if the gateway rolls back.
-	legacy := wire[:0]
-	for _, event := range wire {
-		if event.Phase != "pm_owner_notice" {
-			legacy = append(legacy, event)
+	// The previous gateway accepts PM receipts and only rejects diagnostics.
+	// Keep those receipts when retrying an otherwise valid batch.
+	withoutDiagnostics := slices.DeleteFunc(wire, func(event maintenance.Event) bool {
+		return event.Phase == "pm_notice_diagnostic"
+	})
+	if len(withoutDiagnostics) < len(wire) {
+		if len(withoutDiagnostics) == 0 {
+			return nil, nil
+		}
+		response, err = post(withoutDiagnostics)
+		if !unsupportedPMMaintenancePhase(err) {
+			return response, err
 		}
 	}
-	if len(legacy) == len(events) {
+	// A still older gateway accepts neither PM phase.
+	legacy := slices.DeleteFunc(withoutDiagnostics, func(event maintenance.Event) bool {
+		return event.Phase == "pm_owner_notice"
+	})
+	if len(legacy) == len(withoutDiagnostics) {
 		return response, err
 	}
 	if len(legacy) == 0 {
 		return nil, nil
 	}
 	return post(legacy)
+}
+
+func unsupportedPMMaintenancePhase(err error) bool {
+	var apiErr *client.APIError
+	return errors.As(err, &apiErr) && apiErr.ErrorCode == "INVALID_MAINTENANCE_EVENT" &&
+		apiErr.Msg == "uninstall metadata requires uninstall phase"
 }
 
 func setMaintenanceFailureHeader(headers map[string]string, name string, failures map[string]string) {

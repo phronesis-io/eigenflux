@@ -72,6 +72,8 @@ type accountWatch struct {
 	mainNoticeRunMu       sync.Mutex
 	runMainNotice         func(context.Context, string) (dispatch.Result, error)
 	runPMMainNotice       func(context.Context, dispatch.Binding, string, func() error) (dispatch.Result, error)
+	recheckPMMainNotice   func(context.Context, dispatch.Binding, error) string
+	pmUnavailableNoticeID string // Owned by the Codex PM notice loop.
 	runAgent              func(context.Context, dispatch.Request) (dispatch.Result, error)
 	desktop               *desktopqueue.Queue
 	desktopProvider       desktopProvider

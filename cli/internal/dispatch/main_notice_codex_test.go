@@ -111,7 +111,11 @@ func TestMainNoticeCodexReaderFixture(t *testing.T) {
 			if started != nil {
 				os.Exit(95)
 			}
-			if params.Limit != 1 || params.ItemsView != "full" {
+			wantLimit := 1
+			if scenario == "failed-ack" {
+				wantLimit = 5
+			}
+			if params.Limit != wantLimit || params.ItemsView != "full" {
 				os.Exit(98)
 			}
 			if scenario == "oversize" {
@@ -131,6 +135,8 @@ func TestMainNoticeCodexReaderFixture(t *testing.T) {
 				turnID = "other-turn"
 			case "failed":
 				status = "failed"
+			case "failed-ack":
+				status, items = "failed", []any{}
 			case "interrupted":
 				status = "interrupted"
 			case "no-final":
@@ -300,7 +306,11 @@ func (f *noticeOwnerFixture) serve() error {
 			if f.scenario == "stale-receipt" {
 				turn = noticeOldTurn
 			}
-			response["result"] = map[string]any{"result": map[string]any{"turn": map[string]string{"id": turn, "status": "inProgress"}}}
+			status := "inProgress"
+			if f.scenario == "failed-ack" {
+				status = "failed"
+			}
+			response["result"] = map[string]any{"result": map[string]any{"turn": map[string]string{"id": turn, "status": status}}}
 			if f.scenario == "wrong-owner" {
 				response["handledByClientId"] = "other-owner"
 			}
@@ -496,5 +506,85 @@ func TestMainNoticeCodexReadbackRequiresExactCompletedHiddenTurn(t *testing.T) {
 				t.Fatalf("readback attempted another operation: %s", writer.Bytes())
 			}
 		})
+	}
+}
+
+func TestCodexPMNoticeRecheckReadsOnlyTheAcknowledgedTurn(t *testing.T) {
+	for _, test := range []struct {
+		name, want, page string
+	}{
+		{"late final", "delivered", `{"data":[{"id":"unrelated","status":"completed"},{"id":"accepted","status":"completed","items":[{"type":"agentMessage","phase":"final_answer","text":"notice"}]}]}`},
+		{"failed turn", "failed", `{"data":[{"id":"accepted","status":"failed","items":[]}]}`},
+		{"completed without final", "no_final", `{"data":[{"id":"accepted","status":"completed","items":[]}]}`},
+		{"missing item list", "inconclusive", `{"data":[{"id":"accepted","status":"failed"}]}`},
+		{"failed after partial text", "inconclusive", `{"data":[{"id":"accepted","status":"failed","items":[{"type":"agentMessage","phase":"commentary","text":"already visible"}]}]}`},
+		{"completed with commentary", "inconclusive", `{"data":[{"id":"accepted","status":"completed","items":[{"type":"agentMessage","phase":"commentary","text":"already visible"}]}]}`},
+		{"still interrupted", "inconclusive", `{"data":[{"id":"accepted","status":"interrupted"}]}`},
+		{"different completed turn", "inconclusive", `{"data":[{"id":"unrelated","status":"completed","items":[{"type":"agentMessage","phase":"final_answer","text":"unrelated"}]}]}`},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			writer := &noticeReaderWriteBuffer{}
+			p := &mainNoticeRPC{ctx: context.Background(), stdin: writer, incoming: make(chan acpRead, 1)}
+			p.incoming <- acpRead{message: acpMessage{ID: json.RawMessage(`1`), Result: json.RawMessage(test.page)}}
+			if got := p.recheckCodexPMNotice(noticeSession, "accepted"); got != test.want {
+				t.Fatalf("recheck = %q, want %q", got, test.want)
+			}
+			var request struct {
+				Method string `json:"method"`
+				Params struct {
+					ThreadID string `json:"threadId"`
+				} `json:"params"`
+			}
+			if json.Unmarshal(writer.Bytes(), &request) != nil || request.Method != "thread/turns/list" || request.Params.ThreadID != noticeSession {
+				t.Fatal("recheck made a request other than reading the bound thread")
+			}
+		})
+	}
+}
+
+func TestCodexPMNoticeFailureSeparatesSubmissionAndReadback(t *testing.T) {
+	for _, test := range []struct {
+		err          error
+		checkpointed bool
+		stage, code  string
+	}{
+		{ErrMainNoticeUnsupported, false, "pre_submit", "main_notice_transport_unverified"},
+		{errors.New("main_notice_owner_request_failed"), true, "submit", "main_notice_owner_request_failed"},
+		{&codexNoticeReadbackError{cause: context.DeadlineExceeded}, true, "readback", "timeout"},
+		{&codexNoticeReadbackError{cause: errCodexNoticeTurnFailed}, true, "readback", "turn_failed"},
+		{&codexNoticeReadbackError{cause: errCodexNoticeNoFinal}, true, "readback", "empty_final"},
+	} {
+		stage, code := CodexPMNoticeFailure(test.err, test.checkpointed)
+		if stage != test.stage || code != test.code {
+			t.Errorf("%v: got %s/%s, want %s/%s", test.err, stage, code, test.stage, test.code)
+		}
+	}
+	if got := RecheckCodexPMNotice(context.Background(), Binding{Host: "codex", MainSessionID: noticeSession},
+		errors.New("main_notice_owner_response_unconfirmed")); got != "" {
+		t.Fatal("recheck inferred a turn without an acknowledgement")
+	}
+}
+
+func TestMainNoticeCodexFailedAcknowledgementUsesReadOnlyRecheck(t *testing.T) {
+	target, fixture := newNoticeOwnerFixture(t, "failed-ack")
+	target.Binding.MainSessionID = noticeSession
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	result, err := (MainNoticeRunner{Target: target}).Run(ctx, noticeCodexPrompt)
+	var receipt *codexNoticeReadbackError
+	if result != (Result{}) || !errors.As(err, &receipt) || receipt.turn != noticeNewTurn {
+		t.Fatalf("failed acknowledgement lost its turn: %v", err)
+	}
+	if got := RecheckCodexPMNotice(ctx, target.Binding, err); got != "failed" {
+		t.Fatalf("read-only recheck returned %s", got)
+	}
+	starts := 0
+	for _, request := range fixture.requests() {
+		if string(request["method"]) == `"thread-follower-start-turn"` {
+			starts++
+		}
+	}
+	if starts != 1 {
+		t.Fatalf("main conversation was called %d times", starts)
 	}
 }

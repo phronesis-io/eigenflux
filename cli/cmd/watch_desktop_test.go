@@ -225,12 +225,16 @@ func TestDesktopLocalBlockerRecoveredOnce(t *testing.T) {
 
 type fakeDesktopProvider struct {
 	setup func() error
+	show  func() error
 	calls int
 }
 
 func (f *fakeDesktopProvider) Setup(context.Context) error { return f.setup() }
 func (f *fakeDesktopProvider) Show(context.Context, desktopnotify.Message) error {
 	f.calls++
+	if f.show != nil {
+		return f.show()
+	}
 	return nil
 }
 func TestDesktopRechecksIdentityAfterPermissionWait(t *testing.T) {
@@ -387,4 +391,86 @@ func TestReviewNoticeIncludesScoreAndUsesEnglishFallback(t *testing.T) {
 			t.Fatal(message)
 		}
 	}
+}
+
+func TestDesktopFallbackRetriesOnlyConfirmedOSRejection(t *testing.T) {
+	for _, tt := range []struct {
+		name, status, code string
+		err                error
+		retry              bool
+	}{
+		{"missing OS receipt", "desktop_submission_unknown", "timeout", context.DeadlineExceeded, false},
+		{"OS permission denied", "desktop_retry_pending", "permission_denied", desktopnotify.ErrPermission, true},
+		{"OS accepted", "desktop_submitted", "", nil, false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			w := newDispatchWatchFixture(t, "").watch
+			rows := capturePMNoticeDiagnostics(w)
+			path := filepath.Join(t.TempDir(), "desktop.json")
+			q, err := desktopqueue.Open(path, w.scope)
+			if err != nil {
+				t.Fatal(err)
+			}
+			w.desktop = q
+			noticeID := strings.Repeat("b", 64)
+			message, err := pmOwnerDesktopMessage(w.server.Endpoint, w.scope, w.identity.AgentID, noticeID, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := q.Enqueue(message); err != nil {
+				t.Fatal(err)
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+			defer cancel()
+			provider := &fakeDesktopProvider{setup: func() error { return nil }, show: func() error {
+				cancel()
+				return tt.err
+			}}
+			w.desktopProvider = provider
+			if err := w.desktopLoop(ctx); !errors.Is(err, context.Canceled) {
+				t.Fatalf("unexpected loop result: %v", err)
+			}
+			requirePMNoticeDiagnostic(t, w, *rows, noticeID, "desktop_checkpointed", "")
+			requirePMNoticeDiagnostic(t, w, *rows, noticeID, tt.status, tt.code)
+			q, err = desktopqueue.Open(path, w.scope)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, ok := q.Next(time.Now().Add(time.Hour)); ok != tt.retry || provider.calls != 1 {
+				t.Fatalf("calls=%d retry=%v, want one call and retry=%v", provider.calls, ok, tt.retry)
+			}
+		})
+	}
+}
+
+func TestDesktopFallbackRecordsSetupBlockWithoutCallingOS(t *testing.T) {
+	w := newDispatchWatchFixture(t, "").watch
+	rows := capturePMNoticeDiagnostics(w)
+	q, err := desktopqueue.Open(filepath.Join(t.TempDir(), "desktop.json"), w.scope)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.desktop = q
+	id := strings.Repeat("c", 64)
+	m, err := pmOwnerDesktopMessage(w.server.Endpoint, w.scope, w.identity.AgentID, id, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := q.Enqueue(m); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	provider := &fakeDesktopProvider{setup: func() error {
+		cancel()
+		return desktopnotify.ErrPermission
+	}}
+	w.desktopProvider = provider
+	if err := w.desktopLoop(ctx); !errors.Is(err, context.Canceled) {
+		t.Fatal(err)
+	}
+	if provider.calls != 0 {
+		t.Fatalf("called OS %d times while blocked", provider.calls)
+	}
+	requirePMNoticeDiagnostic(t, w, *rows, id, "desktop_setup_blocked", "permission_denied")
 }

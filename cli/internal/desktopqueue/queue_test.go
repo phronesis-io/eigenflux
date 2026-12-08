@@ -2,6 +2,7 @@ package desktopqueue
 
 import (
 	"errors"
+	"fmt"
 	"path/filepath"
 	"testing"
 	"time"
@@ -77,5 +78,92 @@ func TestQueueFailureDoesNotInventReceiptAndRetries(t *testing.T) {
 	}
 	if pending, sent := q.Counts(); pending != 1 || sent != 0 {
 		t.Fatal("claimed OS delivery was recorded")
+	}
+}
+
+func TestFallbackSubmissionIsSilentAfterRestartWithoutOSReceipt(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "queue.json")
+	q, err := Open(path, "account")
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := message("fallback")
+	if err := q.Enqueue(m); err != nil {
+		t.Fatal(err)
+	}
+	if err := q.BeginFallbackSubmission(m.ID); err != nil {
+		t.Fatal(err)
+	}
+	q.write = func(string, any) error { return errors.New("receipt disk failure") }
+	if q.Complete(m.ID, true, time.Now()) == nil {
+		t.Fatal("expected the OS receipt write to fail")
+	}
+	q, err = Open(path, "account")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := q.Enqueue(m); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := q.Next(time.Now().Add(time.Hour)); ok || !q.Contains(m.ID) {
+		t.Fatal("restart or duplicate enqueue replayed a possibly submitted notification")
+	}
+	if pending, delivered := q.Counts(); pending != 0 || delivered != 0 {
+		t.Fatal("uncertain submission was counted as pending or confirmed")
+	}
+}
+
+func TestHeldFallbackWaitsForDurableHandoffAndSurvivesEviction(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "queue.json")
+	q, err := Open(path, "account")
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := message("fallback")
+	if err := q.EnqueueHeld(m, "revision"); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := q.Next(time.Now()); ok {
+		t.Fatal("fallback became runnable before the source was cleared")
+	}
+
+	q.state.Entries = append(q.state.Entries, Entry{Message: message("delivered"), Delivered: true})
+	for i := 2; i < maxEntries; i++ {
+		q.state.Entries = append(q.state.Entries, Entry{Message: message(fmt.Sprintf("pending-%d", i))})
+	}
+	if err := q.Enqueue(message("new")); err != nil {
+		t.Fatal(err)
+	}
+	q, err = Open(path, "account")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !q.Contains(m.ID) || q.Contains("delivered") {
+		t.Fatal("queue pressure evicted the held fallback instead of a delivered notice")
+	}
+	if _, err := q.ReleaseHandedOff("other-revision", nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := q.ReleaseHandedOff("revision", map[string]bool{m.ID: true}); err != nil {
+		t.Fatal(err)
+	}
+	if next, _ := q.Next(time.Now()); next.Message.ID == m.ID {
+		t.Fatal("restart released a fallback still present in its source")
+	}
+
+	write := q.write
+	q.write = func(string, any) error { return errors.New("release write failure") }
+	if _, err := q.ReleaseHandedOff("revision", nil); err == nil {
+		t.Fatal("expected queue release to fail")
+	}
+	if next, _ := q.Next(time.Now()); next.Message.ID == m.ID {
+		t.Fatal("failed queue release made the fallback runnable")
+	}
+	q.write = write
+	if _, err := q.ReleaseHandedOff("revision", nil); err != nil {
+		t.Fatal(err)
+	}
+	if next, ok := q.Next(time.Now()); !ok || next.Message.ID != m.ID {
+		t.Fatal("recovery did not release the original fallback")
 	}
 }

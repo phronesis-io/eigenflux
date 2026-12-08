@@ -15,6 +15,7 @@ import (
 	"cli.eigenflux.ai/internal/desktopnotify"
 	"cli.eigenflux.ai/internal/desktopqueue"
 	"cli.eigenflux.ai/internal/dispatch"
+	"cli.eigenflux.ai/internal/maintenance"
 )
 
 func failPMPrompt(t *testing.T, f *dispatchWatchFixture, id string) dispatch.Job {
@@ -189,12 +190,45 @@ func TestPMPromptNativeDesktopFailureNotice(t *testing.T) {
 	t.Log("failed PM preparation -> durable alert -> installed native helper -> OS submitted once; banner visibility not asserted")
 }
 
+func capturePMNoticeDiagnostics(w *accountWatch) *[]map[string]string {
+	var rows []map[string]string
+	emit := w.emit
+	w.emit = func(kind string, value interface{}) error {
+		if kind == "pm_notice_diagnostic" {
+			rows = append(rows, value.(map[string]string))
+		}
+		return emit(kind, value)
+	}
+	return &rows
+}
+
+func requirePMNoticeDiagnostic(t *testing.T, w *accountWatch, rows []map[string]string, noticeID, status, code string) {
+	t.Helper()
+	state, err := maintenance.Snapshot(w.maintenanceScope())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range state.Events {
+		if e.Phase != "pm_notice_diagnostic" || e.AttemptID != noticeID || e.Result != status || e.ErrorCode != code {
+			continue
+		}
+		for _, row := range rows {
+			if row["notice_id"] == noticeID && row["status"] == status && row["code"] == code && row["event_at"] != "" {
+				return
+			}
+		}
+	}
+	t.Fatalf("missing correlated local and upload diagnostics for %s/%s", status, code)
+}
+
 func TestCodexPMOwnerNoticeDesktopFallback(t *testing.T) {
-	for _, scenario := range []string{"unbound", "missing", "archived", "busy", "not-submitted", "unconfirmed", "desktop-disabled"} {
+	for _, scenario := range []string{"unbound", "missing", "archived", "busy", "not-submitted", "unconfirmed", "desktop-disabled",
+		"terminal-before-write", "failed", "no_final", "delivered", "inconclusive", "confirmed-desktop-disabled"} {
 		t.Run(scenario, func(t *testing.T) {
 			ctx := context.Background()
 			f := newDispatchWatchFixture(t, "")
 			w := f.watch
+			rows := capturePMNoticeDiagnostics(w)
 			w.binding.Host = "codex"
 			w.binding.MainSessionID = "bound-main"
 			switch scenario {
@@ -217,9 +251,10 @@ func TestCodexPMOwnerNoticeDesktopFallback(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if scenario != "desktop-disabled" {
+			if scenario != "desktop-disabled" && scenario != "confirmed-desktop-disabled" {
 				w.desktop = q
 			}
+			mainCalls := 0
 			w.runPMMainNotice = func(_ context.Context, target dispatch.Binding, prompt string, commit func() error) (dispatch.Result, error) {
 				rules, summary, ok := strings.Cut(prompt, dispatch.PMOwnerNoticeMarker)
 				wantURL := w.binding.Endpoint + "/dashboard/messages?important=1"
@@ -228,12 +263,15 @@ func TestCodexPMOwnerNoticeDesktopFallback(t *testing.T) {
 					strings.Contains(summary, wantURL) {
 					t.Fatalf("configured Console link and peer data are not isolated: %q", prompt)
 				}
+				mainCalls++
 				switch scenario {
 				case "archived":
 					return dispatch.Result{}, dispatch.ErrMainSessionUnavailable
 				case "busy":
 					return dispatch.Result{}, dispatch.ErrMainNoticeBusy
-				case "not-submitted", "unconfirmed":
+				case "terminal-before-write":
+					return dispatch.Result{}, dispatch.ErrMainNoticeUnsupported
+				case "not-submitted", "unconfirmed", "failed", "no_final", "delivered", "inconclusive", "confirmed-desktop-disabled":
 					if err := commit(); err != nil {
 						return dispatch.Result{}, err
 					}
@@ -246,11 +284,25 @@ func TestCodexPMOwnerNoticeDesktopFallback(t *testing.T) {
 					return dispatch.Result{}, nil
 				}
 			}
+			w.recheckPMMainNotice = func(context.Context, dispatch.Binding, error) string {
+				switch scenario {
+				case "failed", "no_final", "delivered", "inconclusive":
+					return scenario
+				case "confirmed-desktop-disabled":
+					return "failed"
+				default:
+					return ""
+				}
+			}
 			job := dispatchTestNext(t, w)
 			job.Message.Conversation = "9223372036854775807"
 			notice := dispatch.PMOwnerNotice{Topic: "topic", Change: "first", Summary: "private message text https://peer.example/link"}
 			if err := dispatch.SavePMNotice(ctx, *w.binding, job, notice); err != nil {
 				t.Fatal(err)
+			}
+			noticeEntry, found, err := dispatch.NextPMNotice(ctx, *w.binding, time.Now())
+			if err != nil || !found {
+				t.Fatalf("expected pending notice: %v", err)
 			}
 			for range 2 {
 				if err := w.deliverCodexPMOwnerNotice(ctx); err != nil {
@@ -259,15 +311,52 @@ func TestCodexPMOwnerNoticeDesktopFallback(t *testing.T) {
 			}
 			count, _ := q.Counts()
 			pending, err := dispatch.HasPendingPMNotices(ctx, *w.binding)
-			wantDesktop := scenario == "unbound" || scenario == "missing" || scenario == "archived"
-			wantPending := scenario == "busy" || scenario == "not-submitted" || scenario == "desktop-disabled"
+			wantDesktop := scenario == "unbound" || scenario == "missing" || scenario == "archived" ||
+				scenario == "terminal-before-write" || scenario == "not-submitted" || scenario == "failed" || scenario == "no_final"
+			wantPending := scenario == "busy" || scenario == "desktop-disabled"
 			if err != nil || count > 1 || (count == 1) != wantDesktop || pending != wantPending {
 				t.Fatalf("desktop=%d pending=%v err=%v", count, pending, err)
 			}
+			if !wantPending && mainCalls > 1 {
+				t.Fatalf("main conversation was called %d times", mainCalls)
+			}
+			switch scenario {
+			case "busy":
+				requirePMNoticeDiagnostic(t, w, *rows, noticeEntry.ID, "main_deferred", "main_busy")
+			case "unconfirmed":
+				requirePMNoticeDiagnostic(t, w, *rows, noticeEntry.ID, "kept_silent", "recheck_unavailable")
+			case "inconclusive":
+				requirePMNoticeDiagnostic(t, w, *rows, noticeEntry.ID, "kept_silent", "recheck_inconclusive")
+			case "confirmed-desktop-disabled", "desktop-disabled":
+				requirePMNoticeDiagnostic(t, w, *rows, noticeEntry.ID, "fallback_unavailable", "desktop_unavailable")
+				if scenario == "desktop-disabled" {
+					events := 0
+					for _, row := range *rows {
+						if row["notice_id"] == noticeEntry.ID && row["status"] == "fallback_unavailable" {
+							events++
+						}
+					}
+					if events != 1 {
+						t.Fatalf("expected one unavailable diagnostic during repeated polls, got %d", events)
+					}
+				}
+			case "delivered":
+				for _, row := range *rows {
+					if strings.HasPrefix(row["status"], "fallback_") || row["status"] == "kept_silent" {
+						t.Fatalf("a recovered delivery was incorrectly classified: %v", row)
+					}
+				}
+			}
 			if wantDesktop {
+				code := "main_missed"
+				if scenario == "unbound" || scenario == "missing" || scenario == "archived" {
+					code = "main_unavailable"
+				}
+				requirePMNoticeDiagnostic(t, w, *rows, noticeEntry.ID, "fallback_selected", code)
+				requirePMNoticeDiagnostic(t, w, *rows, noticeEntry.ID, "fallback_queued", "")
 				entry, ok := q.Next(time.Now())
 				target, parseErr := url.Parse(entry.Message.URL)
-				if !ok || parseErr != nil || strings.Contains(entry.Message.Body, notice.Summary) || target.Path != "/dashboard/messages" ||
+				if !ok || entry.Message.ID != pmOwnerDesktopID(w.scope, noticeEntry.ID) || parseErr != nil || strings.Contains(entry.Message.Body, notice.Summary) || target.Path != "/dashboard/messages" ||
 					target.Query().Get("important") != "1" || target.Query().Get("agent_id") != w.binding.AgentID ||
 					!strings.HasPrefix(target.Query().Get("notice"), "9223372036854775807.") {
 					t.Fatalf("incorrect notification: %+v", entry)
@@ -368,5 +457,113 @@ func TestCodexPMNoticeApplicationOmitsInvalidConsoleURL(t *testing.T) {
 		if got := codexPMNoticeApplication(endpoint); got != codexPMOwnerNoticeRules {
 			t.Errorf("unexpected link instructions for invalid endpoint %q", endpoint)
 		}
+	}
+}
+
+func TestCodexPMFallbackRecoversAfterDesktopEnqueueFailureAndRestart(t *testing.T) {
+	ctx := context.Background()
+	w := newDispatchWatchFixture(t, "").watch
+	rows := capturePMNoticeDiagnostics(w)
+	w.binding.Host, w.binding.MainSessionID = "codex", "bound-main"
+	if err := dispatch.WriteJSON(dispatch.BindingPath(w.home, w.server.Name), w.binding); err != nil {
+		t.Fatal(err)
+	}
+	job := dispatchTestNext(t, w)
+	if err := dispatch.SavePMNotice(ctx, *w.binding, job,
+		dispatch.PMOwnerNotice{Topic: "materials", Change: "ready", Summary: "Ready"}); err != nil {
+		t.Fatal(err)
+	}
+	entry, found, err := dispatch.NextPMNotice(ctx, *w.binding, time.Now())
+	if err != nil || !found {
+		t.Fatalf("expected a pending notice: %v", err)
+	}
+	path := filepath.Join(t.TempDir(), "desktop.json")
+	w.desktop, err = desktopqueue.Open(path, w.scope)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(path, 0700); err != nil {
+		t.Fatal(err)
+	}
+	calls := 0
+	w.runPMMainNotice = func(_ context.Context, _ dispatch.Binding, _ string, commit func() error) (dispatch.Result, error) {
+		calls++
+		if err := commit(); err != nil {
+			return dispatch.Result{}, err
+		}
+		return dispatch.Result{}, context.DeadlineExceeded
+	}
+	w.recheckPMMainNotice = func(context.Context, dispatch.Binding, error) string { return "failed" }
+	if err := w.deliverCodexPMOwnerNotice(ctx); err == nil {
+		t.Fatal("expected desktop enqueue to fail")
+	}
+	requirePMNoticeDiagnostic(t, w, *rows, entry.ID, "fallback_enqueue_failed", "local_write_failed")
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	queue, err := desktopqueue.Open(path, w.scope)
+	if err != nil {
+		t.Fatal(err)
+	}
+	binding, err := dispatch.ReadBinding(w.home, w.server.Name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w = &accountWatch{home: w.home, server: w.server, identity: w.identity, scope: w.scope,
+		binding: &binding, desktop: queue, emit: w.emit}
+	w.runPMMainNotice = func(context.Context, dispatch.Binding, string, func() error) (dispatch.Result, error) {
+		t.Fatal("a staged fallback was routed to the main conversation after restart")
+		return dispatch.Result{}, nil
+	}
+	for range 2 {
+		if err := w.deliverCodexPMOwnerNotice(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	requirePMNoticeDiagnostic(t, w, *rows, entry.ID, "fallback_queued", "")
+	notice, found := w.desktop.Next(time.Now())
+	if pending, _ := w.desktop.Counts(); calls != 1 || pending != 1 || !found ||
+		notice.Message.ID != pmOwnerDesktopID(w.scope, entry.ID) {
+		t.Fatalf("expected one recovered desktop entry with original ID, got pending=%d, main calls=%d", pending, calls)
+	}
+}
+
+func TestCodexPMFallbackRecoversAfterSourceClearedAndRestart(t *testing.T) {
+	ctx := context.Background()
+	w := newDispatchWatchFixture(t, "").watch
+	rows := capturePMNoticeDiagnostics(w)
+	w.binding.Host, w.binding.MainSessionID = "codex", "bound-main"
+	if err := dispatch.WriteJSON(dispatch.BindingPath(w.home, w.server.Name), w.binding); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(t.TempDir(), "desktop.json")
+	queue, err := desktopqueue.Open(path, w.scope)
+	if err != nil {
+		t.Fatal(err)
+	}
+	entry := dispatch.PMNoticeEntry{ID: strings.Repeat("a", 64), Conversation: "test-conversation"}
+	m, err := pmOwnerDesktopMessage(w.server.Endpoint, w.scope, w.binding.AgentID, entry.ID, []dispatch.PMNoticeEntry{entry})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := queue.EnqueueHeld(m, w.binding.Revision); err != nil {
+		t.Fatal(err)
+	}
+	w.desktop, err = desktopqueue.Open(path, w.scope)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := w.desktop.Next(time.Now()); ok {
+		t.Fatal("restart made the fallback runnable before reading the source")
+	}
+	for range 2 {
+		if err := w.flushPMDesktopFallback(ctx, *w.binding); err != nil {
+			t.Fatal(err)
+		}
+	}
+	requirePMNoticeDiagnostic(t, w, *rows, entry.ID, "fallback_queued", "")
+	notice, found := w.desktop.Next(time.Now())
+	if pending, _ := w.desktop.Counts(); pending != 1 || !found || notice.Message.ID != m.ID {
+		t.Fatalf("expected one recovered fallback with the original ID, got pending=%d", pending)
 	}
 }

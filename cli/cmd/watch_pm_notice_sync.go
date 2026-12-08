@@ -42,6 +42,9 @@ func (w *accountWatch) syncPMOwnerNotice(ctx context.Context) error {
 	}
 	err = w.postPMOwnerNotice(ctx, item)
 	if err == nil {
+		if w.binding.Host == "codex" {
+			w.recordPMNoticeDiagnostic(item.ResultID, "summary_synced", "")
+		}
 		return dispatch.FinishPMNoticeUpload(context.WithoutCancel(ctx), *w.binding, item)
 	}
 	if item.Attempts == dispatch.PMNoticeUploadLimit {
