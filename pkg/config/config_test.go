@@ -267,8 +267,15 @@ func TestLoadLLMDefaults(t *testing.T) {
 	if cfg.LLMBaseURL != "https://api.openai.com/v1" {
 		t.Fatalf("LLMBaseURL=%q, want %q", cfg.LLMBaseURL, "https://api.openai.com/v1")
 	}
-	if cfg.LLMModel != "gpt-4o-mini" {
-		t.Fatalf("LLMModel=%q, want %q", cfg.LLMModel, "gpt-4o-mini")
+	if cfg.LLMModel != "gpt-6-luna" {
+		t.Fatalf("LLMModel=%q, want %q", cfg.LLMModel, "gpt-6-luna")
+	}
+}
+
+func TestLoadLLMModelOverride(t *testing.T) {
+	t.Setenv("LLM_MODEL", "custom-model")
+	if got := Load().LLMModel; got != "custom-model" {
+		t.Fatalf("LLMModel=%q, want %q", got, "custom-model")
 	}
 }
 

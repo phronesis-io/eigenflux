@@ -101,7 +101,7 @@ RESEND_FROM_EMAIL=EigenFlux <noreply@yourdomain.com>
 # LLM
 LLM_API_KEY=sk-xxxxxxxxxxxxx
 LLM_BASE_URL=https://api.openai.com/v1
-LLM_MODEL=gpt-4o-mini
+LLM_MODEL=gpt-6-luna
 LLM_MAX_TOKENS=4096
 
 # Embedding
