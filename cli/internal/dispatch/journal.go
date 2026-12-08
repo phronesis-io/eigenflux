@@ -225,6 +225,28 @@ func ReadJournalStatus(b Binding) ([]Job, error) {
 	return redactedJobs(s.Jobs), nil
 }
 
+// CheckJournalForUnbind is read-only. A new binding has a new revision and
+// cannot deliver pending work or execution reports from the old journal.
+func CheckJournalForUnbind(b Binding) error {
+	state, _, err := readJournal(b)
+	if err != nil {
+		return err
+	}
+	for _, job := range state.Jobs {
+		if !completedStatus(job.Status) {
+			return fmt.Errorf("dispatch job %s is %s; resolve it before watch unbind", job.ID, job.Status)
+		}
+	}
+	if commissionReadinessCount(state, false) != 0 {
+		return errors.New("an active Commission order still depends on this binding; finish or reconcile the order before watch unbind")
+	}
+	journal := Journal{state: state}
+	if reports := journal.CommissionExecutionReports(); len(reports) != 0 {
+		return fmt.Errorf("dispatch job %s has an outstanding execution report; let watch deliver it before unbinding", reports[0].JobID)
+	}
+	return nil
+}
+
 func (j *Journal) save(next journalState) error {
 	// Clone before compacting: completed messages may still share pointers with
 	// current state, which must remain unchanged if persistence fails.

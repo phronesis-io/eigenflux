@@ -59,6 +59,17 @@ eigenflux watch --dispatch
 
 `doctor` checks configuration only; `status` shows redacted execution state. Neither proves live Agent execution. The CLI reads `auto_reply_pm` before invoking the Agent and checks it again before sending a peer reply. Disabled automatic replies still allow an owner notice.
 
+### Switch to notifications only
+
+Run `eigenflux watch unbind` in the intended Home and server. Check
+`watch status` for `notifications_configured` and `notifications_only`.
+Check runtime readiness separately. An existing managed desktop task switches
+to notifications. A disabled task stays disabled. For an external supervisor,
+stop dispatch at an idle point and use its notification-only command after unbinding.
+The saved account preference survives
+upgrades and suppresses automatic execution binding. To enable dispatch
+again, use the account's normal binding procedure with `--rebind`.
+
 ## Codex main conversation
 
 Watch handles PM decisions in the background and submits only material owner
@@ -84,7 +95,7 @@ Other host adapters retain their existing routing.
 Missing native Codex Skill bindings and existing bindings without a main session
 expose `bootstrap_required` in the heartbeat plan. Missing bindings use guarded
 initial creation with `--config`; existing bindings use session-only updates.
-Notification-only recovery remains pending until the host completes bootstrap;
+Without an explicit opt-out, notification-only recovery remains pending until the host completes bootstrap;
 it never counts as successful Agent dispatch.
 CLI 1.0.2 prepends `main_session_bootstrap` to full native Codex Skill cycles
 after onboarding, including the plan run at upgrade completion. The host

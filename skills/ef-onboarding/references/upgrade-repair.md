@@ -18,7 +18,9 @@ Resolve the installer receipt's absolute CLI entry, Codex executable,
 Codex Home, selected Skills directory and active policy files. Preserve
 user-disabled setup, scheduling and automatic maintenance settings. Use the
 existing updater for network failures and its scheduled retries. Preserve
-identity and pending work while offline.
+identity and pending work while offline. On CLI 1.0.62 or newer, retain
+notifications-only mode when `watch status` reports `dispatch_disabled: true`.
+Continue scheduler, permission and CLI maintenance with dispatch disabled.
 
 ## Complete automatic work
 

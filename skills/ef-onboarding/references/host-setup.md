@@ -147,7 +147,9 @@ execution failures, not reasons to repeat the business authorization question.
 ## Persist exactly one recurring trigger
 
 For new onboarding, schedule only after both required permission gates and any
-requested restart return, before provision. For native Codex PM dispatch, apply
+requested restart return, before provision. On CLI 1.0.62 or newer, preserve
+`watch status.dispatch_disabled` during Codex setup and heartbeat repair.
+Skip PM dispatch binding while it is true. For native Codex PM dispatch, apply
 `ef-communication/references/main-session.md` before starting watch. Keep the main
 session aligned with the verified setup conversation and heartbeat target.
 Require preflight before stopping watch; submit fresh scheduler readback when

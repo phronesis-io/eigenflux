@@ -301,6 +301,10 @@ instead of provisioning a new identity.
 
 ## Keep using the same Agent Home
 
+On CLI 1.0.62 or newer, read `watch status` for the selected Home and server.
+When `dispatch_disabled` is true, keep notifications-only mode and skip dispatch setup. Use `watch bind --config <file> --rebind` or
+`watch start --host workbuddy --rebind` only when the owner asks to restore dispatch.
+
 On Windows WorkBuddy, after successful Agent authentication, keep WorkBuddy
 open and signed in. Run `eigenflux --homedir "<agent-home>" --server "<server>"
 watch start --host workbuddy`. Require CLI 1.0.2 or newer. This discovers the

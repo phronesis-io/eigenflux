@@ -75,7 +75,7 @@ func runUpgradeHeartbeat(t *testing.T, cmd *cobra.Command) heartbeatPlan {
 
 func TestHeartbeatUpgradeAutomaticallySchedulesInitialBinding(t *testing.T) {
 	t.Setenv("EIGENFLUX_SKIP_AGENT_SETUP", "1") // Binding fixtures must not install native background tasks.
-	for _, state := range []string{"missing", "upgrade", "watch-managed", "watch-owns-maintenance", "ready", "unavailable", "maintenance", "control", "baseline", "other-host", "plugin", "unsigned-rules"} {
+	for _, state := range []string{"missing", "notification-owner", "explicitly-unbound", "upgrade", "watch-managed", "watch-owns-maintenance", "ready", "unavailable", "maintenance", "control", "baseline", "other-host", "plugin", "unsigned-rules"} {
 		t.Run(state, func(t *testing.T) {
 			b, rules := upgradeHeartbeatFixture(t, state == "baseline")
 			cmd := &cobra.Command{}
@@ -100,7 +100,17 @@ func TestHeartbeatUpgradeAutomaticallySchedulesInitialBinding(t *testing.T) {
 			if err := dispatch.WriteJSON(path, b); err != nil {
 				t.Fatal(err)
 			}
-			if state == "missing" {
+			if state == "notification-owner" || state == "explicitly-unbound" {
+				owner, err := watchBindingIdentity()
+				if err != nil {
+					t.Fatal(err)
+				}
+				owner.DispatchDisabled = state == "explicitly-unbound"
+				if err := dispatch.WriteJSON(notificationWatchPath(b.Home, b.Server), owner); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if state == "missing" || state == "notification-owner" || state == "explicitly-unbound" {
 				if err := os.Remove(path); err != nil {
 					t.Fatal(err)
 				}
@@ -124,7 +134,7 @@ func TestHeartbeatUpgradeAutomaticallySchedulesInitialBinding(t *testing.T) {
 				return
 			}
 			plan := runUpgradeHeartbeat(t, cmd)
-			want := state == "missing" || state == "upgrade" || state == "watch-managed" || state == "watch-owns-maintenance"
+			want := state == "missing" || state == "notification-owner" || state == "upgrade" || state == "watch-managed" || state == "watch-owns-maintenance"
 			if slices.Contains(plan.ExecutionOrder, "main_session_bootstrap") != want {
 				t.Fatalf("automatic bootstrap=%v: %+v", want, plan)
 			}

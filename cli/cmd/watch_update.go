@@ -20,22 +20,35 @@ var errWatchCLIUpdated = errors.New("watch CLI updated: ready for adoption")
 // entry through its business writes, holds one admission.
 // Closing admission never cancels work already admitted.
 type watchHandoff struct {
-	mu      sync.Mutex
-	pending string
-	active  int
-	done    chan struct{}
-	closed  bool
+	acquireAdmission func() (func(), bool)
+	releaseAdmission func()
+	mu               sync.Mutex
+	pending          string
+	active           int
+	done             chan struct{}
+	closed           bool
 }
 
 func newWatchHandoff() *watchHandoff { return &watchHandoff{done: make(chan struct{})} }
-func (h *watchHandoff) begin() bool {
+func (h *watchHandoff) begin() bool  { return h.admit(false) }
+
+// A frame already delivered by the transport must be journaled even during
+// CLI adoption. It still participates in the cross-process unbind fence.
+func (h *watchHandoff) admit(intake bool) bool {
 	if h == nil {
 		return true
 	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	if h.pending != "" {
+	if h.pending != "" && !intake {
 		return false
+	}
+	if h.active == 0 && h.acquireAdmission != nil {
+		release, ok := h.acquireAdmission()
+		if !ok {
+			return false
+		}
+		h.releaseAdmission = release
 	}
 	h.active++
 	return true
@@ -47,6 +60,10 @@ func (h *watchHandoff) end() {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	h.active--
+	if h.active == 0 && h.releaseAdmission != nil {
+		h.releaseAdmission()
+		h.releaseAdmission = nil
+	}
 	h.ready()
 }
 func (h *watchHandoff) request(version string) {

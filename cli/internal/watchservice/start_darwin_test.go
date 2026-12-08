@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -472,6 +473,102 @@ func TestOpaqueForeignPinnedWrapperDoesNotBlock(t *testing.T) {
 			got, _ := os.ReadFile(wrapper)
 			if string(got) != source {
 				t.Fatal("foreign wrapper changed")
+			}
+		})
+	}
+}
+
+func TestUnbindTransitionsOnlyExactOwnedLaunchAgent(t *testing.T) {
+	for _, scenario := range []string{"dispatch", "absent", "disabled", "true", "foreign_pin", "foreign_loaded_path"} {
+		t.Run(scenario, func(t *testing.T) {
+			home := t.TempDir()
+			task := NotificationTask{CLI: filepath.Join(home, "eigenflux"), Home: home, Server: "eigenflux", Scope: strings.Repeat("a", 32), AgentID: "agent", PrincipalID: "owner", Dispatch: true}
+			if err := os.WriteFile(task.CLI, []byte("fixture"), 0700); err != nil {
+				t.Fatal(err)
+			}
+			label := "ai.eigenflux.watch." + task.Scope
+			file := filepath.Join(home, "Library", "LaunchAgents", label+".plist")
+			if scenario != "absent" {
+				installed := task
+				if scenario == "foreign_pin" {
+					installed.PrincipalID = "foreign"
+				}
+				if err := writeNotificationLaunchAgent(file, installed, label, home); err != nil {
+					t.Fatal(err)
+				}
+			}
+			loaded := true
+			var mutations []string
+			run := func(ctx context.Context, name string, args ...string) ([]byte, error) {
+				if name == "/usr/bin/plutil" {
+					if args[0] == "-replace" {
+						mutations = append(mutations, "replace")
+					}
+					return exec.CommandContext(ctx, name, args...).Output()
+				}
+				switch args[0] {
+				case "print-disabled":
+					state := "enabled"
+					if scenario == "disabled" || scenario == "true" {
+						state = scenario
+					}
+					return []byte(`"` + label + `" => ` + state), nil
+				case "print":
+					if strings.Count(args[1], "/") == 1 {
+						return nil, nil
+					}
+					if !loaded {
+						return nil, launchctlTestExit(113)
+					}
+					path := file
+					if scenario == "foreign_loaded_path" {
+						path = filepath.Join(home, "other.plist")
+					}
+					return []byte("\n\tpath = " + path + "\n\tstate = running\n\tpid = 24680\n"), nil
+				case "bootout", "bootstrap", "kickstart":
+					mutations = append(mutations, args[0])
+					loaded = args[0] != "bootout"
+				default:
+					t.Fatal(args)
+				}
+				return nil, nil
+			}
+			task.ExistingOnly, task.Dispatch, task.PrepareOnly = true, false, true
+			for _, step := range []bool{true, false} {
+				task.PrepareOnly = step
+				result, err := startNotificationLaunchAgent(context.Background(), task, home, os.Getuid(), run)
+				switch scenario {
+				case "foreign_pin", "foreign_loaded_path":
+					if err == nil || len(mutations) != 0 {
+						t.Fatalf("foreign service changed: %+v %v %v", result, err, mutations)
+					}
+				case "absent", "disabled", "true":
+					want := "not_managed"
+					if scenario != "absent" {
+						want = "skipped_disabled"
+					}
+					if err != nil || result.Status != want || len(mutations) != 0 {
+						t.Fatalf("%+v %v %v", result, err, mutations)
+					}
+				case "dispatch":
+					want := "process_started"
+					actions := "bootout,replace,bootstrap,kickstart"
+					if step {
+						want, actions = "task_stopped", "bootout"
+					}
+					if err != nil || result.Status != want || strings.Join(mutations, ",") != actions {
+						t.Fatalf("transition: %+v %v %v", result, err, mutations)
+					}
+					def, err := notificationLaunchAgent(context.Background(), file, home, os.Getuid(), task, run)
+					if err != nil || (def.watchArguments[6] == "--dispatch") != step {
+						t.Fatalf("incorrect watch arguments: %+v %v", def, err)
+					}
+				}
+			}
+			if scenario == "absent" {
+				if _, err := os.Stat(file); !os.IsNotExist(err) {
+					t.Fatalf("created an absent service: %v", err)
+				}
 			}
 		})
 	}
