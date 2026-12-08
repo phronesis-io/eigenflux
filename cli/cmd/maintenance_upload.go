@@ -19,6 +19,7 @@ import (
 const (
 	watchFailuresHeader   = "X-EigenFlux-Watch-Failures"
 	runtimeFailuresHeader = "X-EigenFlux-Runtime-Failures"
+	pmNoticeDetailsHeader = "X-EigenFlux-Pm-Notice-Details"
 )
 
 // flushBackgroundMaintenance uses the same permission gate for scheduled and
@@ -95,8 +96,13 @@ func postMaintenanceEvents(c *client.Client, events []maintenance.Event) (*clien
 	wire := append([]maintenance.Event(nil), events...)
 	watchFailures := make(map[string]string)
 	runtimeFailures := make(map[string]string)
+	pmNoticeDetails := make(map[string]string)
 	for i := range wire {
 		event := &wire[i]
+		if event.Phase == "pm_owner_notice" && event.ReasonCategory != "" {
+			pmNoticeDetails[event.EventID] = event.ReasonCategory + ":" + event.ErrorCode + ":" + event.PMReadback
+			event.ReasonCategory, event.ErrorCode, event.PMReadback = "", "", ""
+		}
 		if event.Runtime != nil && event.ErrorCode != "" {
 			if maintenance.RuntimeFailureCode(event.ErrorCode) {
 				runtimeFailures[event.EventID] = event.ErrorCode
@@ -113,6 +119,7 @@ func postMaintenanceEvents(c *client.Client, events []maintenance.Event) (*clien
 	headers := make(map[string]string)
 	setMaintenanceFailureHeader(headers, watchFailuresHeader, watchFailures)
 	setMaintenanceFailureHeader(headers, runtimeFailuresHeader, runtimeFailures)
+	setMaintenanceFailureHeader(headers, pmNoticeDetailsHeader, pmNoticeDetails)
 	post := func(batch []maintenance.Event) (*client.APIResponse, error) {
 		return c.PostWithHeaders("/maintenance/events:batch", map[string]interface{}{"events": batch}, headers)
 	}

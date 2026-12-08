@@ -231,3 +231,42 @@ func TestBackgroundMaintenanceOpensClientOnlyWhenReady(t *testing.T) {
 		t.Fatalf("retry backoff opened client %d times: %v", opens, err)
 	}
 }
+
+func TestPMOwnerNoticeDetailsKeepLegacyWireAndExistingNoticeID(t *testing.T) {
+	noticeID := maintenance.NewID()
+	pm := maintenance.NewEvent(noticeID, "watch", "auto", "pm_owner_notice", "unconfirmed")
+	pm.Source, pm.Platform = "codex", "darwin"
+	pm.ReasonCategory, pm.ErrorCode, pm.PMReadback = "readback", "timeout", "delivered"
+	if err := maintenance.Validate(pm); err != nil {
+		t.Fatal(err)
+	}
+	bad := pm
+	bad.ErrorCode = "arbitrary host error text"
+	if maintenance.Validate(bad) == nil {
+		t.Fatal("accepted raw error text")
+	}
+	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var batch struct{ Events []maintenance.Event }
+		if err := json.NewDecoder(r.Body).Decode(&batch); err != nil || len(batch.Events) != 1 {
+			t.Errorf("unexpected wire batch: %+v, %v", batch, err)
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		wire := batch.Events[0]
+		if wire.AttemptID != noticeID || wire.EventID != pm.EventID || wire.Result != "unconfirmed" ||
+			wire.ErrorCode != "" || wire.ReasonCategory != "" || wire.PMReadback != "" {
+			t.Errorf("changed the original receipt: %+v", wire)
+		}
+		var extras map[string]string
+		if err := json.Unmarshal([]byte(r.Header.Get(pmNoticeDetailsHeader)), &extras); err != nil ||
+			extras[pm.EventID] != "readback:timeout:delivered" {
+			t.Errorf("incorrect details header: %v, %v", extras, err)
+		}
+		_, _ = w.Write([]byte(`{"code":0}`))
+	}))
+	defer api.Close()
+	c := &client.Client{BaseURL: api.URL, HTTPClient: api.Client()}
+	if _, err := postMaintenanceEvents(c, []maintenance.Event{pm}); err != nil {
+		t.Fatal(err)
+	}
+}

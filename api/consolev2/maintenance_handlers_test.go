@@ -132,3 +132,28 @@ func TestPMOwnerNoticeTelemetryContract(t *testing.T) {
 		}
 	}
 }
+
+func TestPMOwnerNoticeEnrichesOnlyValidUnconfirmedReceipts(t *testing.T) {
+	event := validMaintenanceEvent()
+	event.Component, event.Phase, event.Source, event.Result = "watch", "pm_owner_notice", "codex", "unconfirmed"
+	properties := map[string]interface{}{"attempt_id": event.AttemptID, "result": event.Result}
+	addPMNoticeDetails(properties, event, "readback:timeout:delivered")
+	if properties["reason_category"] != "readback" || properties["error_code"] != "timeout" ||
+		properties["pm_notice_recheck"] != "delivered" || properties["attempt_id"] != event.AttemptID ||
+		properties["result"] != "unconfirmed" {
+		t.Fatalf("incorrect receipt properties: %+v", properties)
+	}
+	for _, detail := range []string{"", "readback:private message:delivered", "submit:timeout:delivered", "readback:timeout:invented"} {
+		rejected := map[string]interface{}{}
+		addPMNoticeDetails(rejected, event, detail)
+		if len(rejected) != 0 {
+			t.Errorf("accepted invalid details %q", detail)
+		}
+	}
+	event.Result = "submitted"
+	properties = map[string]interface{}{}
+	addPMNoticeDetails(properties, event, "readback:timeout:delivered")
+	if len(properties) != 0 {
+		t.Fatal("successful initial receipt was enriched")
+	}
+}

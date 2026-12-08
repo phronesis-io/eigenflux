@@ -52,6 +52,7 @@ type Event struct {
 	Source         string                `json:"source,omitempty"`
 	Platform       string                `json:"platform,omitempty"`
 	ReasonCategory string                `json:"reason_category,omitempty"`
+	PMReadback     string                `json:"pm_notice_recheck,omitempty"`
 }
 
 // CLIAdoption retains installation evidence across queue flushes and host-owned restarts.
@@ -101,6 +102,9 @@ func Validate(e Event) error {
 	if e.ListingBroadcast != nil {
 		return errors.New("listing broadcast metadata requires listing broadcast phase")
 	}
+	if e.PMReadback != "" && e.Phase != "pm_owner_notice" {
+		return errors.New("PM readback requires PM owner notice phase")
+	}
 	if e.Phase == "environment" || e.Phase == "cycle" || e.Phase == "lifecycle" {
 		return ValidateRuntime(e)
 	}
@@ -125,9 +129,16 @@ func Validate(e Event) error {
 	if e.Phase == "pm_owner_notice" {
 		main := e.Component == "watch" && e.Source == "codex" && contains([]string{"darwin", "windows", "linux"}, e.Platform) && contains([]string{"submitted", "unconfirmed"}, e.Result)
 		desktop := e.Component == "notifier" && contains([]string{"watch", "heartbeat"}, e.Source) && contains([]string{"darwin", "windows"}, e.Platform) && contains([]string{"submitted", "disabled", "failed"}, e.Result)
-		if (!main && !desktop) || e.Trigger != "auto" || !safeValue.MatchString(e.FromVersion) ||
+		hasDetails := e.ReasonCategory != "" || e.ErrorCode != "" || e.PMReadback != ""
+		detailsOK := !hasDetails || (main && e.Result == "unconfirmed" &&
+			contains([]string{"pre_submit", "submit", "readback"}, e.ReasonCategory) &&
+			e.ErrorCode != "" && (CommissionBridgeCode(e.ErrorCode) == e.ErrorCode ||
+			contains([]string{"invalid_receipt", "turn_failed", "empty_final"}, e.ErrorCode)) &&
+			(e.PMReadback == "" || e.ReasonCategory == "readback" &&
+				contains([]string{"delivered", "failed", "no_final", "inconclusive"}, e.PMReadback)))
+		if !detailsOK || (!main && !desktop) || e.Trigger != "auto" || !safeValue.MatchString(e.FromVersion) ||
 			e.Host != "" || e.Mode != "" || e.ToVersion != "" || e.RunningVersion != "" ||
-			e.ErrorCode != "" || e.DurationMS != 0 || e.ReasonCategory != "" {
+			e.DurationMS != 0 {
 			return errors.New("invalid PM owner notice observation")
 		}
 		return nil

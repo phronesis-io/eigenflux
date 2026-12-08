@@ -50,6 +50,41 @@ func (w *accountWatch) deliverPMOwnerDesktopNotice(ctx context.Context, b dispat
 	return w.emit("pm_owner_notice", map[string]string{"status": "desktop_queued", "notice_id": entry.ID})
 }
 
+func (w *accountWatch) flushPMDesktopFallback(ctx context.Context, b dispatch.Binding) error {
+	var noticeID string
+	pending, err := dispatch.HandoffPMDesktopFallback(ctx, b, func(entry dispatch.PMNoticeEntry) (bool, error) {
+		if w.desktop == nil {
+			return false, nil
+		}
+		if err := w.dispatchIdentityOK(); err != nil {
+			return false, err
+		}
+		message, err := pmOwnerDesktopMessage(w.server.Endpoint, w.scope, b.AgentID, entry.ID, []dispatch.PMNoticeEntry{entry})
+		if err != nil {
+			return false, err
+		}
+		if err := w.desktop.EnqueueHeld(message, b.Revision); err != nil {
+			return false, err
+		}
+		noticeID = entry.ID
+		return true, nil
+	})
+	if err != nil || w.desktop == nil {
+		return err
+	}
+	if err := w.dispatchIdentityOK(); err != nil {
+		return err
+	}
+	held := make(map[string]bool, len(pending))
+	for id := range pending {
+		held[pmOwnerDesktopID(w.scope, id)] = true
+	}
+	if err := w.desktop.ReleaseHandedOff(b.Revision, held); err != nil || noticeID == "" {
+		return err
+	}
+	return w.emit("pm_owner_notice", map[string]string{"status": "desktop_queued", "notice_id": noticeID})
+}
+
 func pmOwnerDesktopMessage(endpoint, scope, agentID, noticeID string, entries []dispatch.PMNoticeEntry) (desktopnotify.Message, error) {
 	conversations := make(map[string]struct{}, len(entries))
 	query := url.Values{"important": {"1"}, "agent_id": {agentID}}
@@ -78,8 +113,10 @@ func pmOwnerDesktopMessage(endpoint, scope, agentID, noticeID string, entries []
 	return desktopnotify.Message{ID: pmOwnerDesktopID(scope, noticeID), Title: title, Body: body, URL: target}, nil
 }
 
+const pmOwnerDesktopPrefix = "pm-owner:"
+
 func pmOwnerDesktopID(scope, noticeID string) string {
-	return "pm-owner:" + scope + ":" + noticeID
+	return pmOwnerDesktopPrefix + scope + ":" + noticeID
 }
 
 // One reminder per unresolved conversation/reason, using the oldest retained

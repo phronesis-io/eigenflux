@@ -8,6 +8,7 @@ import (
 )
 
 var errWindowsSettingUnavailable = errors.New("Windows notification status unavailable (code=setting_unavailable); the helper could not read the OS setting, not an authorization denial")
+var errWindowsSetupRequired = errors.New("desktop notifications need initial setup")
 var windowsHResult = regexp.MustCompile(`^0x[0-9A-Fa-f]{8}$`)
 
 // Only fixed helper stages and numeric HRESULTs may enter diagnostics. Never
@@ -18,7 +19,7 @@ func windowsHelperResult(output []byte, runErr error) error {
 	case "permission_denied":
 		return ErrPermission
 	case "setup_required":
-		return errors.New("desktop notifications need initial setup")
+		return errWindowsSetupRequired
 	case "setting_unavailable":
 		return errWindowsSettingUnavailable
 	case "registered":

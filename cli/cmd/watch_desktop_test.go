@@ -225,12 +225,16 @@ func TestDesktopLocalBlockerRecoveredOnce(t *testing.T) {
 
 type fakeDesktopProvider struct {
 	setup func() error
+	show  func() error
 	calls int
 }
 
 func (f *fakeDesktopProvider) Setup(context.Context) error { return f.setup() }
 func (f *fakeDesktopProvider) Show(context.Context, desktopnotify.Message) error {
 	f.calls++
+	if f.show != nil {
+		return f.show()
+	}
 	return nil
 }
 func TestDesktopRechecksIdentityAfterPermissionWait(t *testing.T) {
@@ -386,5 +390,50 @@ func TestReviewNoticeIncludesScoreAndUsesEnglishFallback(t *testing.T) {
 		if lang != "zh" && !strings.Contains(message.Title, "New review") {
 			t.Fatal(message)
 		}
+	}
+}
+
+func TestDesktopFallbackRetriesOnlyConfirmedOSRejection(t *testing.T) {
+	for _, tt := range []struct {
+		name  string
+		err   error
+		retry bool
+	}{
+		{"missing OS receipt", context.DeadlineExceeded, false},
+		{"OS permission denied", desktopnotify.ErrPermission, true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			w := newDispatchWatchFixture(t, "").watch
+			path := filepath.Join(t.TempDir(), "desktop.json")
+			q, err := desktopqueue.Open(path, w.scope)
+			if err != nil {
+				t.Fatal(err)
+			}
+			w.desktop = q
+			message, err := pmOwnerDesktopMessage(w.server.Endpoint, w.scope, w.identity.AgentID, "test-notice", nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := q.Enqueue(message); err != nil {
+				t.Fatal(err)
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+			defer cancel()
+			provider := &fakeDesktopProvider{setup: func() error { return nil }, show: func() error {
+				cancel()
+				return tt.err
+			}}
+			w.desktopProvider = provider
+			if err := w.desktopLoop(ctx); !errors.Is(err, context.Canceled) {
+				t.Fatalf("unexpected loop result: %v", err)
+			}
+			q, err = desktopqueue.Open(path, w.scope)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, ok := q.Next(time.Now().Add(time.Hour)); ok != tt.retry || provider.calls != 1 {
+				t.Fatalf("calls=%d retry=%v, want one call and retry=%v", provider.calls, ok, tt.retry)
+			}
+		})
 	}
 }

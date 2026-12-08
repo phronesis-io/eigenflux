@@ -58,6 +58,9 @@ func (w *accountWatch) deliverCodexPMOwnerNotice(ctx context.Context) error {
 	if b.MainSessionID == "" && w.desktop == nil {
 		return nil
 	}
+	if err := w.flushPMDesktopFallback(ctx, b); err != nil {
+		return err
+	}
 	entry, found, err := dispatch.NextPMNotice(ctx, b, time.Now())
 	if err != nil || !found {
 		return err
@@ -100,10 +103,9 @@ func (w *accountWatch) deliverCodexPMOwnerNotice(ctx context.Context) error {
 	if errors.Is(err, dispatch.ErrMainSessionUnavailable) {
 		return w.deliverPMOwnerDesktopNotice(ctx, b, entry)
 	}
-	if dispatch.MainNoticeCanRetry(err) {
-		// The submission was rejected before any write. Restore the item even if
-		// watch is shutting down, without reopening a cancelled host invocation.
-		return dispatch.RetryCodexPMNotice(context.WithoutCancel(ctx), b, entry, errors.Is(err, dispatch.ErrMainNoticeBusy), time.Now(), claimed)
+	if errors.Is(err, dispatch.ErrMainNoticeBusy) {
+		// A busy main conversation defers before the first submission attempt.
+		return dispatch.RetryCodexPMNotice(context.WithoutCancel(ctx), b, entry, true, time.Now(), claimed)
 	}
 	status := "unconfirmed"
 	if err == nil && result.SessionID == b.MainSessionID && result.RunID != "" && result.Text != "" {
@@ -111,8 +113,34 @@ func (w *accountWatch) deliverCodexPMOwnerNotice(ctx context.Context) error {
 	}
 	event := maintenance.NewEvent(entry.ID, "watch", "auto", "pm_owner_notice", status)
 	event.Source, event.Platform, event.FromVersion = "codex", runtime.GOOS, version
+	log := map[string]string{"status": status, "notice_id": entry.ID}
+	if status == "unconfirmed" {
+		cancel()
+		event.ReasonCategory, event.ErrorCode = dispatch.CodexPMNoticeFailure(err, claimed)
+		event.PMReadback = w.recheckPMMainNotice(ctx, b, err)
+		log["reason_category"], log["error_code"] = event.ReasonCategory, event.ErrorCode
+		if event.PMReadback != "" {
+			log["pm_notice_recheck"] = event.PMReadback
+		}
+	}
+	confirmedMiss := event.ReasonCategory == "pre_submit" || errors.Is(err, dispatch.ErrMainNoticeNotSubmitted) ||
+		claimed && (event.PMReadback == "failed" || event.PMReadback == "no_final")
+	if confirmedMiss {
+		if err := w.dispatchIdentityOK(); err != nil {
+			return err
+		}
+		if err := dispatch.StagePMDesktopFallback(context.WithoutCancel(ctx), b, entry); err != nil {
+			return err
+		}
+	}
 	if err := maintenance.Record(w.maintenanceScope(), event); err != nil {
 		w.emitWatchNotificationTelemetryFailure()
 	}
-	return w.emit("pm_owner_notice", map[string]string{"status": status, "notice_id": entry.ID})
+	if err := w.emit("pm_owner_notice", log); err != nil {
+		return err
+	}
+	if confirmedMiss {
+		return w.flushPMDesktopFallback(ctx, b)
+	}
+	return nil
 }

@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strconv"
+	"strings"
 	"time"
 
 	"cli.eigenflux.ai/internal/desktopnotify"
@@ -224,8 +225,17 @@ func (w *accountWatch) desktopLoop(ctx context.Context) error {
 					return identityErr
 				}
 				stage := "prepare_failed"
+				pmFallback := strings.HasPrefix(entry.Message.ID, pmOwnerDesktopPrefix)
+				uncertain := false
 				if err == nil {
+					if pmFallback {
+						if err := w.desktop.BeginFallbackSubmission(entry.Message.ID); err != nil {
+							cancel()
+							return errors.Join(errWatchDispatchJournal, err)
+						}
+					}
 					err = w.desktopProvider.Show(call, message)
+					uncertain = pmFallback && err != nil && !desktopnotify.DefinitelyNotSubmitted(err)
 					stage = "os_submitted"
 					if err != nil {
 						stage = "os_failed"
@@ -236,12 +246,15 @@ func (w *accountWatch) desktopLoop(ctx context.Context) error {
 					return err
 				}
 				w.recordWatchNotification(entry, stage, err)
-				if saveErr := w.desktop.Complete(entry.Message.ID, err == nil, time.Now()); saveErr != nil {
-					return errors.Join(errWatchDispatchJournal, saveErr)
-				}
-				status := "submitted"
-				if err != nil {
-					status = "retry_pending"
+				status := "submission_unknown"
+				if !uncertain {
+					if saveErr := w.desktop.Complete(entry.Message.ID, err == nil, time.Now()); saveErr != nil {
+						return errors.Join(errWatchDispatchJournal, saveErr)
+					}
+					status = "submitted"
+					if err != nil {
+						status = "retry_pending"
+					}
 				}
 				data := map[string]string{"notification_id": entry.Message.ID, "status": status}
 				if errors.Is(err, errDesktopServiceName) {

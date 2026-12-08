@@ -549,8 +549,8 @@ The notification opens the Console important-message view and excludes private m
 desktop queue persists the notification before Watch acknowledges the PM spool.
 A correlated owner-discovery failure without a handler also uses that route.
 Busy targets defer. Codex checkpoints a PM notice immediately before the IPC
-write. A failure with zero bytes written leaves the notice available for a
-delayed retry. An uncertain submission never replays. Commission notices retain
+write. A failure with zero bytes written can use the same desktop route.
+An uncertain submission never replays. Commission notices retain
 their own route and queue.
 
 Full non-Codex heartbeats with a matching PM Watch binding omit inbox intake.
@@ -569,7 +569,19 @@ consumes summaries.
 
 The existing account-scoped maintenance queue reports Codex main submission
 confirmation and desktop OS submission results for Watch and heartbeat.
-These events carry no message content or notification URL.
+Unconfirmed Codex notices include the failure stage and a fixed reason code.
+If the owner acknowledged a specific turn, Watch waits briefly and reads back
+that same turn once, even if a newer turn appears. A terminal error before
+the write or an exact terminal turn with a complete item list and no visible
+reply can queue a desktop notification with the same notice ID. Missing
+receipts, incomplete item lists and partial replies are inconclusive. A
+separate desktop-only spool retains confirmed misses across enqueue failures
+and restarts. A queued fallback becomes runnable only after its source record
+is cleared durably. The desktop queue checkpoints before calling the OS,
+retries only proven rejections, and leaves uncertain submissions silent. A correlated
+failed turn acknowledgement with a new run ID still goes through readback.
+The recheck and fallback never start or replay a turn. These events carry
+no message content, notification URL, thread ID or turn ID.
 
 Watch writes each upload to a separate local file before completing the PM
 decision. An interrupted decision can replay both local writes using the same

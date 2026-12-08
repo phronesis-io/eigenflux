@@ -309,6 +309,7 @@ func (s *Service) persistMaintenanceBatch(ctx context.Context, c *app.RequestCon
 	}
 	watchFailures := parseMaintenanceFailureMetadata(string(c.Request.Header.Peek(watchFailuresHeader)))
 	runtimeFailures := parseMaintenanceFailureMetadata(string(c.Request.Header.Peek(runtimeFailuresHeader)))
+	pmNoticeDetails := parseMaintenanceFailureMetadata(string(c.Request.Header.Peek(pmNoticeDetailsHeader)))
 	rows := make([]telemetryEventRequest, 0, len(req.Events))
 	for _, event := range req.Events {
 		if (event.Phase == listingBroadcastPhase) != (route == listingBroadcastBatch) {
@@ -329,6 +330,7 @@ func (s *Service) persistMaintenanceBatch(ctx context.Context, c *app.RequestCon
 		_ = json.Unmarshal(raw, &properties)
 		delete(properties, "event_id")
 		delete(properties, "event_at")
+		addPMNoticeDetails(properties, event, pmNoticeDetails[event.EventID])
 		// Regular maintenance is account-scoped. Feedback events are attempt-scoped
 		// and use a separate namespace from both regular and browser telemetry.
 		prefix := "maintenance:"

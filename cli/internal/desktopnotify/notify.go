@@ -20,6 +20,23 @@ var (
 	ErrPendingFirstNotification = errors.New("Windows sender registered; OS notification setting is unknown until the first notification")
 )
 
+// DefinitelyNotSubmitted reports explicit failures before the OS show call.
+func DefinitelyNotSubmitted(err error) bool {
+	if errors.Is(err, ErrPermission) || errors.Is(err, ErrPermissionRequired) ||
+		errors.Is(err, ErrHelperMissing) || errors.Is(err, ErrUnsupported) ||
+		errors.Is(err, errWindowsSettingUnavailable) || errors.Is(err, errWindowsSetupRequired) {
+		return true
+	}
+	var helper *WindowsHelperError
+	if errors.As(err, &helper) {
+		switch helper.Stage {
+		case "registration", "winrt_load", "notifier_create", "setting_read", "toast_xml", "toast_create":
+			return true
+		}
+	}
+	return false
+}
+
 type Message struct {
 	ID    string `json:"id"`
 	Title string `json:"title"`

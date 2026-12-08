@@ -352,3 +352,69 @@ func RetryCodexPMNotice(ctx context.Context, b Binding, entry PMNoticeEntry, bus
 		return true, nil
 	})
 }
+
+// Keep confirmed desktop work separate from the original PM spool. An
+// older CLI can still read its own spool format.
+type pmDesktopFallbackEntry struct {
+	ID           string `json:"id"`
+	Conversation string `json:"conversation"`
+}
+
+type pmDesktopFallbackState struct {
+	Pending []pmDesktopFallbackEntry `json:"pending"`
+}
+
+func withPMDesktopFallback(ctx context.Context, b Binding, change func(*pmDesktopFallbackState) (bool, error)) error {
+	return withPMNoticeFile(ctx, b, "pm-desktop-fallback-"+journalID(b.Scope, b.Revision)+".json", change)
+}
+
+func StagePMDesktopFallback(ctx context.Context, b Binding, entry PMNoticeEntry) error {
+	return withPMDesktopFallback(ctx, b, func(state *pmDesktopFallbackState) (bool, error) {
+		if slices.ContainsFunc(state.Pending, func(p pmDesktopFallbackEntry) bool { return p.ID == entry.ID }) {
+			return false, nil
+		}
+		if len(state.Pending) >= pmNoticeLimit {
+			return false, errors.New("pm_desktop_fallback_queue_full")
+		}
+		state.Pending = append(state.Pending, pmDesktopFallbackEntry{ID: entry.ID, Conversation: entry.Conversation})
+		return true, nil
+	})
+}
+
+func HandoffPMDesktopFallback(ctx context.Context, b Binding, enqueue func(PMNoticeEntry) (bool, error)) (map[string]bool, error) {
+	var desktopIDs map[string]bool
+	err := withPMDesktopFallback(ctx, b, func(state *pmDesktopFallbackState) (bool, error) {
+		if len(state.Pending) == 0 {
+			return false, nil
+		}
+		desktopIDs = make(map[string]bool, len(state.Pending))
+		for _, entry := range state.Pending {
+			desktopIDs[entry.ID] = true
+		}
+		if err := withPMNotices(ctx, b, func(pm *pmNoticeState) (bool, error) {
+			before := len(pm.Pending)
+			pm.Pending = slices.DeleteFunc(pm.Pending, func(entry PMNoticeEntry) bool {
+				if !desktopIDs[entry.ID] {
+					return false
+				}
+				recordPMNotices(pm, []PMNoticeEntry{entry})
+				return true
+			})
+			return len(pm.Pending) != before, nil
+		}); err != nil {
+			return false, err
+		}
+		entry := state.Pending[0]
+		done, err := enqueue(PMNoticeEntry{ID: entry.ID, Conversation: entry.Conversation})
+		if err != nil || !done {
+			return false, err
+		}
+		state.Pending = slices.Delete(state.Pending, 0, 1)
+		delete(desktopIDs, entry.ID)
+		return true, nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return desktopIDs, nil
+}

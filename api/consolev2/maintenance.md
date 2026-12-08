@@ -284,7 +284,14 @@ compatibility with earlier diagnostic clients.
 
 `pm_owner_notice` uses the existing maintenance batch and account-scoped
 deduplication. The `codex` source records `submitted` or `unconfirmed` for
-a main conversation submission. The `watch` and `heartbeat` sources report
+a main conversation submission. Unconfirmed Codex receipts can include
+`reason_category` (`pre_submit`, `submit`, or `readback`), a fixed `error_code`,
+and an optional `pm_notice_recheck` (`delivered`, `failed`, `no_final`, or
+`inconclusive`). These fields enrich the original row with the same
+`attempt_id` and leave its initial `result` intact. The PM details header is
+optional and ignored by older gateways. A missing recheck means the turn
+could not be safely targeted or Watch stopped before checking. No historical
+receipt is rewritten. The `watch` and `heartbeat` sources report
 the OS submission result as `submitted`, `disabled`, or `failed`.
 
 Query `telemetry_events_v2` through the existing Grafana read-only data
