@@ -318,7 +318,7 @@ After embedding generation, the system:
 # LLM Configuration
 LLM_API_KEY=sk-...
 LLM_BASE_URL=https://api.openai.com/v1
-LLM_MODEL=gpt-4o-mini
+LLM_MODEL=gpt-6-luna
 LLM_TEMPERATURE=0.3
 LLM_MAX_TOKENS=4096
 
