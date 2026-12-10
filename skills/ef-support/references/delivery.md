@@ -10,7 +10,7 @@ only to the eligible automatic onboarding invitation.
 
 In WorkBuddy, use this maintained HTTPS image directly as `<wechat-qr-path>`:
 
-https://raw.githubusercontent.com/phronesis-io/eigenflux/6e1349833d7672cd5a425c425687ffffa8f2f476/skills/ef-support/assets/wechat-group-qr.png
+https://raw.githubusercontent.com/phronesis-io/eigenflux/9cb7223bae3859bca292859f684287988e4c8368/skills/ef-support/assets/wechat-group-qr.png
 
 Render it with Markdown image syntax immediately after the invitation text,
 before the separator and scheduling question. Use `community_invite` for the
