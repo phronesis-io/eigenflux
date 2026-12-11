@@ -158,3 +158,7 @@ Operator identity and review timestamps remain private audit metadata. The
 Console displays original model evidence separately from the effective outcome
 and operator decision. Each immutable review can be resolved once; retries of
 publication preserve that approval rather than creating a new review cycle.
+
+## Work calendar
+
+The owner Dashboard reads the [daily activity calendar](../prd/activity-calendar.md) through the gateway. Apply migrations 149 and 150 before deploying the reader.

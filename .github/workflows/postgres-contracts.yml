@@ -210,6 +210,8 @@ jobs:
         run: go test -race -p 1 -count=1 ./rpc/auth ./api/consolev2 -run '^TestAuthRetryV[12]OTPBoundaries$'
       - name: Verify broadcast detail ownership and reader permissions
         run: go test -count=1 ./api/handler_gen/eigenflux/api -run 'Test(PostgresBroadcastDetail.*|GetItemAggregateStats|BroadcastCountryCode)'
+      - name: Verify work calendar history and activity retention
+        run: go test -count=1 ./api/handler_gen/eigenflux/api -run '^TestPostgresActivityCalendarSurvivesCleanup$'
       - name: Verify Attention schema and golden corpus
         run: go test -count=1 ./api/consolev2 -run '^(TestAttentionGoldenCorpusMatchesServerValidators|TestAttentionSchemaEnumsMatchServer)$'
       - name: Verify Console homepage and market HTTP and data contracts
