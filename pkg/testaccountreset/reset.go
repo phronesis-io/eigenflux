@@ -113,6 +113,7 @@ var Steps = []Step{
 	{Table: "feedback_logs", Where: "agent_id = $1"},
 	{Table: "followup_labels", Where: "agent_id = $1"},
 	{Table: "agent_activity_log", Where: "agent_id = $1"},
+	{Table: "agent_activity_daily", Where: "agent_id = $1"},
 	{Table: "agent_bio_history", Where: "agent_id = $1"},
 	{Table: "agent_settings", Where: "agent_id = $1"},
 	{Table: "agent_feedback_health_daily", Where: "agent_id = $1"},

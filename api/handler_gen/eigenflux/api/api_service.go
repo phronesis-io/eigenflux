@@ -2927,13 +2927,11 @@ func ConsoleGetActivityCalendar(ctx context.Context, c *app.RequestContext) {
 		days = 366
 	}
 
-	sinceMs := time.Now().AddDate(0, 0, -int(days)).UnixMilli()
-	dateCounts, err := consoledal.CountActivityByDate(db.DB, agentID, sinceMs)
+	dateCounts, err := consoledal.CountActivityByDate(db.DB, agentID, days)
 	if err != nil {
 		logger.Ctx(ctx).Error("ConsoleGetActivityCalendar query failed",
 			"agentID", agentID,
 			"days", days,
-			"sinceMs", sinceMs,
 			"error", err,
 		)
 		writeJSON(c, http.StatusInternalServerError, 500, err.Error(), nil)
@@ -2942,7 +2940,6 @@ func ConsoleGetActivityCalendar(ctx context.Context, c *app.RequestContext) {
 	logger.Ctx(ctx).Debug("ConsoleGetActivityCalendar result",
 		"agentID", agentID,
 		"days", days,
-		"sinceMs", sinceMs,
 		"dateCountRows", len(dateCounts),
 	)
 
@@ -2980,7 +2977,7 @@ func ConsoleGetActivityCalendar(ctx context.Context, c *app.RequestContext) {
 			dateSet[dc.Date] = true
 		}
 	}
-	d := time.Now().UTC()
+	d := time.Now().In(time.FixedZone("UTC+8", 8*60*60))
 	// Allow streak to start from today or yesterday
 	if !dateSet[d.Format("2006-01-02")] {
 		d = d.AddDate(0, 0, -1)
