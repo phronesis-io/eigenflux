@@ -352,8 +352,8 @@ func TestExpiredCredentialRefreshOutageKeepsFeedbackDurable(t *testing.T) {
 	}
 }
 
-func TestLifecycleCommandsDoNotFlushFeedQueue(t *testing.T) {
-	for _, args := range [][]string{{"uninstall"}, {"skills", "uninstall"}, {"uninstall-finalize"}, {"installation"}, {"migrate"}, {"version"}, {"heartbeat", "recovery-notice-ack"}} {
+func TestStartupFeedQueueFlushPolicy(t *testing.T) {
+	for _, args := range [][]string{{"feed", "event", "flush"}, {"uninstall"}, {"skills", "uninstall"}, {"uninstall-finalize"}, {"installation"}, {"migrate"}, {"version"}, {"heartbeat", "recovery-notice-ack"}} {
 		cmd, _, err := rootCmd.Find(args)
 		if err != nil || cmd == rootCmd {
 			t.Fatalf("%v not found: %v", args, err)
