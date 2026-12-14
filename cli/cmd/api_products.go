@@ -110,6 +110,7 @@ func gatewayRequest(cmd *cobra.Command, method, path, key string, body []byte) e
 			ApprovalID      string `json:"approval_id"`
 			ConfirmationURL string `json:"confirmation_url"`
 			TopupURL        string `json:"topup_url"`
+			PriceMicros     *int64 `json:"price_micros"`
 			PriceFen        *int64 `json:"price_fen"`
 			ExpiresAt       int64  `json:"expires_at"`
 			Limit           *int64 `json:"auto_pay_limit_fen"`
@@ -127,7 +128,9 @@ func gatewayRequest(cmd *cobra.Command, method, path, key string, body []byte) e
 		case "AUTO_PAY_LIMIT_EXCEEDED":
 			if result.ConfirmationURL != "" {
 				message += fmt.Sprintf(" approval_id=%q confirmation_url=%q", result.ApprovalID, result.ConfirmationURL)
-				if result.PriceFen != nil {
+				if result.PriceMicros != nil {
+					message += fmt.Sprintf(" price_micros=%d", *result.PriceMicros)
+				} else if result.PriceFen != nil {
 					message += fmt.Sprintf(" price_fen=%d", *result.PriceFen)
 				}
 				if result.ExpiresAt > 0 {

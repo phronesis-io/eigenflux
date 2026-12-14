@@ -136,6 +136,14 @@ expected Agent ID. Responses remain private and no-store.
 
 ### API products and stored value
 
+API product prices and approvals expose integer `price_micros` (1 CNY =
+1,000,000 micros). Calls and pending usage expose `charged_micros`, and
+stored value exposes `balance_micros`. Prefer these fields over legacy fen.
+Catalogue filters include inclusive `min_price_micros` and `max_price_micros`.
+Legacy per-call fen amounts round up for compatibility. Available whole fen
+round down. Hourly journals post whole fen and carry the remainder forward.
+
+
 The Commission gateway serves `GET /v1/products` (public catalogue), `POST /v1/call/:product_id` (signed JSON, required idempotency key) and `GET /v1/calls/:call_id` (signed, owner and read scope required). The gateway calls Auth RPC `ResolveGatewayPrincipal` with the Ed25519 fingerprint. Auth returns an active Agent identity, 403 for an ineligible identity, or 404 so the gateway can look up an external key. Errors carry `error_code`. A spending-limit response includes `auto_pay_limit_fen` and `console_url`. Throttling responses include `Retry-After`.
 
 The wallet is served by the Dashboard at `/dashboard/earnings`. The legacy `GET /api/v2/console/wallet` redirects there. The order payment confirmation page at `GET /api/v2/console/wallet/pay/:order_id` requires a Console session and redirects signed-out visitors to `/dashboard/login`. The following routes share the prefix `/api/v2/console/bff/`. Writes require the active browser session, same origin, CSRF and an idempotency key.

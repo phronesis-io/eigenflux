@@ -108,13 +108,13 @@ func TestSingleCallRecoveryKeepsInputAndKeyAcrossOwnerApproval(t *testing.T) {
 			io.WriteString(w, `{"error_code":"INSUFFICIENT_BALANCE","topup_url":"https://console.example/dashboard/earnings/topup"}`)
 		case 2:
 			w.WriteHeader(403)
-			io.WriteString(w, `{"error_code":"AUTO_PAY_LIMIT_EXCEEDED","approval_id":"9007199254740993","confirmation_url":"https://console.example/dashboard/api-approvals/9007199254740993","price_fen":77,"expires_at":2000}`)
+			io.WriteString(w, `{"error_code":"AUTO_PAY_LIMIT_EXCEEDED","approval_id":"9007199254740993","confirmation_url":"https://console.example/dashboard/api-approvals/9007199254740993","price_fen":77,"price_micros":765432,"expires_at":2000}`)
 		default:
 			io.WriteString(w, `{"result":"ok"}`)
 		}
 	}))
 	defer srv.Close()
-	for i, fields := range [][]string{{"topup_url=", "/dashboard/earnings/topup", "exact stdin bytes"}, {"confirmation_url=", "approval_id=", "price_fen=77", "expires_at=2000", "exact stdin bytes", "fresh nonce"}, nil} {
+	for i, fields := range [][]string{{"topup_url=", "/dashboard/earnings/topup", "exact stdin bytes"}, {"confirmation_url=", "approval_id=", "price_micros=765432", "expires_at=2000", "exact stdin bytes", "fresh nonce"}, nil} {
 		cmd := newAPIProductsCmd()
 		cmd.SetArgs([]string{"call", "1", "--gateway", srv.URL, "--idempotency-key", "logical-call"})
 		cmd.SetIn(strings.NewReader(input))
