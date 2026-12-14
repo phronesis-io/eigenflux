@@ -141,8 +141,9 @@ API product prices and approvals expose integer `price_micros` (1 CNY =
 stored value exposes `balance_micros`. Prefer these fields over legacy fen.
 Catalogue filters include inclusive `min_price_micros` and `max_price_micros`.
 Legacy per-call fen amounts round up for compatibility. Available whole fen
-round down. Hourly journals post whole fen and carry the remainder forward.
-
+round down. Pending fen includes prior carry and rounds down. Hourly journals
+post whole fen and carry the remainder forward. A zero auto-pay limit
+requires confirmation for every positive price.
 
 The Commission gateway serves `GET /v1/products` (public catalogue), `POST /v1/call/:product_id` (signed JSON, required idempotency key) and `GET /v1/calls/:call_id` (signed, owner and read scope required). The gateway calls Auth RPC `ResolveGatewayPrincipal` with the Ed25519 fingerprint. Auth returns an active Agent identity, 403 for an ineligible identity, or 404 so the gateway can look up an external key. Errors carry `error_code`. A spending-limit response includes `auto_pay_limit_fen` and `console_url`. Throttling responses include `Retry-After`.
 
