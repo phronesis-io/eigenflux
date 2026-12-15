@@ -91,6 +91,12 @@ func main() {
 		defer integrationListener.Close()
 	}
 	middleware.SetBlockedAgentEmails(cfg.BlockedAgentEmails)
+	apihandler.SetBroadcastDailyPublishLimitConfig(
+		cfg.UGCDailyPublishLimitEnabled,
+		cfg.UGCDailyPublishLimit,
+		cfg.UGCDailyPublishLimitTZ,
+		cfg.PGCEmailSuffixes,
+	)
 	logFlush := logger.Init("api-gateway", cfg.EffectiveLokiURL(), cfg.LogLevel)
 	defer logFlush()
 

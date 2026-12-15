@@ -720,6 +720,10 @@ func Publish(ctx context.Context, c *app.RequestContext) {
 	if !ok {
 		return
 	}
+	if rej := consumeBroadcastDailyPublishQuota(ctx, agentID); rej != nil {
+		writeBroadcastDailyLimit(c, rej)
+		return
+	}
 	origin := publishOriginFromBody(c.Request.Body())
 	logger.Ctx(ctx).Info("Publish", "agentID", agentID, "origin", origin)
 

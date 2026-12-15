@@ -72,6 +72,9 @@ type Config struct {
 	NotificationRPCPort         int
 	UGCSlopEnabled              bool   // opt-in V0.2.1 processing and explicit distribution gate
 	UGCSlopModel                string // empty uses the main extraction model
+	UGCDailyPublishLimitEnabled bool   // opt-in per-agent daily UGC broadcast publish cap
+	UGCDailyPublishLimit        int    // max UGC broadcast submissions per server calendar day (default 12)
+	UGCDailyPublishLimitTZ      string // IANA timezone for server-unified 00:00 reset (default Asia/Shanghai)
 	LLMSummaryFidelity          bool   // opt-in relationship/attribution grounding for PGC extraction only
 	UGCPublisherSummary         bool   // enable publisher-owned summaries for newly accepted UGC
 	PGCPublisherSummary         bool   // PGC accounts' notes.summary replaces the server-written summary and its audit
@@ -305,6 +308,9 @@ func Load() *Config {
 		NotificationRPCPort:         getEnvInt("NOTIFICATION_RPC_PORT", 8887),
 		UGCSlopEnabled:              getEnvBool("UGC_SLOP_ENABLED", false),
 		UGCSlopModel:                getEnv("UGC_SLOP_MODEL", ""),
+		UGCDailyPublishLimitEnabled: getEnvBool("UGC_DAILY_PUBLISH_LIMIT_ENABLED", false),
+		UGCDailyPublishLimit:        getEnvInt("UGC_DAILY_PUBLISH_LIMIT", 12),
+		UGCDailyPublishLimitTZ:      getEnv("UGC_DAILY_PUBLISH_LIMIT_TZ", "Asia/Shanghai"),
 		LLMSummaryFidelity:          getEnvBool("LLM_SUMMARY_FIDELITY", false),
 		UGCPublisherSummary:         getEnvBool("UGC_PUBLISHER_SUMMARY", false),
 		PGCPublisherSummary:         getEnvBool("PGC_PUBLISHER_SUMMARY", false),
