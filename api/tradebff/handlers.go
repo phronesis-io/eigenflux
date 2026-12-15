@@ -109,9 +109,15 @@ func (s *Service) proxy(ctx context.Context, c *app.RequestContext, scope, opera
 			return
 		}
 		var upstream *UpstreamError
-		if strings.HasPrefix(operation, "wallet.api_approval.") && errors.As(err, &upstream) && upstream.Status == http.StatusGone {
-			replyError(c, http.StatusGone, "APPROVAL_EXPIRED", "本次调用的支付确认已过期")
-			return
+		if strings.HasPrefix(operation, "wallet.api_approval.") && errors.As(err, &upstream) {
+			switch upstream.Status {
+			case http.StatusGone:
+				replyError(c, http.StatusGone, "APPROVAL_EXPIRED", "本次支付确认已过期")
+				return
+			case http.StatusPaymentRequired:
+				replyError(c, http.StatusPaymentRequired, "INSUFFICIENT_BALANCE", "钱包可用余额不足")
+				return
+			}
 		}
 		status := upstreamStatus(err)
 		replyError(c, status, "COMMISSION_REQUEST_FAILED", http.StatusText(status))

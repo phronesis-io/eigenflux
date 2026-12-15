@@ -19,25 +19,33 @@ func TestAPIProductCallSignsExactBodyAndIdempotencyKey(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	wantPath := "/v1/call/3"
 	called := false
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		called = true
 		b, _ := io.ReadAll(r.Body)
 		ts, n := r.Header.Get("EF-Timestamp"), r.Header.Get("EF-Nonce")
 		sig, err := base64.RawURLEncoding.DecodeString(r.Header.Get("EF-Signature"))
-		data, _ := gatewaysign.Canonical("POST", r.Host, "/v1/call/3", "", ts, n, "attempt", b)
-		if err != nil || !ed25519.Verify(pub, data, sig) || r.Header.Get("Authorization") != "" || r.Header.Get("EF-Key") != auth.IdentityFingerprint(pub) || string(b) != "{}" {
+		data, _ := gatewaysign.Canonical("POST", r.Host, wantPath, "", ts, n, "attempt", b)
+		if r.URL.Path != wantPath || err != nil || !ed25519.Verify(pub, data, sig) || r.Header.Get("Authorization") != "" || r.Header.Get("EF-Key") != auth.IdentityFingerprint(pub) || string(b) != "{}" {
 			t.Error("incorrect signed request")
 		}
 		io.WriteString(w, "{}")
 	}))
 	defer srv.Close()
-	cmd := newAPIProductsCmd()
-	cmd.SetArgs([]string{"call", "3", "--gateway", srv.URL, "--idempotency-key", "attempt"})
-	cmd.SetIn(strings.NewReader("{}"))
-	cmd.SetOut(io.Discard)
-	if err := cmd.ExecuteContext(context.Background()); err != nil || !called {
-		t.Fatalf("call=%t err=%v", called, err)
+	for path, args := range map[string][]string{
+		"/v1/call/3":              {"call", "3"},
+		"/v1/workflows":           {"workflow"},
+		"/v1/workflows/45/call/3": {"call", "3", "--workflow-id", "45"},
+	} {
+		wantPath, called = path, false
+		cmd := newAPIProductsCmd()
+		cmd.SetArgs(append(args, "--gateway", srv.URL, "--idempotency-key", "attempt"))
+		cmd.SetIn(strings.NewReader("{}"))
+		cmd.SetOut(io.Discard)
+		if err := cmd.ExecuteContext(context.Background()); err != nil || !called {
+			t.Fatalf("call=%t err=%v", called, err)
+		}
 	}
 }
 
