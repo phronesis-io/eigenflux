@@ -56,8 +56,8 @@ func SaveSlopEvaluation(db *gorm.DB, candidate *ItemSlopEvaluation) (*ItemSlopEv
 			return fmt.Errorf("slop checkpoint identity mismatch")
 		}
 		if saved.Blocked {
-			// Keep the existing public rejection category; detailed reasons are internal.
-			update := tx.Model(&ProcessedItem{}).Where("item_id = ? AND status NOT IN ?", candidate.ItemID, []int16{StatusDeleted, StatusCompleted}).Updates(map[string]any{"status": StatusDiscarded, "distribution_skip_reason": DistributionSkipContentEvaluation, "quality_score": 0, "updated_at": time.Now().UnixMilli()})
+			// Record the coarse user-facing Slop skip category; detailed reasons remain internal.
+			update := tx.Model(&ProcessedItem{}).Where("item_id = ? AND status NOT IN ?", candidate.ItemID, []int16{StatusDeleted, StatusCompleted}).Updates(map[string]any{"status": StatusDiscarded, "distribution_skip_reason": DistributionSkipContentSlop, "quality_score": 0, "updated_at": time.Now().UnixMilli()})
 			if update.Error != nil {
 				return update.Error
 			}

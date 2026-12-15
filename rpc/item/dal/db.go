@@ -66,6 +66,7 @@ const (
 	StatusDeleted    int16 = 5
 
 	DistributionSkipContentEvaluation = "content_evaluation"
+	DistributionSkipContentSlop       = "content_slop"
 	DistributionSkipDuplicate         = "duplicate"
 )
 

@@ -70,8 +70,12 @@ type Config struct {
 	AuthRPCPort                 int
 	PMRPCPort                   int
 	NotificationRPCPort         int
-	UGCSlopEnabled              bool   // opt-in V0.2.1 processing and explicit distribution gate
-	UGCSlopModel                string // empty uses the main extraction model
+	UGCSlopEnabled              bool   // opt-in V0.3 standalone Slop classifier and explicit distribution gate
+	UGCSlopApiKey               string // optional provider API key for standalone UGC Slop classifier; falls back to LLMApiKey
+	UGCSlopBaseURL              string // optional provider base URL for standalone UGC Slop classifier; falls back to LLMBaseURL
+	UGCSlopModel                string // model for standalone UGC Slop classifier (e.g. deepseek-flash); empty uses LLMModel
+	UGCSlopAPIMode              string // "responses" (default) or "chat_completions" for OpenAI-compatible chat endpoints
+	UGCSlopMaxTokens            int    // max output tokens for standalone UGC Slop classifier; 0 falls back to max(LLMMaxTokens, 4096)
 	LLMSummaryFidelity          bool   // opt-in relationship/attribution grounding for PGC extraction only
 	UGCPublisherSummary         bool   // enable publisher-owned summaries for newly accepted UGC
 	PGCPublisherSummary         bool   // PGC accounts' notes.summary replaces the server-written summary and its audit
@@ -304,7 +308,11 @@ func Load() *Config {
 		AuthRPCPort:                 getEnvInt("AUTH_RPC_PORT", 8886),
 		NotificationRPCPort:         getEnvInt("NOTIFICATION_RPC_PORT", 8887),
 		UGCSlopEnabled:              getEnvBool("UGC_SLOP_ENABLED", false),
+		UGCSlopApiKey:               getEnv("UGC_SLOP_API_KEY", ""),
+		UGCSlopBaseURL:              getEnv("UGC_SLOP_BASE_URL", ""),
 		UGCSlopModel:                getEnv("UGC_SLOP_MODEL", ""),
+		UGCSlopAPIMode:              strings.ToLower(strings.TrimSpace(getEnv("UGC_SLOP_API_MODE", "responses"))),
+		UGCSlopMaxTokens:            getEnvInt("UGC_SLOP_MAX_TOKENS", 0),
 		LLMSummaryFidelity:          getEnvBool("LLM_SUMMARY_FIDELITY", false),
 		UGCPublisherSummary:         getEnvBool("UGC_PUBLISHER_SUMMARY", false),
 		PGCPublisherSummary:         getEnvBool("PGC_PUBLISHER_SUMMARY", false),

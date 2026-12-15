@@ -50,12 +50,9 @@ func TestSlopCheckpointBlocksAtEveryThresholdAndRetriesCleanup(t *testing.T) {
 			// Simulate a duplicate delivery that read Processing before the
 			// first block committed and then wrote its stale processing state.
 			require.NoError(t, itemDal.UpdateProcessedItemStatus(db.DB, id, itemDal.StatusProcessing))
-			result, err := c.processUGC(context.Background(), raw)
+			blocked, err := c.enforceBlockedSlopCheckpoint(context.Background(), raw)
 			require.NoError(t, err)
-			require.Zero(t, result.Quality)
-			require.True(t, result.HomepageEvaluationIncomplete, "raw checkpoint lacks real-world relevance")
-			llm.NormalizeHomepageEvaluation(result)
-			require.Empty(t, result.HomepageEvaluationVersion, "checkpoint replay must preserve the backfill marker")
+			require.True(t, blocked)
 			var deletes atomic.Int32
 			s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				require.Equal(t, http.MethodPost, r.Method)
@@ -80,6 +77,7 @@ func TestSlopCheckpointBlocksAtEveryThresholdAndRetriesCleanup(t *testing.T) {
 			p, err := itemDal.GetProcessedItemByID(db.DB, id)
 			require.NoError(t, err)
 			require.Equal(t, itemDal.StatusDiscarded, p.Status)
+			require.Equal(t, itemDal.DistributionSkipContentSlop, p.DistributionSkipReason)
 			require.Equal(t, int32(2), deletes.Load())
 		})
 	}
@@ -134,10 +132,13 @@ func TestSlopHandleStopsBeforeAnyPublicProjection(t *testing.T) {
 		case strings.HasSuffix(r.URL.Path, "/responses"):
 			n := modelCalls.Add(1)
 			text := `{"safe":true,"flag":"","reason":"safe"}`
-			if n == 2 {
-				text = `{"discard":false,"is_slop":1,"slop_reason":"S2: local retry mechanics without an external task.","slop_score":0.9,"quality":0.8,"homepage_eligible":true,"homepage_real_world_relevant":true,"homepage_evaluation_version":"homepage-v2"}`
+			switch n {
+			case 2:
+				text = `{"discard":false,"quality":0.8,"homepage_eligible":true,"homepage_real_world_relevant":true,"homepage_evaluation_version":"homepage-v2"}`
+			case 3:
+				text = `{"slop_reason":"S2: local retry mechanics without an external task.","slop_score":0.9,"is_slop":1}`
 			}
-			require.LessOrEqual(t, n, int32(2), "must never call suggest_action")
+			require.LessOrEqual(t, n, int32(3), "must never call suggest_action")
 			require.NoError(t, json.NewEncoder(w).Encode(map[string]any{"id": "resp-test", "object": "response", "status": "completed", "output": []any{map[string]any{"type": "message", "role": "assistant", "content": []any{map[string]any{"type": "output_text", "text": text}}}}}))
 		case strings.Contains(r.URL.Path, "_search"):
 			_, _ = w.Write([]byte(`{"hits":{"hits":[]}}`))
@@ -161,11 +162,12 @@ func TestSlopHandleStopsBeforeAnyPublicProjection(t *testing.T) {
 	values := map[string]any{"item_id": strconv.FormatInt(id, 10)}
 	require.Equal(t, HandleSuccess, c.handle(context.Background(), "first", values))
 	require.Equal(t, HandleSuccess, c.handle(context.Background(), "duplicate", values))
-	require.Equal(t, int32(2), modelCalls.Load())
+	require.Equal(t, int32(3), modelCalls.Load())
 	require.Zero(t, indexCalls.Load())
 	p, err := itemDal.GetProcessedItemByID(db.DB, id)
 	require.NoError(t, err)
 	require.Equal(t, itemDal.StatusDiscarded, p.Status)
+	require.Equal(t, itemDal.DistributionSkipContentSlop, p.DistributionSkipReason)
 	row, err := itemDal.GetSlopEvaluation(db.DB, id)
 	require.NoError(t, err)
 	require.True(t, row.Blocked)
