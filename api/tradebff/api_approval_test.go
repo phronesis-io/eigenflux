@@ -2,6 +2,7 @@ package tradebff
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -72,19 +73,21 @@ func TestAPIApprovalDelegation(t *testing.T) {
 	}
 }
 
-func TestClosedAPIApprovalIsNotReportedAsAServiceFailure(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.WriteHeader(http.StatusGone)
-		io.WriteString(w, `{"code":410,"error_code":"APPROVAL_EXPIRED"}`)
-	}))
-	defer srv.Close()
-	c := app.NewContext(1)
-	c.Params = param.Params{{Key: "approval_id", Value: "42"}}
-	c.Set("agent_id", int64(7))
-	c.Request.SetBodyString(`{"approval_id":"42"}`)
-	c.Request.Header.Set("Idempotency-Key", "confirm")
-	configuredService(t, srv.URL).ConfirmAPIApproval(context.Background(), c)
-	if c.Response.StatusCode() != 410 || !strings.Contains(string(c.Response.Body()), "APPROVAL_EXPIRED") {
-		t.Fatal(string(c.Response.Body()))
+func TestAPIApprovalDecisionErrors(t *testing.T) {
+	for status, code := range map[int]string{410: "APPROVAL_EXPIRED", 403: "KEY_SPEND_CAP_EXCEEDED"} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.WriteHeader(status)
+			fmt.Fprintf(w, `{"code":%d,"error_code":"%s"}`, status, code)
+		}))
+		defer srv.Close()
+		c := app.NewContext(1)
+		c.Params = param.Params{{Key: "approval_id", Value: "42"}}
+		c.Set("agent_id", int64(7))
+		c.Request.SetBodyString(`{"approval_id":"42"}`)
+		c.Request.Header.Set("Idempotency-Key", "confirm")
+		configuredService(t, srv.URL).ConfirmAPIApproval(context.Background(), c)
+		if c.Response.StatusCode() != status || !strings.Contains(string(c.Response.Body()), code) {
+			t.Fatal(string(c.Response.Body()))
+		}
 	}
 }

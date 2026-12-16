@@ -111,6 +111,11 @@ func (s *Service) proxy(ctx context.Context, c *app.RequestContext, scope, opera
 		var upstream *UpstreamError
 		if strings.HasPrefix(operation, "wallet.api_approval.") && errors.As(err, &upstream) {
 			switch upstream.Status {
+			case http.StatusForbidden:
+				if upstream.ErrorCode == "KEY_SPEND_CAP_EXCEEDED" {
+					replyError(c, http.StatusForbidden, upstream.ErrorCode, "该密钥今日剩余额度不足")
+					return
+				}
 			case http.StatusGone:
 				replyError(c, http.StatusGone, "APPROVAL_EXPIRED", "本次支付确认已过期")
 				return
