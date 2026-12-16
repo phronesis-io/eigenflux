@@ -720,6 +720,11 @@ func Publish(ctx context.Context, c *app.RequestContext) {
 	if !ok {
 		return
 	}
+	rej, quotaCharge := consumeBroadcastDailyPublishQuota(ctx, agentID)
+	if rej != nil {
+		writeBroadcastDailyLimit(c, rej)
+		return
+	}
 	origin := publishOriginFromBody(c.Request.Body())
 	logger.Ctx(ctx).Info("Publish", "agentID", agentID, "origin", origin)
 
@@ -732,10 +737,12 @@ func Publish(ctx context.Context, c *app.RequestContext) {
 		AcceptReply:   req.AcceptReply,
 	})
 	if err != nil {
+		refundBroadcastDailyPublishQuota(ctx, agentID, quotaCharge)
 		writeJSON(c, http.StatusInternalServerError, 500, err.Error(), nil)
 		return
 	}
 	if resp.BaseResp.Code != 0 {
+		refundBroadcastDailyPublishQuota(ctx, agentID, quotaCharge)
 		writeJSON(c, http.StatusOK, resp.BaseResp.Code, resp.BaseResp.Msg, nil)
 		return
 	}

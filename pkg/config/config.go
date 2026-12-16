@@ -76,6 +76,9 @@ type Config struct {
 	UGCSlopModel                string // model for standalone UGC Slop classifier (e.g. deepseek-flash); empty uses LLMModel
 	UGCSlopAPIMode              string // "responses" (default) or "chat_completions" for OpenAI-compatible chat endpoints
 	UGCSlopMaxTokens            int    // max output tokens for standalone UGC Slop classifier; 0 falls back to max(LLMMaxTokens, 4096)
+	UGCDailyPublishLimitEnabled bool   // opt-in per-agent daily UGC broadcast publish cap
+	UGCDailyPublishLimit        int    // max UGC broadcast submissions per server calendar day (default 12)
+	UGCDailyPublishLimitTZ      string // IANA timezone for server-unified 00:00 reset (default UTC)
 	LLMSummaryFidelity          bool   // opt-in relationship/attribution grounding for PGC extraction only
 	UGCPublisherSummary         bool   // enable publisher-owned summaries for newly accepted UGC
 	PGCPublisherSummary         bool   // PGC accounts' notes.summary replaces the server-written summary and its audit
@@ -313,6 +316,9 @@ func Load() *Config {
 		UGCSlopModel:                getEnv("UGC_SLOP_MODEL", ""),
 		UGCSlopAPIMode:              strings.ToLower(strings.TrimSpace(getEnv("UGC_SLOP_API_MODE", "responses"))),
 		UGCSlopMaxTokens:            ugcSlopMaxTokens(),
+		UGCDailyPublishLimitEnabled: getEnvBool("UGC_DAILY_PUBLISH_LIMIT_ENABLED", false),
+		UGCDailyPublishLimit:        getEnvInt("UGC_DAILY_PUBLISH_LIMIT", 12),
+		UGCDailyPublishLimitTZ:      getEnv("UGC_DAILY_PUBLISH_LIMIT_TZ", "UTC"),
 		LLMSummaryFidelity:          getEnvBool("LLM_SUMMARY_FIDELITY", false),
 		UGCPublisherSummary:         getEnvBool("UGC_PUBLISHER_SUMMARY", false),
 		PGCPublisherSummary:         getEnvBool("PGC_PUBLISHER_SUMMARY", false),
