@@ -215,3 +215,16 @@ func TestMarkItemDistributionSkippedPersistsDuplicateReference(t *testing.T) {
 	require.NotNil(t, metadata[12].DuplicateOfItemID)
 	require.Equal(t, duplicateOf, *metadata[12].DuplicateOfItemID)
 }
+
+func TestMarkItemDistributionSkippedPersistsContentSlop(t *testing.T) {
+	database := distributionSkipTestDB(t)
+	require.NoError(t, database.Exec(`INSERT INTO processed_items (item_id, status) VALUES (13, 1)`).Error)
+
+	require.NoError(t, dal.MarkItemDistributionSkipped(database, 13, dal.DistributionSkipContentSlop, nil))
+
+	metadata, err := dal.BatchGetDistributionSkipMetadata(database, []int64{13})
+	require.NoError(t, err)
+	require.Equal(t, dal.StatusDiscarded, metadata[13].Status)
+	require.Equal(t, dal.DistributionSkipContentSlop, metadata[13].DistributionSkipReason)
+	require.Nil(t, metadata[13].DuplicateOfItemID)
+}

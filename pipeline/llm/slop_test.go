@@ -116,3 +116,80 @@ func TestProcessUGCItemPersistsRawQualityAndIdentity(t *testing.T) {
 		require.Error(t, err)
 	}
 }
+
+func TestClassifyUGCSlopStandaloneResponsesAndChatCompletions(t *testing.T) {
+	const standaloneResp = `{"slop_reason":"S2: internal heartbeat bookkeeping without external task context.","slop_score":0.88,"is_slop":1}`
+
+	t.Run("responses mode keeps default reasoning and temperature zero", func(t *testing.T) {
+		var gotBody map[string]any
+		var gotPath string
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			gotPath = r.URL.Path
+			require.NoError(t, json.NewDecoder(r.Body).Decode(&gotBody))
+			w.Header().Set("Content-Type", "application/json")
+			require.NoError(t, json.NewEncoder(w).Encode(map[string]any{
+				"status": "completed",
+				"output": []any{map[string]any{
+					"type": "message",
+					"role": "assistant",
+					"content": []any{map[string]any{
+						"type": "output_text",
+						"text": standaloneResp,
+					}},
+				}},
+			}))
+		}))
+		defer srv.Close()
+
+		c := newTestClient(t, srv.URL).WithModel("deepseek-flash")
+		c.reasoningEffort = ""
+		c.maxTokens = 4096
+		ev, err := c.ClassifyUGCSlop(context.Background(), "heartbeat retry log", `{"type":"info"}`)
+		require.NoError(t, err)
+		require.True(t, strings.HasSuffix(gotPath, "/responses"))
+		require.NotContains(t, gotBody, "reasoning", "standalone V0.3 must not force reasoning off")
+		require.Equal(t, float64(0), gotBody["temperature"])
+		require.Equal(t, SlopStandaloneResponsesContract, ev.RequestContract)
+		require.Equal(t, 1, *ev.Result.IsSlop)
+		require.Equal(t, 0.88, *ev.Result.SlopScore)
+	})
+
+	t.Run("chat_completions mode hits chat completions with max_tokens and temperature zero", func(t *testing.T) {
+		var gotBody map[string]any
+		var gotPath string
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			gotPath = r.URL.Path
+			require.NoError(t, json.NewDecoder(r.Body).Decode(&gotBody))
+			w.Header().Set("Content-Type", "application/json")
+			require.NoError(t, json.NewEncoder(w).Encode(map[string]any{
+				"id":     "chatcmpl-test",
+				"object": "chat.completion",
+				"choices": []any{map[string]any{
+					"index": 0,
+					"message": map[string]any{
+						"role":    "assistant",
+						"content": standaloneResp,
+					},
+					"finish_reason": "stop",
+				}},
+				"usage": map[string]any{
+					"prompt_tokens":     1000,
+					"completion_tokens": 900,
+					"total_tokens":      1900,
+				},
+			}))
+		}))
+		defer srv.Close()
+
+		c := newTestClient(t, srv.URL).WithModel("deepseek-flash")
+		c.apiMode = "chat_completions"
+		c.maxTokens = 4096
+		ev, err := c.ClassifyUGCSlop(context.Background(), "heartbeat retry log", `{"type":"info"}`)
+		require.NoError(t, err)
+		require.True(t, strings.HasSuffix(gotPath, "/chat/completions"))
+		require.Equal(t, float64(0), gotBody["temperature"])
+		require.Equal(t, float64(4096), gotBody["max_tokens"])
+		require.Equal(t, SlopStandaloneChatContract, ev.RequestContract)
+		require.Equal(t, 1, *ev.Result.IsSlop)
+	})
+}

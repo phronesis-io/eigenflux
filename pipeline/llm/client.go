@@ -26,6 +26,7 @@ type Client struct {
 	model           string
 	maxTokens       int
 	reasoningEffort shared.ReasoningEffort
+	apiMode         string
 	prompts         *PromptRegistry
 }
 
@@ -68,6 +69,48 @@ func NewSafetyClient(cfg *config.Config, prompts *PromptRegistry) *Client {
 		maxTokens:       cfg.LLMMaxTokens,
 		reasoningEffort: shared.ReasoningEffort(reasoningOff),
 		prompts:         prompts,
+	}
+}
+
+// NewUGCSlopClient builds a dedicated client for the standalone V0.3 UGC Slop
+// classifier. Provider URL, API key, and model fall back to the main LLM config
+// when their UGCSlop* env vars are empty. Reasoning is left at the provider's
+// default (never forced off) and maxTokens defaults to at least 4096 so
+// thinking tokens do not truncate the JSON output.
+func NewUGCSlopClient(cfg *config.Config, prompts *PromptRegistry) *Client {
+	apiKey := strings.TrimSpace(cfg.UGCSlopApiKey)
+	if apiKey == "" {
+		apiKey = cfg.LLMApiKey
+	}
+	baseURL := strings.TrimSpace(cfg.UGCSlopBaseURL)
+	if baseURL == "" {
+		baseURL = cfg.LLMBaseURL
+	}
+	model := strings.TrimSpace(cfg.UGCSlopModel)
+	if model == "" {
+		model = cfg.LLMModel
+	}
+	maxTokens := cfg.UGCSlopMaxTokens
+	if maxTokens <= 0 {
+		maxTokens = cfg.LLMMaxTokens
+		if maxTokens < 4096 {
+			maxTokens = 4096
+		}
+	}
+	apiMode := strings.ToLower(strings.TrimSpace(cfg.UGCSlopAPIMode))
+	if apiMode == "" {
+		apiMode = "responses"
+	}
+	opts := []option.RequestOption{
+		option.WithAPIKey(apiKey),
+		option.WithBaseURL(normalizeBaseURL(baseURL)),
+	}
+	return &Client{
+		client:    openai.NewClient(opts...),
+		model:     model,
+		maxTokens: maxTokens,
+		apiMode:   apiMode,
+		prompts:   prompts,
 	}
 }
 
@@ -359,7 +402,7 @@ func (c *Client) callRaw(ctx context.Context, prompt string, promptName string, 
 			OfString: openai.String(prompt),
 		},
 	}
-	if string(effort) != reasoningOff {
+	if string(effort) != reasoningOff && string(effort) != "" {
 		params.Reasoning = shared.ReasoningParam{Effort: effort}
 	}
 	start := time.Now()
@@ -380,6 +423,40 @@ func (c *Client) callRaw(ctx context.Context, prompt string, promptName string, 
 		return "", fmt.Errorf("no text content in LLM response")
 	}
 
+	return text, nil
+}
+
+// callChatRaw sends the prompt via OpenAI-compatible Chat Completions
+// (/v1/chat/completions) for providers such as DeepSeek that expose thinking
+// models over chat completions rather than the Responses API.
+func (c *Client) callChatRaw(ctx context.Context, prompt string, promptName string, requestOptions ...option.RequestOption) (string, error) {
+	params := openai.ChatCompletionNewParams{
+		Model: shared.ChatModel(c.model),
+		Messages: []openai.ChatCompletionMessageParamUnion{
+			openai.UserMessage(prompt),
+		},
+	}
+	opts := append([]option.RequestOption{option.WithJSONSet("max_tokens", c.maxTokens)}, requestOptions...)
+	start := time.Now()
+	resp, err := c.client.Chat.Completions.New(ctx, params, opts...)
+	duration := time.Since(start).Seconds()
+
+	metrics.LLMCallDuration.WithLabelValues(promptName).Observe(duration)
+
+	if err != nil {
+		return "", fmt.Errorf("LLM chat API error: %w", err)
+	}
+
+	metrics.LLMCompletionTokens.WithLabelValues(promptName).Observe(float64(resp.Usage.CompletionTokens))
+	metrics.LLMReasoningTokens.WithLabelValues(promptName).Observe(float64(resp.Usage.CompletionTokensDetails.ReasoningTokens))
+
+	if len(resp.Choices) == 0 {
+		return "", fmt.Errorf("no choices in LLM chat response")
+	}
+	text := strings.TrimSpace(resp.Choices[0].Message.Content)
+	if text == "" {
+		return "", fmt.Errorf("no text content in LLM chat response")
+	}
 	return text, nil
 }
 

@@ -1,35 +1,35 @@
-# UGC AI Slop V0.2.1
+# UGC AI Slop V0.3
 
-`UGC_SLOP_ENABLED=false` (default) retains the existing extraction path. Enabling
-it selects `process_item_ugc` using the publisher's authoritative account and the
-existing PGC suffix policy. PGC retains its existing template and summary path.
-`UGC_SLOP_MODEL` overrides the UGC extraction model; empty uses `LLM_MODEL`.
-The release target for this UGC path is `qwen3.8-flash`. The owner authorized
-Slop first; global main/safety/translation/PGC model changes are deferred.
-When enabled, every valid UGC publisher uses this path. The emergency switch
-`UGC_SLOP_ENABLED` defaults to false and takes effect on Pipeline restart.
+`UGC_SLOP_ENABLED=false` (default) retains the existing extraction-only path.
+Enabling it keeps ordinary UGC extraction on `process_item` (leaving summary,
+tags, `quality`, `homepage_*`, and `discard` unchanged) and adds a standalone
+V0.3 AI Slop classification call (`ugc_slop_v03.tmpl`, Prompt-A) for every
+non-discarded UGC broadcast from an authoritative non-PGC publisher. PGC
+retains its existing template and summary path.
 
-The UGC template combines the unchanged current extraction rules with the exact
-V0.2.1 classification module. It does not overwrite the current template with the
-handoff's older full-template snapshot. The call uses the existing Responses API,
-a 60-second context timeout, existing bounded retries, temperature=0 and explicit
-reasoning.effort=none. The latter is required for Qwen 3.8, where omitting reasoning
-defaults to xhigh. The handoff used Chat Completions with enable_thinking=false;
-the frozen development benchmark is still not a production guarantee.
+Configuration (validated at Pipeline startup when `UGC_SLOP_ENABLED=true`; invalid values stop the process):
+- `UGC_SLOP_ENABLED`: emergency switch (default `false`); takes effect on Pipeline restart.
+- `UGC_SLOP_MODEL`: required model for the standalone classifier (release target: `deepseek-v4.1-flash`).
+- `UGC_SLOP_BASE_URL` / `UGC_SLOP_API_KEY`: optional dedicated provider endpoint and key; set both or neither. When both are empty the classifier reuses `LLM_BASE_URL` / `LLM_API_KEY`.
+- `UGC_SLOP_API_MODE`: `"responses"` (default) or `"chat_completions"` for providers exposing thinking models over `/v1/chat/completions`; any other value is rejected.
+- `UGC_SLOP_MAX_TOKENS`: max output token budget, at least `2048` when set (defaults to `max(LLM_MAX_TOKENS, 4096)` so reasoning tokens never truncate JSON).
 
-For a non-discard UGC result, `is_slop` must be integer 0 or 1, `slop_score` and
-quality must be finite [0,1], and the reason must be nonempty English. Structural
-validation rejects missing values, booleans, null and out-of-range values; English
-validation rejects CJK scripts but is not a general language detector. Original
-short discard results require no Slop fields. `slop_score` never controls routing.
+The standalone classifier uses `temperature=0`, a 60-second context timeout,
+existing bounded retries, and leaves model reasoning at its default (never
+forcing `reasoning=none`). For non-discard UGC results, `is_slop` must be
+integer `0` or `1`, `slop_score` must be finite `[0,1]`, and `slop_reason` must
+be nonempty English. `slop_score` never controls routing.
 
-Migration 000124 must precede Pipeline deployment. A per-item evaluation saves the
-validated response, original/effective quality, model, prompt version, input hash,
-rendered-template hash, request hash and evaluation time. The request hash binds
-the rendered input, model, max tokens, temperature and reasoning contract; it excludes secrets.
-History remains absent/unevaluated. Concurrent results use the first committed
-checkpoint. A Slop checkpoint and discarded status commit atomically. It keeps the
-existing public `content_evaluation` category; detailed reasons remain private.
+Migration `000151_distribution_skip_content_slop.sql` must precede Pipeline
+deployment. When `is_slop == 1`, the checkpoint and `processed_items` update
+commit atomically: `status` becomes `discarded`, `quality_score` becomes `0`,
+and `distribution_skip_reason` is set to the coarse public category
+`content_slop` (internal `slop_reason` details remain private). Existing
+committed block checkpoints short-circuit retries before invoking either
+extraction or classification models. Discarded extractions write no checkpoint.
+A non-blocked row is reused only when it is a V0.3 classification of the same
+content; discard placeholders, older prompt versions and content changes are
+reclassified and replaced. Blocked rows are never replaced.
 
 Slop is blocked independently of the quality threshold, even at threshold zero
 and with homepage_eligible=true. Enabled UGC is not draft-indexed before evaluation.

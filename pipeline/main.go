@@ -42,6 +42,9 @@ import (
 
 func main() {
 	cfg := config.Load()
+	if err := cfg.ValidateUGCSlopConfiguration(); err != nil {
+		log.Fatalf("UGC Slop configuration: %v", err)
+	}
 	if cfg.EnableNeedSearch {
 		if err := cfg.ValidateCommissionDiscoveryConfiguration(); err != nil {
 			log.Fatalf("discovery configuration: %v", err)

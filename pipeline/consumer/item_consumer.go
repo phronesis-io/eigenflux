@@ -79,7 +79,7 @@ type ItemConsumer struct {
 func NewItemConsumer(cfg *config.Config, prompts *llm.PromptRegistry) *ItemConsumer {
 	c := &ItemConsumer{
 		ugcSlopEnabled:      cfg.UGCSlopEnabled,
-		ugcSlopClient:       llm.NewClient(cfg, prompts).WithModel(cfg.UGCSlopModel).WithReasoningOff(),
+		ugcSlopClient:       llm.NewUGCSlopClient(cfg, prompts),
 		summaryFidelity:     cfg.LLMSummaryFidelity,
 		pgcPublisherSummary: cfg.PGCPublisherSummary,
 		pgcEmailSuffixes:    append([]string(nil), cfg.PGCEmailSuffixes...),
@@ -311,6 +311,22 @@ func (c *ItemConsumer) handle(ctx context.Context, msgID string, values map[stri
 		}
 	}
 
+	// When a committed Slop block checkpoint already exists for this item,
+	// enforce its discarded state and clean up any ES projection without
+	// invoking either extraction or Slop models again.
+	if slopEnabled {
+		blocked, chkErr := c.enforceBlockedSlopCheckpoint(ctx, raw)
+		if chkErr != nil {
+			return HandleRetry
+		}
+		if blocked {
+			if err := sortDal.DeleteItem(ctx, itemID); err != nil {
+				return HandleRetry
+			}
+			return HandleSuccess
+		}
+	}
+
 	// Select the PGC-only path from authoritative publisher identity, never
 	// raw notes or source text. Lookup errors retry rather than bypassing auditing.
 	processItem := c.llmClient.ProcessItem
@@ -325,21 +341,10 @@ func (c *ItemConsumer) handle(ctx context.Context, msgID string, values map[stri
 		}
 	}
 
-	if slopEnabled {
-		processItem = func(ctx context.Context, content, notes string) (*llm.ExtractResult, error) {
-			return c.processUGC(ctx, raw)
-		}
-	}
-
 	// The publication pins ownership so retries and flag rollback cannot rewrite it.
 	publisherOwned := processed.SummaryOrigin == "publisher" || processed.SummaryOrigin == "none"
 	if publisherOwned {
 		processItem = c.llmClient.ProcessItemWithoutSummary
-		if slopEnabled {
-			processItem = func(ctx context.Context, content, notes string) (*llm.ExtractResult, error) {
-				return c.processUGC(ctx, raw, true)
-			}
-		}
 	}
 	// LLM processing with retries
 	var result *llm.ExtractResult
@@ -360,10 +365,24 @@ func (c *ItemConsumer) handle(ctx context.Context, msgID string, values map[stri
 	}
 	llm.NormalizeHomepageEvaluation(result)
 
+	// Standalone V0.3 UGC Slop classification runs independently after
+	// ordinary extraction, keeping extraction quality scoring decoupled.
 	if slopEnabled {
-		blocked, blockErr := itemDal.IsSlopBlocked(itemDB, itemID)
-		if blockErr != nil {
-			return HandleRetry
+		var blocked bool
+		for attempt := 1; attempt <= maxRetries; attempt++ {
+			blocked, err = c.classifyAndSaveUGCSlop(ctx, raw, result)
+			if err == nil {
+				break
+			}
+			logger.Default().Warn("ItemConsumer UGC Slop attempt failed", "attempt", attempt, "maxRetries", maxRetries, "itemID", itemID, "err", err)
+			if !waitMessageRetry(ctx, time.Duration(attempt)*time.Second) {
+				return HandleRetry
+			}
+		}
+		if err != nil {
+			logger.Default().Error("all UGC Slop retries failed", "itemID", itemID, "err", err)
+			itemDal.UpdateProcessedItemStatus(itemDB, itemID, itemDal.StatusFailed)
+			return HandleFailure
 		}
 		if blocked {
 			if err := sortDal.DeleteItem(ctx, itemID); err != nil {

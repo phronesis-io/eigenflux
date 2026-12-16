@@ -31,8 +31,29 @@ func SlopFailureStage(err error) string {
 	return "storage_or_internal"
 }
 
-const SlopVersion = "V0.2.1"
+const SlopVersion = "V0.3"
 const SlopRequestContract = "responses-temperature0-reasoning-none-v1"
+const SlopStandaloneResponsesContract = "standalone-responses-temperature0-reasoning-default-v3"
+const SlopStandaloneChatContract = "standalone-chat-temperature0-reasoning-default-v3"
+
+type UGCSlopInput struct {
+	Content, Notes string
+}
+
+type UGCSlopResult struct {
+	SlopReason string   `json:"slop_reason"`
+	SlopScore  *float64 `json:"slop_score"`
+	IsSlop     *int     `json:"is_slop"`
+}
+
+var UGCSlopPrompt = NewPrompt[UGCSlopInput, UGCSlopResult]("ugc_slop_v03")
+
+// UGCSlopEvaluation records the validated standalone V0.3 classifier response.
+type UGCSlopEvaluation struct {
+	Result                                                  UGCSlopResult
+	Model, ContentHash, TemplateHash, RequestHash, Response string
+	RequestContract                                         string
+}
 
 type UGCItemInput struct {
 	Content, Notes, Date string
@@ -57,6 +78,70 @@ type SlopEvaluation struct {
 }
 
 func SlopHash(s string) string { h := sha256.Sum256([]byte(s)); return hex.EncodeToString(h[:]) }
+
+func ValidateSlopResult(r *UGCSlopResult) error {
+	if r.IsSlop == nil || (*r.IsSlop != 0 && *r.IsSlop != 1) {
+		return fmt.Errorf("invalid is_slop: require integer 0 or 1")
+	}
+	if r.SlopScore == nil || math.IsNaN(*r.SlopScore) || math.IsInf(*r.SlopScore, 0) || *r.SlopScore < 0 || *r.SlopScore > 1 {
+		return fmt.Errorf("invalid slop_score")
+	}
+	if strings.TrimSpace(r.SlopReason) == "" {
+		return fmt.Errorf("missing slop_reason")
+	}
+	for _, ch := range r.SlopReason {
+		if unicode.Is(unicode.Han, ch) || unicode.Is(unicode.Hiragana, ch) || unicode.Is(unicode.Katakana, ch) || unicode.Is(unicode.Hangul, ch) {
+			return fmt.Errorf("slop_reason must be English")
+		}
+	}
+	return nil
+}
+
+// ClassifyUGCSlop runs the standalone V0.3 Prompt-A classifier without
+// disabling model reasoning. It uses Chat Completions when apiMode is
+// "chat_completions" and the Responses API otherwise.
+func (c *Client) ClassifyUGCSlop(ctx context.Context, content, notes string) (*UGCSlopEvaluation, error) {
+	ctx, cancel := context.WithTimeout(ctx, 60*time.Second)
+	defer cancel()
+	input := UGCSlopInput{Content: content, Notes: notes}
+	rendered, err := c.prompts.Render(UGCSlopPrompt.Name(), templateData[UGCSlopInput]{Input: input})
+	if err != nil {
+		return nil, err
+	}
+	template, err := c.prompts.Render(UGCSlopPrompt.Name(), templateData[UGCSlopInput]{Input: UGCSlopInput{}})
+	if err != nil {
+		return nil, err
+	}
+	var raw string
+	contract := SlopStandaloneResponsesContract
+	if c.apiMode == "chat_completions" {
+		contract = SlopStandaloneChatContract
+		raw, err = c.callChatRaw(ctx, rendered, UGCSlopPrompt.Name(), option.WithJSONSet("temperature", 0))
+	} else {
+		raw, err = c.callRaw(ctx, rendered, UGCSlopPrompt.Name(), "", option.WithJSONSet("temperature", 0))
+	}
+	if err != nil {
+		return nil, &SlopError{Stage: "provider_error", Err: err}
+	}
+	raw = extractJSON(raw)
+	var result UGCSlopResult
+	if err := json.Unmarshal([]byte(raw), &result); err != nil {
+		return nil, &SlopError{Stage: "parse_error", Err: err}
+	}
+	if err := ValidateSlopResult(&result); err != nil {
+		return nil, &SlopError{Stage: "validation_error", Err: err}
+	}
+	requestIdentity := fmt.Sprintf("%s\n%d\n%s\n%s", c.model, c.maxTokens, contract, rendered)
+	return &UGCSlopEvaluation{
+		Result:          result,
+		Model:           c.model,
+		ContentHash:     SlopHash(content + "\x00" + notes),
+		TemplateHash:    SlopHash(template),
+		RequestHash:     SlopHash(requestIdentity),
+		RequestContract: contract,
+		Response:        raw,
+	}, nil
+}
 
 func ValidateSlop(r *UGCExtractResult) error {
 	if r.Discard {
