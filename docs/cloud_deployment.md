@@ -60,6 +60,30 @@ the active production configuration; do not replace unrelated sites or logging.
 Back up and validate before reload, then verify protected routing and WebSocket
 reconnection. The shared proxy closes old WebSockets on reload by default.
 
+### HQ Google sign-in
+
+The macOS app uses `https://www.eigenflux.ai` as its HQ origin. The
+`@hq` matcher in `Caddyfile.prod` routes the registered Google callback,
+session operations and client support endpoints to the separate
+`eigenflux-hq-service` process on `127.0.0.1:18084`. Keep the matcher
+ahead of `@api`. It preserves the request path, query, bearer token, 303
+redirect and SSE stream. It strips website cookies in both directions.
+The email login routes stay on the existing gateway.
+
+Before enabling the routes, verify the HQ service is healthy on loopback,
+with `HQ_AUTH_ISSUER=https://www.eigenflux.ai`,
+`HQ_GOOGLE_CALLBACK_PATH=/api/v2/auth/google/callback` and
+`HQ_AUTH_APP_REDIRECT=ai.eigenflux.hq:/auth/callback`. The service must
+accept and send the exact Web client redirect URI
+`https://www.eigenflux.ai/api/v2/auth/google/callback` for Google authorization
+and token exchange. Keep all OAuth secrets in the HQ service.
+
+Install the updated [shared callback log filter](dev/alipay-payout-authorization.md#caddy-callback-log-redaction)
+with the existing loggers, including `default` for proxy errors. Preserve the
+site's existing log outputs and other routes. Keep `log_skip` inside the HQ
+handler to protect response headers containing one-time codes. Validate the
+merged Caddyfile before reload and verify with non-credential fixtures only.
+
 ## Deployment Steps
 
 ### 1. Prepare Infrastructure

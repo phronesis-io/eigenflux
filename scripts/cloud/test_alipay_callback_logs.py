@@ -16,6 +16,7 @@ from urllib.parse import urlencode
 
 
 CALLBACK = "/api/v2/console/alipay/authorization/callback"
+GOOGLE_CALLBACK = "/api/v2/auth/google/callback"
 REPO = Path(__file__).resolve().parents[2]
 
 
@@ -192,6 +193,7 @@ http://127.0.0.1:{cls.port} {{
         targets = [
             CALLBACK,
             CALLBACK + "-extra?state=fixture-other&auth_code=fixture-other-code",
+            GOOGLE_CALLBACK + "-extra?state=fixture-other&code=fixture-other-code",
             "/api/v2/console/alipay/authorization/result?state=fixture-result",
             "/api/v1/website/stats?source=fixture-stats",
         ]
@@ -205,13 +207,16 @@ http://127.0.0.1:{cls.port} {{
                     self.assert_logged(sink, case, target, 200)
 
     def test_upstream_failure_redacts_default_and_both_access_sinks(self):
-        target = CALLBACK + "?state=fictional-state-error&auth_code=fictional-code-error&extra=fictional-error-extra"
-        status, _ = self.request(target, "callback-upstream-error", fail=True)
-        self.assertEqual(status, 502)
-        self.assertEqual(self.upstream.request_paths["callback-upstream-error"], target)
-        for sink in ("access-file", "access-journal", "default"):
-            self.assert_logged(sink, "callback-upstream-error", CALLBACK, 502)
-        self.assert_absent_from_all_logs(("fictional-state-error", "fictional-code-error", "fictional-error-extra"))
+        for provider, path, field in (("alipay", CALLBACK, "auth_code"), ("google", GOOGLE_CALLBACK, "code")):
+            with self.subTest(provider=provider):
+                target = f"{path}?state=fictional-state-error&{field}=fictional-code-error&extra=fictional-error-extra"
+                case = provider + "-upstream-error"
+                status, _ = self.request(target, case, fail=True)
+                self.assertEqual(status, 502)
+                self.assertEqual(self.upstream.request_paths[case], target)
+                for sink in ("access-file", "access-journal", "default"):
+                    self.assert_logged(sink, case, path, 502)
+                self.assert_absent_from_all_logs(("fictional-state-error", "fictional-code-error", "fictional-error-extra"))
 
 
 if __name__ == "__main__":

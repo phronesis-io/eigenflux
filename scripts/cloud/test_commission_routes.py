@@ -16,17 +16,24 @@ import unittest
 
 
 REPO = Path(__file__).resolve().parents[2]
+GOOGLE_CALLBACK = "/api/v2/auth/google/callback"
 
 
 class Upstream(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
         self.rfile.read(int(self.headers.get("Content-Length", "0")))
         self.server.last_authorization = self.headers.get("Authorization")
+        self.server.last_cookie = self.headers.get("Cookie")
         body = json.dumps([self.server.label, self.command, self.path]).encode()
         missing = self.server.label == "gateway" and self.path.startswith(
             "/api/v1/order-preparations"
         )
-        self.send_response(404 if missing else 200)
+        if self.server.label == "hq" and self.path.startswith(GOOGLE_CALLBACK + "?"):
+            self.send_response(303)
+            self.send_header("Location", "ai.eigenflux.hq:/auth/callback?code=hq-redirect-fixture")
+            self.send_header("Set-Cookie", "website=fixture")
+        else:
+            self.send_response(404 if missing else 200)
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
         self.wfile.write(body)
@@ -37,15 +44,17 @@ class Upstream(http.server.BaseHTTPRequestHandler):
         pass
 
 
-def replace_dials(node, replacements):
+def isolate_backends(node, replacements, website):
     if isinstance(node, dict):
         if "dial" in node:
             node["dial"] = replacements[node["dial"]]
+        if node.get("root") == "/var/www/eigenflux/dist":
+            node["root"] = str(website)
         for value in node.values():
-            replace_dials(value, replacements)
+            isolate_backends(value, replacements, website)
     elif isinstance(node, list):
         for value in node:
-            replace_dials(value, replacements)
+            isolate_backends(value, replacements, website)
 
 
 class CommissionRoutesTest(unittest.TestCase):
@@ -58,7 +67,10 @@ class CommissionRoutesTest(unittest.TestCase):
         self.directory = Path(self.temp.name)
         self.dials = {}
         self.upstreams = {}
-        for label, ports in (("commission", (8090,)), ("gateway", (8080, 8088, 3000))):
+        for label, ports in (
+            ("commission", (8090,)), ("gateway", (8080, 8088, 3000)),
+            ("products", (8093,)), ("hq", (18084,)),
+        ):
             server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Upstream)
             server.label = label
             self.upstreams[label] = server
@@ -85,20 +97,26 @@ class CommissionRoutesTest(unittest.TestCase):
         server["listen"] = [f"127.0.0.1:{self.port}"]
         server["automatic_https"] = {"disable": True}
         server.pop("tls_connection_policies", None)
+        # Exercise log_skip even when the production template omits the host's access logger.
+        server.setdefault("logs", {})
         self.access_log = self.directory / "access.log"
         logging = adapted_config.get("logging", {})
         for logger in logging.get("logs", {}).values():
             writer = logger.get("writer", {})
             if writer.get("output") == "file":
                 writer["filename"] = str(self.access_log)
-        replace_dials(server, self.dials)
+        website = self.directory / "website"
+        website.mkdir()
+        (website / "index.html").write_text('["website"]', encoding="utf-8")
+        isolate_backends(server, self.dials, website)
         config = self.directory / "caddy.json"
         config.write_text(json.dumps({
             "admin": {"disabled": True},
             "logging": logging,
             "apps": {"http": {"servers": {"test": server}}},
         }), encoding="utf-8")
-        log = (self.directory / "caddy.log").open("w+b")
+        self.caddy_log = self.directory / "caddy.log"
+        log = self.caddy_log.open("w+b")
         self.addCleanup(log.close)
         process = subprocess.Popen(
             [self.binary, "run", "--config", str(config)],
@@ -135,6 +153,7 @@ class CommissionRoutesTest(unittest.TestCase):
         try:
             connection.request(method, path, headers={"Host": "www.eigenflux.ai", **(headers or {})})
             response = connection.getresponse()
+            self.response_headers = response.headers
             return response.status, json.loads(response.read())
         finally:
             connection.close()
@@ -188,6 +207,43 @@ class CommissionRoutesTest(unittest.TestCase):
 
     def test_production_routes(self):
         self.check_routes("Caddyfile.prod")
+
+    def test_production_hq_routes(self):
+        self.start_caddy("Caddyfile.prod")
+        headers = {"Cookie": "website=fixture", "Authorization": "Bearer hq-session-fixture"}
+        for path in (
+            "/auth/login", "/auth/exchange", "/auth/me", "/auth/refresh", "/auth/logout",
+            "/support/turns", "/support/quota", "/support/feedback",
+        ):
+            method = "GET" if path in ("/auth/me", "/support/quota") else "POST"
+            with self.subTest(path=path):
+                self.assertEqual(self.request(method, path, headers), (200, ["hq", method, path]))
+                self.assertIsNone(self.upstreams["hq"].last_cookie)
+                self.assertEqual(self.upstreams["hq"].last_authorization, headers["Authorization"])
+                self.assertEqual(self.response_headers["Cache-Control"], "no-store")
+        target = GOOGLE_CALLBACK + "?code=google-code-fixture&state=google-state-fixture"
+        self.assertEqual(self.request("GET", target, headers), (303, ["hq", "GET", target]))
+        self.assertIsNone(self.upstreams["hq"].last_cookie)
+        self.assertNotIn("Set-Cookie", self.response_headers)
+        self.assertEqual(self.response_headers["Referrer-Policy"], "no-referrer")
+        self.assertEqual(self.response_headers["Location"], "ai.eigenflux.hq:/auth/callback?code=hq-redirect-fixture")
+        self.request("GET", "/api/hq-log-control")
+        deadline = time.monotonic() + 2
+        while time.monotonic() < deadline:
+            log = self.caddy_log.read_text()
+            if "/api/hq-log-control" in log:
+                break
+            time.sleep(0.05)
+        self.assertIn("/api/hq-log-control", log)
+        for value in (GOOGLE_CALLBACK, "hq-redirect-fixture", "google-code-fixture", "google-state-fixture"):
+            self.assertNotIn(value, log)
+        for path in ("/auth/account", "/auth/callback/google", "/support/runs", "/internal/feedback"):
+            with self.subTest(path=path):
+                self.assertEqual(self.request("GET", path), (200, ["website"]))
+        for path in ("/api/v2/auth/email/challenges", "/api/v2/auth/email/verify", GOOGLE_CALLBACK + "/other"):
+            with self.subTest(path=path):
+                self.assertEqual(self.request("POST", path, headers), (200, ["gateway", "POST", path]))
+                self.assertEqual(self.upstreams["gateway"].last_cookie, headers["Cookie"])
 
     def test_browser_handoff_omits_sensitive_access_logs(self):
         self.start_caddy("Caddyfile.dev")

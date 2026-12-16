@@ -192,11 +192,15 @@ The public routing regression test runs a local Caddy process for both
 `Caddyfile.dev` and `Caddyfile.prod`, with isolated HTTP upstreams. It verifies
 preparation creation/resume, upload authorization/confirmation, downloads and
 existing Order routes reach Commission, while discovery stays on the EigenFlux
-gateway. It requires Caddy on `PATH` or an explicit `CADDY_BIN` and does not
-exercise authentication, object storage, or payment:
+gateway. The production test also checks HQ callback and session routing,
+cookie isolation and redirect headers. The log filter test covers callback
+query redaction on upstream failures. Set `CADDY_BIN` to run both suites
+against the same local Caddy binary.
 
 ```bash
+export CADDY_BIN="$(command -v caddy)"
 python3 scripts/cloud/test_commission_routes.py
+python3 scripts/cloud/test_alipay_callback_logs.py
 ```
 
 The cross-service Commission suite is owned by the sibling
