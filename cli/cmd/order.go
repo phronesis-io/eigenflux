@@ -4,7 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -56,7 +58,7 @@ var orderListCmd = &cobra.Command{
 }
 
 func orderReadCommand(use, short, suffix string) *cobra.Command {
-	return &cobra.Command{
+	cmd := &cobra.Command{
 		Use:   use + " <order-id>",
 		Short: short,
 		Args:  cobra.ExactArgs(1),
@@ -66,12 +68,12 @@ func orderReadCommand(use, short, suffix string) *cobra.Command {
 				return err
 			}
 			c := newCommissionClient()
-			path := "/orders/" + strconv.FormatInt(id, 10) + suffix
 			var resp *client.APIResponse
 			if suffix == "" {
-				resp, err = readOrderWithEOFRecovery(cmd.Context(), c, path)
+				target, _ := cmd.Flags().GetString("wait-for")
+				resp, err = readOrderUntil(cmd.Context(), c, id, target)
 			} else {
-				resp, err = c.Get(path, nil)
+				resp, err = c.Get("/orders/"+strconv.FormatInt(id, 10)+suffix, nil)
 			}
 			if err != nil {
 				return err
@@ -79,6 +81,11 @@ func orderReadCommand(use, short, suffix string) *cobra.Command {
 			return printResponse(resp)
 		},
 	}
+	if suffix == "" {
+		cmd.Long = short + ". Wait using read-only checks on this Order. Seller acceptance (pending_payment) waits up to 180 seconds. Always inspect the returned state."
+		addWaitForFlag(cmd, slices.Sorted(maps.Keys(orderWaitFrom))...)
+	}
+	return cmd
 }
 
 var orderGetCmd = orderReadCommand("get", "Get an order and its event history", "")

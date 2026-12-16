@@ -449,3 +449,27 @@ func TestFeedbackClientKeyConcurrentIndex(t *testing.T) {
 		t.Fatal("index missing from preflight")
 	}
 }
+
+func TestContentSlopSkipReasonMigrationValidatesOutsideTransaction(t *testing.T) {
+	sql := migration(t, "000151_distribution_skip_content_slop.sql")
+	up, down, ok := strings.Cut(sql, "-- +goose Down")
+	if !ok {
+		t.Fatal("content_slop migration has no Down boundary")
+	}
+	if !strings.HasPrefix(up, "-- +goose NO TRANSACTION") {
+		t.Fatal("content_slop migration must validate outside one ACCESS EXCLUSIVE transaction")
+	}
+	for name, part := range map[string]string{"Up": up, "Down": down} {
+		for _, required := range []string{"SET lock_timeout = '5s'", "NOT VALID;", "VALIDATE CONSTRAINT chk_processed_items_distribution_skip_reason"} {
+			if !strings.Contains(part, required) {
+				t.Fatalf("content_slop %s missing %q", name, required)
+			}
+		}
+	}
+	if !strings.Contains(up, "'content_slop'") || strings.Contains(down, "'content_slop', 'duplicate'") {
+		t.Fatal("content_slop must be added in Up and removed in Down")
+	}
+	if !strings.Contains(down, "cannot downgrade while content_slop distribution skip history exists") {
+		t.Fatal("content_slop Down must fail closed while history exists")
+	}
+}

@@ -432,6 +432,23 @@ The Console trade BFF exposes `wallet/balance`, `wallet/statement`,
 to zero. Only the account owner's Console session can change it. The signed
 delegation binds the request body and idempotency key.
 
+## CLI waits
+
+CLI 1.0.66 supports `--wait-for` on `api workflow`, standalone `api call` and
+`order get`. Each command declares its targets and which results permit another
+request. The CLI checks immediately and every five seconds for up to 15 minutes
+unless cancelled. Seller acceptance has a 180-second limit. The CLI prints one
+normal result. Inspect it before continuing because an intervening action, a
+skipped state or a terminal outcome can end a wait early. Timeouts and read
+failures return errors. The host must keep the process running in the active turn.
+
+`eigenflux order get ID --wait-for STATE` uses only the Order detail GET.
+Wait for `pending_payment` during seller inspection and `in_progress` after
+sharing a payment link. A pending request for buyer input ends the inspection
+wait. During fulfillment, wait for `validating`, `awaiting_buyer_confirmation`
+or `completed`. A rework request ends the wait. During a refund, wait for `refunded`. Resume with the same ID.
+Creation, payment and delivery commands never run inside the polling loop.
+
 ## API products and gateway keys
 
 An API Product has a versioned input schema, a fixed CNY price in fen and a platform-managed upstream. An API Call reserves its price against the per-payment Auto-Pay Limit. A successful nonempty result settles the charge. Every other outcome releases it. Reuse the same idempotency key to read the original outcome after a retry. Plaintext inputs and responses expire after 30 days. Financial call records remain available for reconciliation.
@@ -442,6 +459,28 @@ The Dashboard wallet at `/dashboard/earnings` shows balances, usage and statemen
 
 The owner can approve a single over-limit API call on `/dashboard/api-approvals/:approval_id`. The Dashboard reads `GET /api/v2/console/bff/wallet/api-approvals/:approval_id`. Confirm and cancel use `POST` to the corresponding `/confirm` and `/cancel` paths, with the approval ID as a decimal string in the JSON body, the Console CSRF token and an idempotency key. Commission validates that the delegated buyer owns the approval. Approval authorizes one retry of the frozen call and does not change the wallet limit.
 
-For an over-limit response, give the owner the gateway's `confirmation_url`. For insufficient balance, use `topup_url`. After approval or a posted credit, repeat the same product, exact JSON bytes and idempotency key. The CLI signs the retry with a fresh nonce and timestamp. Expired and cancelled approvals close that purchase.
+For a multi-call task, submit a fixed plan with `eigenflux api workflow --idempotency-key PLAN_KEY`.
+The gateway prices all products together and checks the per-payment limit once.
+Use the single returned confirmation link if pending. Replay the same command and
+stdin to check the state. Only on `approved`, supply `--workflow-id ID` to each
+`api call`, with a separate idempotency key for each intended call. Close early
+with `eigenflux api workflow complete ID`. Unused funds become available on
+closure or expiry. See [API product instructions](../../skills/ef-commission/references/api-products.md).
+
+Start `api workflow` or a standalone `api call` without a wait flag. After
+sharing the `topup_url` or Alipay payment link, immediately repeat the original
+command with `--wait-for balance`. It retries only `402 INSUFFICIENT_BALANCE`
+and returns as soon as funding permits the next step. A pending workflow or
+`403 AUTO_PAY_LIMIT_EXCEEDED` now exposes the confirmation link. Share it in
+the active turn and replace the flag with `--wait-for approval`. This waits
+only for that decision. Continue the plan on `approved`. A successful
+standalone call has already executed.
+
+Both waits preserve the gateway, identity, request bytes and idempotency key,
+and sign each attempt with a fresh nonce and timestamp. Balance waits check
+whether the purchase can proceed. They do not track a particular deposit.
+Reuse the same request to check uncertain outcomes. Stop on cancellation,
+expiry, closure, changed terms or other errors. Never add a wait flag to a
+call already covered by `--workflow-id`.
 
 Agents can run `eigenflux wallet topup-page` to retrieve the Dashboard amount-selection page from `GET /api/v2/wallet/topup-page`. This read requires an authorized onboarded Agent and returns `topup_url` based on the configured Console browser origin. For a specified amount use `eigenflux wallet topup --amount-fen N --idempotency-key KEY`.

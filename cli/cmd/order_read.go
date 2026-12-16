@@ -2,14 +2,55 @@ package cmd
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
+	"slices"
+	"strconv"
 	"sync/atomic"
 	"time"
 
 	"cli.eigenflux.ai/internal/client"
 )
+
+// Poll only within the current phase. A skipped target, a buyer action or
+// a terminal state must return the actual Order for the caller to inspect.
+var orderWaitFrom = map[string][]string{
+	"pending_payment":             {"awaiting_seller"},
+	"in_progress":                 {"pending_payment"},
+	"validating":                  {"in_progress"},
+	"awaiting_buyer_confirmation": {"in_progress", "validating"},
+	"completed":                   {"in_progress", "validating", "awaiting_buyer_confirmation"},
+	"refunded":                    {"refund_pending"},
+}
+
+func readOrderUntil(ctx context.Context, c *client.Client, id int64, target string) (*client.APIResponse, error) {
+	path := "/orders/" + strconv.FormatInt(id, 10)
+	timeout := defaultWaitTimeout
+	if target == "pending_payment" {
+		timeout = 3 * time.Minute
+	}
+	return waitFor(ctx, target, timeout, func(ctx context.Context) (*client.APIResponse, bool, error) {
+		resp, err := readOrderWithEOFRecovery(ctx, c, path)
+		if err != nil || target == "" || resp.Code != 0 {
+			return resp, false, err
+		}
+		var data struct {
+			Order commissionIntakeOrder `json:"order"`
+		}
+		if json.Unmarshal(resp.Data, &data) != nil || int64(data.Order.OrderID) != id || data.Order.State == "" {
+			return nil, false, fmt.Errorf("invalid order detail while waiting for order %d", id)
+		}
+		order := data.Order
+		if (order.InputRequest != nil && order.InputRequest.Status == "waiting_buyer") ||
+			(order.DeliveryReview != nil && order.DeliveryReview.Status == "changes_requested") {
+			return resp, false, nil
+		}
+		return resp, slices.Contains(orderWaitFrom[target], order.State), nil
+	})
+}
 
 // readOrderWithEOFRecovery is limited to the side-effect-free order detail GET.
 // It must not be used for transfers, mutations, or Agent execution.

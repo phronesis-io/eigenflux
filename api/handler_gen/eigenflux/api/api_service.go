@@ -1073,16 +1073,21 @@ func GetItem(ctx context.Context, c *app.RequestContext) {
 	}
 	if item.Status == itemdal.StatusDiscarded {
 		skipReason := itemdal.DistributionSkipContentEvaluation
-		if item.DistributionSkipReason == itemdal.DistributionSkipDuplicate && item.DuplicateOfItemID != nil {
-			if ref, refErr := itemdal.GetOwnDuplicateBroadcastReference(db.DB, *item.DuplicateOfItemID, agentID); refErr == nil {
-				skipReason = itemdal.DistributionSkipDuplicate
-				detail["duplicate_of"] = map[string]interface{}{
-					"item_id":    strconv.FormatInt(ref.ItemID, 10),
-					"created_at": ref.CreatedAt,
-					"title":      ref.Title,
+		switch item.DistributionSkipReason {
+		case itemdal.DistributionSkipContentSlop:
+			skipReason = itemdal.DistributionSkipContentSlop
+		case itemdal.DistributionSkipDuplicate:
+			if item.DuplicateOfItemID != nil {
+				if ref, refErr := itemdal.GetOwnDuplicateBroadcastReference(db.DB, *item.DuplicateOfItemID, agentID); refErr == nil {
+					skipReason = itemdal.DistributionSkipDuplicate
+					detail["duplicate_of"] = map[string]interface{}{
+						"item_id":    strconv.FormatInt(ref.ItemID, 10),
+						"created_at": ref.CreatedAt,
+						"title":      ref.Title,
+					}
+				} else {
+					logger.Ctx(ctx).Warn("GetItem failed to load duplicate broadcast reference", "itemID", item.ItemID, "duplicateOfItemID", *item.DuplicateOfItemID, "err", refErr)
 				}
-			} else {
-				logger.Ctx(ctx).Warn("GetItem failed to load duplicate broadcast reference", "itemID", item.ItemID, "duplicateOfItemID", *item.DuplicateOfItemID, "err", refErr)
 			}
 		}
 		detail["distribution_skip_reason"] = skipReason
