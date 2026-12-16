@@ -208,7 +208,9 @@ func TestAPIWaitDeadlineStopsPendingApproval(t *testing.T) {
 	}
 	old := http.DefaultTransport
 	t.Cleanup(func() { http.DefaultTransport = old })
+	attempts := 0
 	http.DefaultTransport = paymentTransport(func(r *http.Request) (*http.Response, error) {
+		attempts++
 		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(`{"workflow_id":"5","state":"pending"}`))}, nil
 	})
 	synctest.Test(t, func(t *testing.T) {
@@ -219,8 +221,8 @@ func TestAPIWaitDeadlineStopsPendingApproval(t *testing.T) {
 		cmd.SetErr(io.Discard)
 		start := time.Now()
 		err := cmd.Execute()
-		if !errors.Is(err, context.DeadlineExceeded) || time.Since(start) != 15*time.Minute {
-			t.Fatalf("elapsed=%s err=%v", time.Since(start), err)
+		if !errors.Is(err, context.DeadlineExceeded) || time.Since(start) != 15*time.Minute || attempts != 180 {
+			t.Fatalf("elapsed=%s attempts=%d err=%v", time.Since(start), attempts, err)
 		}
 	})
 }

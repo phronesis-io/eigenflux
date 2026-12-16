@@ -432,6 +432,23 @@ The Console trade BFF exposes `wallet/balance`, `wallet/statement`,
 to zero. Only the account owner's Console session can change it. The signed
 delegation binds the request body and idempotency key.
 
+## CLI waits
+
+CLI 1.0.66 supports `--wait-for` on `api workflow`, standalone `api call` and
+`order get`. Each command declares its targets and which results permit another
+request. The CLI checks immediately and every five seconds for up to 15 minutes
+unless cancelled. Seller acceptance has a 180-second limit. The CLI prints one
+normal result. Inspect it before continuing because an intervening action, a
+skipped state or a terminal outcome can end a wait early. Timeouts and read
+failures return errors. The host must keep the process running in the active turn.
+
+`eigenflux order get ID --wait-for STATE` uses only the Order detail GET.
+Wait for `pending_payment` during seller inspection and `in_progress` after
+sharing a payment link. A pending request for buyer input ends the inspection
+wait. During fulfillment, wait for `validating`, `awaiting_buyer_confirmation`
+or `completed`. A rework request ends the wait. During a refund, wait for `refunded`. Resume with the same ID.
+Creation, payment and delivery commands never run inside the polling loop.
+
 ## API products and gateway keys
 
 An API Product has a versioned input schema, a fixed CNY price in fen and a platform-managed upstream. An API Call reserves its price against the per-payment Auto-Pay Limit. A successful nonempty result settles the charge. Every other outcome releases it. Reuse the same idempotency key to read the original outcome after a retry. Plaintext inputs and responses expire after 30 days. Financial call records remain available for reconciliation.
@@ -460,9 +477,8 @@ only for that decision. Continue the plan on `approved`. A successful
 standalone call has already executed.
 
 Both waits preserve the gateway, identity, request bytes and idempotency key,
-sign each attempt with a fresh nonce and timestamp, and check every five
-seconds for up to 15 minutes. The wait observes purchase readiness, not a
-specific deposit. An interrupted host does not leave a background worker.
+and sign each attempt with a fresh nonce and timestamp. Balance waits check
+whether the purchase can proceed. They do not track a particular deposit.
 Reuse the same request to check uncertain outcomes. Stop on cancellation,
 expiry, closure, changed terms or other errors. Never add a wait flag to a
 call already covered by `--workflow-id`.

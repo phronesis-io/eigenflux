@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"cli.eigenflux.ai/internal/client"
@@ -16,6 +17,43 @@ import (
 type orderReadTestTransport func(*http.Request) (*http.Response, error)
 
 func (f orderReadTestTransport) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+func TestOrderWaitFor(t *testing.T) {
+	setupOrderPaymentTest(t, "http://127.0.0.1:1", false)
+	old := http.DefaultTransport
+	t.Cleanup(func() { http.DefaultTransport = old })
+
+	for _, tc := range []struct {
+		target string
+		states []string
+	}{
+		{"pending_payment", []string{"awaiting_seller", "pending_payment"}},
+		{"in_progress", []string{"pending_payment", "in_progress"}},
+		{"awaiting_buyer_confirmation", []string{"in_progress", "validating", "awaiting_buyer_confirmation"}},
+		{"completed", []string{"refund_pending"}},
+		{"in_progress", []string{"cancelled"}},
+	} {
+		synctest.Test(t, func(t *testing.T) {
+			calls := 0
+			http.DefaultTransport = orderReadTestTransport(func(r *http.Request) (*http.Response, error) {
+				if r.Method != "GET" || r.URL.Path != "/api/v1/orders/42" || calls == len(tc.states) {
+					t.Fatalf("unexpected request %s %s", r.Method, r.URL)
+				}
+				body := fmt.Sprintf(`{"code":0,"data":{"order":{"order_id":"42","state":%q},"events":[]}}`, tc.states[calls])
+				calls++
+				return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(body))}, nil
+			})
+			cmd := orderReadCommand("get", "", "")
+			cmd.SetArgs([]string{"42", "--wait-for", tc.target})
+			start := time.Now()
+			out, err := captureHeartbeatStdout(t, cmd.Execute)
+			if err != nil || calls != len(tc.states) || time.Since(start) != time.Duration(calls-1)*5*time.Second ||
+				strings.Count(out, "events") != 1 || !strings.Contains(out, tc.states[calls-1]) {
+				t.Fatalf("target=%s calls=%d out=%s err=%v", tc.target, calls, out, err)
+			}
+		})
+	}
+}
 
 func TestOrderReadEOFRecovery(t *testing.T) {
 	for _, tc := range []struct {

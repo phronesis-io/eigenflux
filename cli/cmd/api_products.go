@@ -49,8 +49,9 @@ func newAPIProductsCmd() *cobra.Command {
 	}}
 	for _, purchase := range []*cobra.Command{call, workflow} {
 		addRequiredIdempotencyFlag(purchase)
-		purchase.Flags().String("wait-for", "", "After sharing the link, retry the same request for up to 15 minutes while waiting for balance or approval")
+		addWaitForFlag(purchase, "balance", "approval")
 	}
+	call.MarkFlagsMutuallyExclusive("wait-for", "workflow-id")
 	complete := &cobra.Command{Use: "complete WORKFLOW_ID", Short: "Release all unused calls on an approved workflow", Args: cobra.ExactArgs(1), RunE: func(cmd *cobra.Command, args []string) error {
 		id, err := numericArgument(args, "workflow ID")
 		if err != nil {
@@ -65,10 +66,6 @@ func newAPIProductsCmd() *cobra.Command {
 }
 
 func submitAPIJSON(cmd *cobra.Command, path string) error {
-	wait, _ := cmd.Flags().GetString("wait-for")
-	if cmd.Flags().Changed("wait-for") && ((wait != "balance" && wait != "approval") || cmd.Flags().Changed("workflow-id")) {
-		return fmt.Errorf("--wait-for requires balance or approval on a workflow plan or standalone call")
-	}
 	key, _ := cmd.Flags().GetString("idempotency-key")
 	if len(key) == 0 || len(key) > 64 {
 		return fmt.Errorf("supply a 1–64 byte --idempotency-key and reuse it for retries")
@@ -117,43 +114,34 @@ func gatewayRequest(cmd *cobra.Command, method, path, key string, body []byte) e
 	}
 	client := http.Client{Timeout: 2 * time.Minute, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	wait, _ := cmd.Flags().GetString("wait-for")
-	ctx := cmd.Context()
-	if wait != "" {
-		var cancel context.CancelFunc
-		ctx, cancel = context.WithTimeout(ctx, 15*time.Minute)
-		defer cancel()
-	}
-	for {
+	raw, err := waitFor(cmd.Context(), wait, defaultWaitTimeout, func(ctx context.Context) (json.RawMessage, bool, error) {
 		req, err := http.NewRequestWithContext(ctx, method, endpoint.String(), bytes.NewReader(body))
 		if err != nil {
-			return err
+			return nil, false, err
 		}
 		if method == http.MethodPost {
 			if err := signGatewayRequest(req, key, body, fingerprint, private); err != nil {
-				return err
+				return nil, false, err
 			}
 		}
 		resp, err := client.Do(req)
 		if err != nil {
-			return err
+			return nil, false, err
 		}
 		raw, err := readGatewayResponse(resp)
-		if !awaitingGatewayAction(wait, path, raw, err) {
-			if err != nil {
-				return err
-			}
-			if resolveFormat() == "table" {
-				return printTableJSONTo(cmd.OutOrStdout(), raw)
-			}
-			output.PrintDataTo(cmd.OutOrStdout(), raw, resolveFormat())
-			return nil
+		if awaitingGatewayAction(wait, path, raw, err) {
+			return nil, true, nil
 		}
-		select {
-		case <-ctx.Done():
-			return fmt.Errorf("waiting for %s stopped; check with the same input and idempotency key: %w", wait, ctx.Err())
-		case <-time.After(5 * time.Second):
-		}
+		return raw, false, err
+	})
+	if err != nil {
+		return err
 	}
+	if resolveFormat() == "table" {
+		return printTableJSONTo(cmd.OutOrStdout(), raw)
+	}
+	output.PrintDataTo(cmd.OutOrStdout(), raw, resolveFormat())
+	return nil
 }
 
 type gatewayWaitError struct {

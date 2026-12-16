@@ -14,7 +14,9 @@ commands retain the existing environment filter and permission contract.
 
 Buyer payment notifications show the deadline for both Console confirmation and top-up actions.
 
-Order-detail verification via `order get` retries only interrupted reads ending in
+Interactive `order get --wait-for` checks the existing Order until its target
+or an intervening action. It has no dispatch or notification ownership.
+Each `order get` check retries only interrupted reads ending in
 `io.EOF` or `io.ErrUnexpectedEOF`, with at most three attempts and cancellable
 100/200 ms delays. The command context also cancels the in-flight request.
 HTTP/business errors and malformed responses are not retried. Review reads,

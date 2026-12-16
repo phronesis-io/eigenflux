@@ -18,10 +18,8 @@ Choose the smallest useful bounds and respect the owner's budget.
 ## Wait for the owner in the active turn
 
 Start without a wait flag. Keep the original server, gateway, signing identity,
-exact stdin bytes and idempotency key for every retry. Send each actionable
-link in a visible progress message before waiting. Keep the turn open and the
-wait process running. Never ask for a chat acknowledgement or treat one as
-proof of payment or approval.
+exact stdin bytes and idempotency key for every retry. Follow the
+[active wait rules](../SKILL.md#wait-and-resume-in-the-active-turn).
 
 1. On `INSUFFICIENT_BALANCE`, show the required amount and `topup_url`. For an
    explicitly requested top-up amount, follow [Wallet](wallet.md) and share the
@@ -35,13 +33,9 @@ proof of payment or approval.
    authorized steps immediately. This includes automatic approval after funding. A successful standalone call
    already contains the result. Return it without calling again.
 
-Each wait checks every five seconds for up to 15 minutes. Use a long-running
-tool session and follow its output across tool yields. Keep one waiter per
-purchase. If the owner requests a top-up mid-wait, retain the task and continue
-the existing wait after sharing the payment link. Stop on cancellation, expiry,
-closure, changed terms, spending limits or other errors. On interruption or
-timeout, report the last verified state and retain the original request for
-recovery. Never infer success or silently start a new purchase.
+If the owner requests a top-up mid-wait, share the payment link and keep the
+existing wait running. Stop on cancellation, expiry, closure, changed terms,
+spending limits or other errors.
 
 ## Run the approved workflow
 
