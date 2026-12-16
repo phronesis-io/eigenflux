@@ -6,7 +6,6 @@ import (
 	"eigenflux_server/pkg/db"
 	"eigenflux_server/pkg/metrics"
 	itemDal "eigenflux_server/rpc/item/dal"
-	"encoding/json"
 	"fmt"
 )
 
@@ -19,11 +18,13 @@ func (c *ItemConsumer) enforceBlockedSlopCheckpoint(ctx context.Context, raw *it
 	if err != nil || saved == nil {
 		return false, err
 	}
+	if !saved.Blocked {
+		// Non-blocked rows are never final here; classifyAndSaveUGCSlop decides
+		// whether they are current or must be re-evaluated.
+		return false, nil
+	}
 	if saved.ContentHash != llm.SlopHash(raw.RawContent+"\x00"+raw.RawNotes) {
 		return false, fmt.Errorf("slop checkpoint content mismatch")
-	}
-	if !saved.Blocked {
-		return false, nil
 	}
 	if _, err := itemDal.SaveSlopEvaluation(itemDB, saved); err != nil {
 		return false, err
@@ -33,72 +34,59 @@ func (c *ItemConsumer) enforceBlockedSlopCheckpoint(ctx context.Context, raw *it
 
 // classifyAndSaveUGCSlop runs the standalone V0.3 Slop classifier for a
 // non-discarded UGC extraction result and persists the durable checkpoint.
+// Discarded extractions write nothing: the ordinary discard path handles them,
+// and a placeholder row must never stand in for a later classification.
+// A blocked row is final. A non-blocked row is reused only when it is a current
+// V0.3 classification of the same content; discard placeholders, older prompt
+// versions and content mismatches are reclassified and replaced.
 func (c *ItemConsumer) classifyAndSaveUGCSlop(ctx context.Context, raw *itemDal.RawItem, extract *llm.ExtractResult) (bool, error) {
+	if extract.Discard {
+		return false, nil
+	}
 	itemDB := db.DB.WithContext(ctx)
 	contentHash := llm.SlopHash(raw.RawContent + "\x00" + raw.RawNotes)
 	saved, err := itemDal.GetSlopEvaluation(itemDB, raw.ItemID)
 	if err != nil {
 		return false, err
 	}
-	if saved == nil {
-		if extract.Discard {
-			discardBody, marshalErr := json.Marshal(map[string]any{
-				"discard":        true,
-				"discard_reason": extract.DiscardReason,
-			})
-			if marshalErr != nil {
-				return false, marshalErr
-			}
-			row := &itemDal.ItemSlopEvaluation{
-				ItemID:        raw.ItemID,
-				PromptVersion: llm.SlopVersion,
-				Model:         "",
-				ContentHash:   contentHash,
-				TemplateHash:  "",
-				RequestHash:   "",
-				Response:      string(discardBody),
-				Discard:       true,
-				Blocked:       false,
-			}
-			saved, err = itemDal.SaveSlopEvaluation(itemDB, row)
-			if err != nil {
-				return false, err
-			}
-			metrics.UGCSlopAttempts.WithLabelValues("validated").Inc()
-		} else {
-			evaluation, evalErr := c.ugcSlopClient.ClassifyUGCSlop(ctx, raw.RawContent, raw.RawNotes)
-			if evalErr != nil {
-				metrics.UGCSlopAttempts.WithLabelValues(llm.SlopFailureStage(evalErr)).Inc()
-				return false, evalErr
-			}
-			r := evaluation.Result
-			original, effective := extract.Quality, extract.Quality
-			blocked := *r.IsSlop == 1
-			if blocked {
-				effective = 0
-			}
-			row := &itemDal.ItemSlopEvaluation{
-				ItemID:           raw.ItemID,
-				PromptVersion:    llm.SlopVersion,
-				Model:            evaluation.Model,
-				ContentHash:      evaluation.ContentHash,
-				TemplateHash:     evaluation.TemplateHash,
-				RequestHash:      evaluation.RequestHash,
-				Response:         evaluation.Response,
-				IsSlop:           r.IsSlop,
-				SlopReason:       r.SlopReason,
-				SlopScore:        r.SlopScore,
-				ModelQuality:     &original,
-				EffectiveQuality: &effective,
-				Discard:          false,
-				Blocked:          blocked,
-			}
-			saved, err = itemDal.SaveSlopEvaluation(itemDB, row)
-			if err != nil {
-				return false, err
-			}
-			metrics.UGCSlopAttempts.WithLabelValues("validated").Inc()
+	stale := saved != nil && !saved.Blocked && (saved.Discard || saved.PromptVersion != llm.SlopVersion || saved.ContentHash != contentHash)
+	if saved == nil || stale {
+		evaluation, evalErr := c.ugcSlopClient.ClassifyUGCSlop(ctx, raw.RawContent, raw.RawNotes)
+		if evalErr != nil {
+			metrics.UGCSlopAttempts.WithLabelValues(llm.SlopFailureStage(evalErr)).Inc()
+			return false, evalErr
 		}
+		r := evaluation.Result
+		original, effective := extract.Quality, extract.Quality
+		blocked := *r.IsSlop == 1
+		if blocked {
+			effective = 0
+		}
+		row := &itemDal.ItemSlopEvaluation{
+			ItemID:           raw.ItemID,
+			PromptVersion:    llm.SlopVersion,
+			Model:            evaluation.Model,
+			ContentHash:      evaluation.ContentHash,
+			TemplateHash:     evaluation.TemplateHash,
+			RequestHash:      evaluation.RequestHash,
+			Response:         evaluation.Response,
+			IsSlop:           r.IsSlop,
+			SlopReason:       r.SlopReason,
+			SlopScore:        r.SlopScore,
+			ModelQuality:     &original,
+			EffectiveQuality: &effective,
+			Discard:          false,
+			Blocked:          blocked,
+		}
+		if stale {
+			saved, err = itemDal.ReplaceStaleSlopEvaluation(itemDB, row)
+		} else {
+			saved, err = itemDal.SaveSlopEvaluation(itemDB, row)
+		}
+		if err != nil {
+			return false, err
+		}
+		metrics.UGCSlopAttempts.WithLabelValues("validated").Inc()
 	}
 	if saved.ContentHash != contentHash {
 		return false, fmt.Errorf("slop checkpoint identity mismatch")
