@@ -7,12 +7,12 @@ V0.3 AI Slop classification call (`ugc_slop_v03.tmpl`, Prompt-A) for every
 non-discarded UGC broadcast from an authoritative non-PGC publisher. PGC
 retains its existing template and summary path.
 
-Configuration:
+Configuration (validated at Pipeline startup when `UGC_SLOP_ENABLED=true`; invalid values stop the process):
 - `UGC_SLOP_ENABLED`: emergency switch (default `false`); takes effect on Pipeline restart.
-- `UGC_SLOP_MODEL`: model for the standalone classifier (recommended release target: `deepseek-flash` / DeepSeek v4.1 Flash); empty falls back to `LLM_MODEL`.
-- `UGC_SLOP_BASE_URL` / `UGC_SLOP_API_KEY`: optional dedicated provider endpoint and key; empty falls back to `LLM_BASE_URL` / `LLM_API_KEY`.
-- `UGC_SLOP_API_MODE`: `"responses"` (default) or `"chat_completions"` for providers exposing thinking models over `/v1/chat/completions`.
-- `UGC_SLOP_MAX_TOKENS`: max output token budget (defaults to `max(LLM_MAX_TOKENS, 4096)` so reasoning tokens never truncate JSON).
+- `UGC_SLOP_MODEL`: required model for the standalone classifier (release target: `deepseek-v4.1-flash`).
+- `UGC_SLOP_BASE_URL` / `UGC_SLOP_API_KEY`: optional dedicated provider endpoint and key; set both or neither. When both are empty the classifier reuses `LLM_BASE_URL` / `LLM_API_KEY`.
+- `UGC_SLOP_API_MODE`: `"responses"` (default) or `"chat_completions"` for providers exposing thinking models over `/v1/chat/completions`; any other value is rejected.
+- `UGC_SLOP_MAX_TOKENS`: max output token budget, at least `2048` when set (defaults to `max(LLM_MAX_TOKENS, 4096)` so reasoning tokens never truncate JSON).
 
 The standalone classifier uses `temperature=0`, a 60-second context timeout,
 existing bounded retries, and leaves model reasoning at its default (never
@@ -26,7 +26,10 @@ commit atomically: `status` becomes `discarded`, `quality_score` becomes `0`,
 and `distribution_skip_reason` is set to the coarse public category
 `content_slop` (internal `slop_reason` details remain private). Existing
 committed block checkpoints short-circuit retries before invoking either
-extraction or classification models.
+extraction or classification models. Discarded extractions write no checkpoint.
+A non-blocked row is reused only when it is a V0.3 classification of the same
+content; discard placeholders, older prompt versions and content changes are
+reclassified and replaced. Blocked rows are never replaced.
 
 Slop is blocked independently of the quality threshold, even at threshold zero
 and with homepage_eligible=true. Enabled UGC is not draft-indexed before evaluation.

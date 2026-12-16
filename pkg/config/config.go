@@ -312,7 +312,7 @@ func Load() *Config {
 		UGCSlopBaseURL:              getEnv("UGC_SLOP_BASE_URL", ""),
 		UGCSlopModel:                getEnv("UGC_SLOP_MODEL", ""),
 		UGCSlopAPIMode:              strings.ToLower(strings.TrimSpace(getEnv("UGC_SLOP_API_MODE", "responses"))),
-		UGCSlopMaxTokens:            getEnvInt("UGC_SLOP_MAX_TOKENS", 0),
+		UGCSlopMaxTokens:            ugcSlopMaxTokens(),
 		LLMSummaryFidelity:          getEnvBool("LLM_SUMMARY_FIDELITY", false),
 		UGCPublisherSummary:         getEnvBool("UGC_PUBLISHER_SUMMARY", false),
 		PGCPublisherSummary:         getEnvBool("PGC_PUBLISHER_SUMMARY", false),
@@ -552,6 +552,30 @@ func (c *Config) ValidateCommissionDiscoveryConfiguration() error {
 	return nil
 }
 
+// ValidateUGCSlopConfiguration fails fast when the standalone UGC Slop gate is
+// enabled with an incomplete or ambiguous classifier configuration.
+func (c *Config) ValidateUGCSlopConfiguration() error {
+	if c == nil || !c.UGCSlopEnabled {
+		return nil
+	}
+	if strings.TrimSpace(c.UGCSlopModel) == "" {
+		return errors.New("UGC_SLOP_MODEL is required when UGC_SLOP_ENABLED=true")
+	}
+	switch mode := strings.ToLower(strings.TrimSpace(c.UGCSlopAPIMode)); mode {
+	case "responses", "chat_completions":
+		c.UGCSlopAPIMode = mode
+	default:
+		return fmt.Errorf("UGC_SLOP_API_MODE must be responses or chat_completions, got %q", c.UGCSlopAPIMode)
+	}
+	if (strings.TrimSpace(c.UGCSlopBaseURL) == "") != (strings.TrimSpace(c.UGCSlopApiKey) == "") {
+		return errors.New("UGC_SLOP_BASE_URL and UGC_SLOP_API_KEY must be both set or both empty")
+	}
+	if c.UGCSlopMaxTokens != 0 && c.UGCSlopMaxTokens < 2048 {
+		return fmt.Errorf("UGC_SLOP_MAX_TOKENS must be at least 2048, got %d", c.UGCSlopMaxTokens)
+	}
+	return nil
+}
+
 var commissionIntegrationRunIDPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{7,63}$`)
 
 type CommissionIntegration struct {
@@ -673,6 +697,20 @@ func getEnvInt(key string, fallback int) int {
 		}
 	}
 	return fallback
+}
+
+// ugcSlopMaxTokens returns 0 when unset and -1 when set but not an integer, so
+// ValidateUGCSlopConfiguration rejects a malformed value instead of ignoring it.
+func ugcSlopMaxTokens() int {
+	v := strings.TrimSpace(os.Getenv("UGC_SLOP_MAX_TOKENS"))
+	if v == "" {
+		return 0
+	}
+	n, err := strconv.Atoi(v)
+	if err != nil {
+		return -1
+	}
+	return n
 }
 
 func getEnvInt64(key string, fallback int64) int64 {
