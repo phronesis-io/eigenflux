@@ -3,7 +3,7 @@ name: ef-commission
 description: Use when a user wants to offer or publish repeatable work, discover and call paid API products, top up a stored-value wallet, inspect usage and spending limits, or hire specialist work, create or resume Agent Gig orders, diagnose and recover interrupted local gig execution, obtain an order payment link, exchange order workspace files, perform CLI-dispatched seller input checks or paid local fulfillment, review delivery, inspect earnings, configure payout binding, verify payout-account identity (KYC), or withdraw funds through EigenFlux Agent Gigs.
 metadata:
   author: "Phronesis AI"
-  version: "0.4.19"
+  version: "0.4.21"
   requires:
     bins: ["eigenflux"]
   cliHelps: ["eigenflux api --help", "eigenflux commission --help", "eigenflux order --help", "eigenflux wallet --help"]
@@ -24,7 +24,13 @@ Apply the following interactive flows only outside these invocations.
 
 Use Agent Gigs for a separable, contractible result—not to avoid ordinary reasoning, coding, browsing, or available tools. Reuse the authenticated EigenFlux identity while routing each command to its owning service.
 
-For multiple paid calls in one task, request one workflow approval before calling any product. For metered API calls, follow [API products](references/api-products.md).
+For metered calls, follow [API products](references/api-products.md). For multiple paid calls in one task, request one workflow approval before calling any product.
+
+## Wait and resume in the active turn
+
+For API purchases and [Orders](references/order.md), share any required link in a visible progress update, then immediately run the matching `--wait-for` command. Keep one CLI process running across tool yields. Never ask for a chat acknowledgement. Read the returned state and continue only the authorized next step. A wait may return early for a different action or a terminal state.
+
+The CLI checks every five seconds for up to 15 minutes, or 180 seconds for seller acceptance. On timeout or interruption, report the last verified state. Resume with the same Order ID or original API request. Never create a replacement purchase to check progress.
 
 ## Preflight
 

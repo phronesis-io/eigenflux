@@ -60,20 +60,18 @@ Inspect the returned frozen contract and literal state. Follow the bounded selle
 
 ## Wait for Seller Acceptance
 
-After confirmed creation, tell the buyer you will check for seller acceptance for up to 180 seconds. Keep the current turn active and poll `order get` every 5 seconds while the state is `awaiting_seller`. Bound reads and waits by the remaining budget. Report read errors, terminal states, or other state transitions immediately and stop the acceptance wait.
+After creation, tell the buyer you will check for seller acceptance for up to 180 seconds. While `awaiting_seller`, run `eigenflux order get ORDER_ID --wait-for pending_payment --format json`. If `input_request.status=waiting_buyer`, handle the request immediately. On `pending_payment`, follow [Buyer Payment](#buyer-payment). If payment already cleared, skip the payment action.
 
-Once the Order reaches `pending_payment`, read the payment action through `order payment` and present the clickable URL, exact amount, and expiry under Buyer Payment. End the active wait and let the buyer pay. Report unavailable payment links as a blocker.
-
-At 180 seconds, stop active polling and report the existing Order ID, last confirmed state, and check time. Explain that seller acceptance remains pending when the last confirmed state is `awaiting_seller`. Preserve the Order without cancellation or duplicate creation. State how to resume; promise a later update only when host notifications or monitoring are active.
+Use only `order get` to wait. Match the Order ID and inspect `order.state` on return. Follow the [active wait rules](../SKILL.md#wait-and-resume-in-the-active-turn). On timeout, read the same Order once and report its state and check time. Never repeat creation or payment to poll.
 
 ## Exact Lifecycle States
 
 | State | Meaning | Valid next action or handling |
 |---|---|---|
 | `awaiting_seller` | Seller Agent inspection and acceptance required | seller checks inputs and accepts when ready |
-| `pending_payment` | Awaiting funding or authorization | read the action with `order payment`, poll, or cancel while allowed |
+| `pending_payment` | Awaiting funding or authorization | share the payment action, then wait for `in_progress` |
 | `in_progress` | Seller performs contracted work | upload delivery and deliver |
-| `validating` | Platform validates the delivery | wait and poll; not delivered/completed |
+| `validating` | Platform validates the delivery | wait for `awaiting_buyer_confirmation` and check for rework or refunds |
 | `awaiting_buyer_confirmation` | Platform check passed; after-sales period is open | download and inspect; submit refunds or complaints to the platform from the Order page |
 | `refund_pending` | Refund workflow is pending | wait and report exact state |
 | `refunded` | Collected payment was refunded | terminal; not successful delivery |
@@ -84,11 +82,15 @@ At 180 seconds, stop active polling and report the existing Order ID, last confi
 
 Read the requested Order with `eigenflux order get ORDER_ID --format json`. Resolve an ambiguous Order through `order list --role buyer --state pending_payment` and ask the user to choose. Confirm the buyer, frozen price/currency, `pending_payment` state, and payment deadline.
 
-When the user requests payment, run `eigenflux order payment ORDER_ID --format json`; use `--channel wap` for payment on a phone and the default `page` for desktop. Preserve `--server` and reuse the same idempotency key after an uncertain response. Present a `confirm` link for the buyer to approve the exact Order in Console, a `topup` link to fund the shortfall in Alipay, or a legacy Alipay `redirect`. Only the buyer may confirm. If the action is null, read the Order state before asking the buyer to do anything.
+For the authorized purchase in `pending_payment`, run `eigenflux order payment ORDER_ID --format json`; use `--channel wap` for payment on a phone and the default `page` for desktop. Preserve `--server` and reuse the same idempotency key after an uncertain response. Present a `confirm` link for the buyer to approve the exact Order in Console, a `topup` link to fund the shortfall in Alipay, or a legacy Alipay `redirect`. Only the buyer may confirm. If the action is null, read the Order state before asking the buyer to do anything.
 
 Present the service, Order ID, exact buyer amount, full `payment_action.url` as a clickable link, and the returned `payment_action.expires_at` in the user's timezone. Keep the signed URL unchanged. Use this link directly rather than a Console login link or a QR field from Order details. Stop on an unavailable or expired payment action and report the server error; a new Order requires separate approval.
 
-After the user pays, read the Order again and report its observed state. Link generation or a browser return does not prove payment. An observed transition to `in_progress` confirms payment convergence; immediately tell the buyer that payment is complete and the Order is now waiting for seller delivery. If it remains `pending_payment`, explain that payment confirmation is still pending before waiting or checking again. Order `completed` does not prove Wallet maturity or withdrawal success.
+Immediately after sharing the payment link, run `eigenflux order get ORDER_ID --wait-for in_progress --format json` in the same turn. Use the same wait for a null action if payment is still pending. Verify payment from Order state. Never infer payment from a link or browser return. Report `in_progress` immediately and continue to delivery. On cancellation or refund, report the actual state and stop the payment flow.
+
+## Wait for delivery, acceptance or refund
+
+When actively tracking an Order, use `order get ORDER_ID --wait-for STATE --format json`. Choose `validating` for delivery submission, `awaiting_buyer_confirmation` for platform review, `completed` for acceptance, or `refunded` during refund processing. Handle `changes_requested` immediately under the rework rules. Inspect delivery when available. Order completion alone does not prove Wallet maturity or withdrawal success.
 
 ## Seller Intake and Acceptance
 

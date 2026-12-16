@@ -2,7 +2,7 @@ package cmd
 
 import (
 	"bytes"
-	"cli.eigenflux.ai/internal/output"
+	"context"
 	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/base64"
@@ -13,11 +13,13 @@ import (
 	"net/http"
 	"net/url"
 	"strconv"
+	"strings"
 	"time"
 
 	"cli.eigenflux.ai/internal/auth"
 	"cli.eigenflux.ai/internal/config"
 	"cli.eigenflux.ai/internal/gatewaysign"
+	"cli.eigenflux.ai/internal/output"
 	"github.com/spf13/cobra"
 )
 
@@ -42,11 +44,14 @@ func newAPIProductsCmd() *cobra.Command {
 		return submitAPIJSON(cmd, path)
 	}}
 	call.Flags().Int64("workflow-id", 0, "use an approved workflow instead of a single purchase")
-	addRequiredIdempotencyFlag(call)
 	workflow := &cobra.Command{Use: "workflow", Short: "Request one approval for a JSON plan on stdin, or repeat it to check its state", Args: cobra.NoArgs, RunE: func(cmd *cobra.Command, _ []string) error {
 		return submitAPIJSON(cmd, "/v1/workflows")
 	}}
-	addRequiredIdempotencyFlag(workflow)
+	for _, purchase := range []*cobra.Command{call, workflow} {
+		addRequiredIdempotencyFlag(purchase)
+		addWaitForFlag(purchase, "balance", "approval")
+	}
+	call.MarkFlagsMutuallyExclusive("wait-for", "workflow-id")
 	complete := &cobra.Command{Use: "complete WORKFLOW_ID", Short: "Release all unused calls on an approved workflow", Args: cobra.ExactArgs(1), RunE: func(cmd *cobra.Command, args []string) error {
 		id, err := numericArgument(args, "workflow ID")
 		if err != nil {
@@ -97,37 +102,94 @@ func gatewayRequest(cmd *cobra.Command, method, path, key string, body []byte) e
 		return fmt.Errorf("gateway requires HTTPS or loopback HTTP")
 	}
 	endpoint.Path = path
-	req, err := http.NewRequestWithContext(cmd.Context(), method, endpoint.String(), bytes.NewReader(body))
-	if err != nil {
-		return err
-	}
+	var private ed25519.PrivateKey
+	var fingerprint string
 	if method == http.MethodPost {
-		public, private, err := auth.LoadIdentity(profile.Name)
+		var public ed25519.PublicKey
+		public, private, err = auth.LoadIdentity(profile.Name)
 		if err != nil {
 			return err
 		}
-		var entropy [16]byte
-		if _, err := rand.Read(entropy[:]); err != nil {
-			return err
-		}
-		nonce := base64.RawURLEncoding.EncodeToString(entropy[:])
-		timestamp := strconv.FormatInt(time.Now().UnixMilli(), 10)
-		transcript, err := gatewaysign.Canonical(method, endpoint.Host, endpoint.EscapedPath(), endpoint.RawQuery, timestamp, nonce, key, body)
-		if err != nil {
-			return err
-		}
-		req.Header.Set("Content-Type", "application/json")
-		req.Header.Set("Idempotency-Key", key)
-		req.Header.Set("EF-Key", auth.IdentityFingerprint(public))
-		req.Header.Set("EF-Nonce", nonce)
-		req.Header.Set("EF-Timestamp", timestamp)
-		req.Header.Set("EF-Signature", base64.RawURLEncoding.EncodeToString(ed25519.Sign(private, transcript)))
+		fingerprint = auth.IdentityFingerprint(public)
 	}
 	client := http.Client{Timeout: 2 * time.Minute, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-	resp, err := client.Do(req)
+	wait, _ := cmd.Flags().GetString("wait-for")
+	raw, err := waitFor(cmd.Context(), wait, defaultWaitTimeout, func(ctx context.Context) (json.RawMessage, bool, error) {
+		req, err := http.NewRequestWithContext(ctx, method, endpoint.String(), bytes.NewReader(body))
+		if err != nil {
+			return nil, false, err
+		}
+		if method == http.MethodPost {
+			if err := signGatewayRequest(req, key, body, fingerprint, private); err != nil {
+				return nil, false, err
+			}
+		}
+		resp, err := client.Do(req)
+		if err != nil {
+			return nil, false, err
+		}
+		raw, err := readGatewayResponse(resp)
+		if awaitingGatewayAction(wait, path, raw, err) {
+			return nil, true, nil
+		}
+		return raw, false, err
+	})
 	if err != nil {
 		return err
 	}
+	if resolveFormat() == "table" {
+		return printTableJSONTo(cmd.OutOrStdout(), raw)
+	}
+	output.PrintDataTo(cmd.OutOrStdout(), raw, resolveFormat())
+	return nil
+}
+
+type gatewayWaitError struct {
+	action, message string
+}
+
+func (e *gatewayWaitError) Error() string { return e.message }
+
+// Return at the next owner action so the agent can deliver its link immediately.
+// A product response may itself contain a "state" field. Never poll that result.
+func awaitingGatewayAction(wait, path string, raw json.RawMessage, err error) bool {
+	if wait == "" {
+		return false
+	}
+	if err != nil {
+		required, ok := err.(*gatewayWaitError)
+		return ok && required.action == wait
+	}
+	if wait != "approval" || path != "/v1/workflows" {
+		return false
+	}
+	var plan struct {
+		State string `json:"state"`
+	}
+	return json.Unmarshal(raw, &plan) == nil && plan.State == "pending"
+}
+
+func signGatewayRequest(req *http.Request, key string, body []byte, fingerprint string, private ed25519.PrivateKey) error {
+	var entropy [16]byte
+	if _, err := rand.Read(entropy[:]); err != nil {
+		return err
+	}
+	nonce := base64.RawURLEncoding.EncodeToString(entropy[:])
+	timestamp := strconv.FormatInt(time.Now().UnixMilli(), 10)
+	transcript, err := gatewaysign.Canonical(req.Method, req.URL.Host, req.URL.EscapedPath(), req.URL.RawQuery, timestamp, nonce, key, body)
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Idempotency-Key", key)
+	req.Header.Set("EF-Key", fingerprint)
+	req.Header.Set("EF-Nonce", nonce)
+	req.Header.Set("EF-Timestamp", timestamp)
+	req.Header.Set("EF-Signature", base64.RawURLEncoding.EncodeToString(ed25519.Sign(private, transcript)))
+	return nil
+}
+
+func readGatewayResponse(resp *http.Response) (json.RawMessage, error) {
 	defer resp.Body.Close()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		var result struct {
@@ -161,30 +223,34 @@ func gatewayRequest(cmd *cobra.Command, method, path, key string, body []byte) e
 				if result.ExpiresAt > 0 {
 					message += fmt.Sprintf(" expires_at=%d", result.ExpiresAt)
 				}
-				message += ". Ask the owner to confirm this single call. After approval, repeat the same product, exact stdin bytes and --idempotency-key; the CLI signs each attempt with a fresh nonce."
+				message += ". Ask the owner to confirm this single call. Immediately resume with --wait-for approval using the same product, exact stdin bytes and --idempotency-key; the CLI signs each attempt with a fresh nonce."
 			}
 		case "INSUFFICIENT_BALANCE":
 			if result.TopupURL != "" {
 				message += fmt.Sprintf(" topup_url=%q", result.TopupURL)
 			}
-			message += ". Ask the owner to top up. After the credit posts, repeat the same command, exact stdin bytes and --idempotency-key."
+			if resp.Request == nil || !strings.HasPrefix(resp.Request.URL.Path, "/v1/workflows/") {
+				message += ". Ask the owner to top up. Immediately resume with --wait-for balance using the same command, exact stdin bytes and --idempotency-key."
+			}
 		case "APPROVAL_EXPIRED", "APPROVAL_CANCELLED":
 			message += ". This approval is closed. Ask the owner before starting a new purchase with a new --idempotency-key."
 		}
 		if after := resp.Header.Get("Retry-After"); after != "" {
 			message += fmt.Sprintf(" Retry-After=%q", after)
 		}
-		return fmt.Errorf("%s", message)
+		if resp.StatusCode == http.StatusPaymentRequired && result.ErrorCode == "INSUFFICIENT_BALANCE" {
+			return nil, &gatewayWaitError{"balance", message}
+		}
+		if resp.StatusCode == http.StatusForbidden && result.ErrorCode == "AUTO_PAY_LIMIT_EXCEEDED" && result.ConfirmationURL != "" {
+			return nil, &gatewayWaitError{"approval", message}
+		}
+		return nil, fmt.Errorf("%s", message)
 	}
 	var raw json.RawMessage
 	if err := json.NewDecoder(resp.Body).Decode(&raw); err != nil {
-		return err
+		return nil, err
 	}
-	if resolveFormat() == "table" {
-		return printTableJSONTo(cmd.OutOrStdout(), raw)
-	}
-	output.PrintDataTo(cmd.OutOrStdout(), raw, resolveFormat())
-	return nil
+	return raw, nil
 }
 
 func init() { rootCmd.AddCommand(newAPIProductsCmd()) }
