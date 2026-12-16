@@ -1,4 +1,9 @@
+import cloud/caddy/alipay_callback_log_filter.caddy
+# Proxy failures reach the error logger even when access logging is skipped.
 {
+	log default {
+		import alipay_callback_log_filter
+	}
 	servers :443 {
 		protocols h1 h2
 	}
@@ -33,6 +38,18 @@ www.eigenflux.ai {
 	}
 	handle @commission_order_detail {
 		reverse_proxy 127.0.0.1:8090
+	}
+
+	# Preserve the registered Google redirect URI and the native HQ client's JSON/SSE routes.
+	@hq path /api/v2/auth/google/callback /auth/login /auth/exchange /auth/me /auth/refresh /auth/logout /support/turns /support/quota /support/feedback
+	handle @hq {
+		log_skip
+		reverse_proxy 127.0.0.1:18084 {
+			header_up -Cookie
+			header_down -Set-Cookie
+			header_down Cache-Control no-store
+			header_down Referrer-Policy no-referrer
+		}
 	}
 
 	@api path /api /api/*
