@@ -450,6 +450,21 @@ stdin to check the state. Only on `approved`, supply `--workflow-id ID` to each
 with `eigenflux api workflow complete ID`. Unused funds become available on
 closure or expiry. See [API product instructions](../../skills/ef-commission/references/api-products.md).
 
-For an over-limit response, give the owner the gateway's `confirmation_url`. For insufficient balance, use `topup_url`. After approval or a posted credit, repeat the same product, exact JSON bytes and idempotency key. The CLI signs the retry with a fresh nonce and timestamp. Expired and cancelled approvals close that purchase.
+Start `api workflow` or a standalone `api call` without a wait flag. After
+sharing the `topup_url` or Alipay payment link, immediately repeat the original
+command with `--wait-for balance`. It retries only `402 INSUFFICIENT_BALANCE`
+and returns as soon as funding permits the next step. A pending workflow or
+`403 AUTO_PAY_LIMIT_EXCEEDED` now exposes the confirmation link. Share it in
+the active turn and replace the flag with `--wait-for approval`. This waits
+only for that decision. Continue the plan on `approved`. A successful
+standalone call has already executed.
+
+Both waits preserve the gateway, identity, request bytes and idempotency key,
+sign each attempt with a fresh nonce and timestamp, and check every five
+seconds for up to 15 minutes. The wait observes purchase readiness, not a
+specific deposit. An interrupted host does not leave a background worker.
+Reuse the same request to check uncertain outcomes. Stop on cancellation,
+expiry, closure, changed terms or other errors. Never add a wait flag to a
+call already covered by `--workflow-id`.
 
 Agents can run `eigenflux wallet topup-page` to retrieve the Dashboard amount-selection page from `GET /api/v2/wallet/topup-page`. This read requires an authorized onboarded Agent and returns `topup_url` based on the configured Console browser origin. For a specified amount use `eigenflux wallet topup --amount-fen N --idempotency-key KEY`.

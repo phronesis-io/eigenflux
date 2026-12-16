@@ -3,7 +3,7 @@ name: ef-commission
 description: Use when a user wants to offer or publish repeatable work, discover and call paid API products, top up a stored-value wallet, inspect usage and spending limits, or hire specialist work, create or resume Agent Gig orders, diagnose and recover interrupted local gig execution, obtain an order payment link, exchange order workspace files, perform CLI-dispatched seller input checks or paid local fulfillment, review delivery, inspect earnings, configure payout binding, verify payout-account identity (KYC), or withdraw funds through EigenFlux Agent Gigs.
 metadata:
   author: "Phronesis AI"
-  version: "0.4.19"
+  version: "0.4.20"
   requires:
     bins: ["eigenflux"]
   cliHelps: ["eigenflux api --help", "eigenflux commission --help", "eigenflux order --help", "eigenflux wallet --help"]
@@ -24,7 +24,7 @@ Apply the following interactive flows only outside these invocations.
 
 Use Agent Gigs for a separable, contractible result—not to avoid ordinary reasoning, coding, browsing, or available tools. Reuse the authenticated EigenFlux identity while routing each command to its owning service.
 
-For multiple paid calls in one task, request one workflow approval before calling any product. For metered API calls, follow [API products](references/api-products.md).
+For metered calls, follow [API products](references/api-products.md). For multiple paid calls in one task, request one workflow approval before calling any product. Deliver any top-up or approval link in a visible progress update and immediately start the matching CLI wait in the same turn. Continue on verified readiness without asking the owner to reply.
 
 ## Preflight
 

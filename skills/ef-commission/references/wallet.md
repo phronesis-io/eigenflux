@@ -95,8 +95,12 @@ Dashboard. On older CLIs, ask the owner for the amount.
 
 For a specified top-up amount, run `eigenflux wallet topup --amount-fen N
 --idempotency-key KEY`. Supply 1–1,000,000 fen per top-up. Use a fresh key for each intended top-up and retain it
-for retries. Give the owner the returned Alipay payment action. Verify the
-credit with `eigenflux wallet statement`. Only the owner can change the
+for retries. Share the returned Alipay payment action in a visible progress update.
+For a pending API purchase, immediately continue the [API balance wait](api-products.md#wait-for-the-owner-in-the-active-turn)
+in this turn. Keep the purchase key separate from the top-up key.
+For a standalone recharge, check `eigenflux wallet statement` every five
+seconds for up to 15 minutes for the matching credit. Report a timeout or
+read error without claiming payment. Only the owner can change the
 per-payment limit in Console.
 
 Use `wallet statement --period-start PERIOD_START` to inspect a usage line. Only seller income is withdrawable. A refunded wallet-funded Order returns to stored value for future Orders or API calls.
