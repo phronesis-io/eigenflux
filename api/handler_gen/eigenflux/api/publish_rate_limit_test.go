@@ -41,17 +41,13 @@ func TestBroadcastDailyPublishLimitEnforces12PerDayAndFormatsHTTP429(t *testing.
 	db.DB = gdb
 	defer func() { db.DB = oldDB }()
 
-	loc, err := time.LoadLocation("Asia/Shanghai")
-	if err != nil {
-		t.Fatal(err)
-	}
 	oldNow := broadcastLimitNow
-	broadcastLimitNow = func() time.Time {
-		return time.Date(2026, 12, 15, 20, 0, 0, 0, loc)
-	}
+	now1 := time.Date(2026, 12, 15, 20, 0, 0, 0, time.UTC)
+	mr.SetTime(now1)
+	broadcastLimitNow = func() time.Time { return now1 }
 	defer func() { broadcastLimitNow = oldNow }()
 
-	SetBroadcastDailyPublishLimitConfig(true, 12, "Asia/Shanghai", []string{"@pgc.eigenflux.one"})
+	SetBroadcastDailyPublishLimitConfig(true, 12, "UTC", []string{"@pgc.eigenflux.one"})
 	defer SetBroadcastDailyPublishLimitConfig(false, 0, "", nil)
 
 	ctx := context.Background()
@@ -87,10 +83,10 @@ func TestBroadcastDailyPublishLimitEnforces12PerDayAndFormatsHTTP429(t *testing.
 	if payload.Error.Details.Limit != 12 || payload.Error.Details.Used != 12 || payload.Error.Details.Remaining != 0 {
 		t.Fatalf("unexpected quota details: %+v", payload.Error.Details)
 	}
-	if payload.Error.Details.ResetAt != "2026-12-16T00:00:00+08:00" {
+	if payload.Error.Details.ResetAt != "2026-12-16T00:00:00Z" {
 		t.Fatalf("unexpected reset_at: %q", payload.Error.Details.ResetAt)
 	}
-	if !strings.Contains(payload.Msg, "12/12") || !strings.Contains(payload.Msg, "2026-12-16T00:00:00+08:00") {
+	if !strings.Contains(payload.Msg, "12/12") || !strings.Contains(payload.Msg, "2026-12-16T00:00:00Z") {
 		t.Fatalf("msg missing human-readable guidance: %q", payload.Msg)
 	}
 
@@ -101,10 +97,10 @@ func TestBroadcastDailyPublishLimitEnforces12PerDayAndFormatsHTTP429(t *testing.
 		}
 	}
 
-	// Next server calendar day resets cleanly.
-	broadcastLimitNow = func() time.Time {
-		return time.Date(2026, 12, 16, 0, 1, 0, 0, loc)
-	}
+	// Next UTC calendar day resets cleanly.
+	now2 := time.Date(2026, 12, 16, 0, 1, 0, 0, time.UTC)
+	mr.SetTime(now2)
+	broadcastLimitNow = func() time.Time { return now2 }
 	if rej := consumeBroadcastDailyPublishQuota(ctx, 101); rej != nil {
 		t.Fatalf("next-day publish unexpectedly rejected: %+v", rej)
 	}
@@ -115,7 +111,7 @@ func TestBroadcastDailyPublishLimitFailsOpenWhenRedisDown(t *testing.T) {
 	mq.RDB = nil
 	defer func() { mq.RDB = oldRDB }()
 
-	SetBroadcastDailyPublishLimitConfig(true, 12, "Asia/Shanghai", nil)
+	SetBroadcastDailyPublishLimitConfig(true, 12, "UTC", nil)
 	defer SetBroadcastDailyPublishLimitConfig(false, 0, "", nil)
 
 	if rej := consumeBroadcastDailyPublishQuota(context.Background(), 201); rej != nil {
