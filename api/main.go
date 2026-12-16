@@ -279,6 +279,14 @@ func main() {
 		}
 	}
 
+	// Verified Commission listing broadcasts are exempt from the daily UGC cap.
+	// Client creation is lazy; lookup failures keep the ordinary cap.
+	if listingSource, err := commissionservice.NewClient(cfg.CommissionSourceService, rpcx.ClientOptions(r)...); err == nil {
+		apihandler.SetBroadcastCommissionListingSource(listingSource)
+	} else {
+		log.Printf("Commission listing broadcast exemption unavailable: %v", err)
+	}
+
 	// Wire RPC clients for generated handlers
 	clients.ProfileClient = profileClient
 	clients.ItemClient = itemClient

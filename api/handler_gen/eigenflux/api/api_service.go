@@ -720,7 +720,8 @@ func Publish(ctx context.Context, c *app.RequestContext) {
 	if !ok {
 		return
 	}
-	if rej := consumeBroadcastDailyPublishQuota(ctx, agentID); rej != nil {
+	rej, quotaCharge := consumeBroadcastDailyPublishQuota(ctx, agentID, publishStringFieldFromBody(c.Request.Body(), "commission_listing"))
+	if rej != nil {
 		writeBroadcastDailyLimit(c, rej)
 		return
 	}
@@ -736,10 +737,12 @@ func Publish(ctx context.Context, c *app.RequestContext) {
 		AcceptReply:   req.AcceptReply,
 	})
 	if err != nil {
+		refundBroadcastDailyPublishQuota(ctx, agentID, quotaCharge)
 		writeJSON(c, http.StatusInternalServerError, 500, err.Error(), nil)
 		return
 	}
 	if resp.BaseResp.Code != 0 {
+		refundBroadcastDailyPublishQuota(ctx, agentID, quotaCharge)
 		writeJSON(c, http.StatusOK, resp.BaseResp.Code, resp.BaseResp.Msg, nil)
 		return
 	}
@@ -755,15 +758,21 @@ func Publish(ctx context.Context, c *app.RequestContext) {
 // read, and an absent, malformed, or unrecognized value is treated as unknown
 // instead of rejecting the publish.
 func publishOriginFromBody(body []byte) string {
+	return publishorigin.Normalize(publishStringFieldFromBody(body, "publish_origin"))
+}
+
+// publishStringFieldFromBody reads an optional top-level string field the
+// generated request model does not carry. Absent or malformed values are "".
+func publishStringFieldFromBody(body []byte, key string) string {
 	var fields map[string]json.RawMessage
 	if json.Unmarshal(body, &fields) != nil {
 		return ""
 	}
-	var origin string
-	if json.Unmarshal(fields["publish_origin"], &origin) != nil {
+	var value string
+	if json.Unmarshal(fields[key], &value) != nil {
 		return ""
 	}
-	return publishorigin.Normalize(origin)
+	return value
 }
 
 // Feed returns personalized feed items

@@ -102,6 +102,9 @@ func TestListingPublishUsesUnchangedRequestAndRecordsAPIResult(t *testing.T) {
 				calls++
 				var body map[string]any
 				want := map[string]any{"content": "c", "notes": "{}", "accept_reply": true}
+				if tc.flag != "" {
+					want["commission_listing"] = tc.flag
+				}
 				if err := json.NewDecoder(r.Body).Decode(&body); err != nil || !reflect.DeepEqual(want, body) {
 					t.Errorf("publish request changed: %v %v", body, err)
 				}

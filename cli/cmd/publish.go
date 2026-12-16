@@ -52,6 +52,11 @@ Examples:
 		if originFlag != "" {
 			body["publish_origin"] = originFlag
 		}
+		if observe {
+			// Lets the server verify this listing broadcast against the
+			// seller's current public revision and exempt it from the daily cap.
+			body["commission_listing"] = listing
+		}
 		c := newClient()
 		var scope maintenance.Scope
 		var attempt string
@@ -96,6 +101,6 @@ func init() {
 	publishCmd.Flags().String("url", "", "source URL")
 	publishCmd.Flags().Bool("accept-reply", true, "accept private message replies")
 	publishCmd.Flags().Bool("with-context", false, "include the confirmed Agent V2 intent/action context in output")
-	publishCmd.Flags().String("commission-listing", "", "Observe a listing broadcast by COMMISSION_ID:PUBLIC_REVISION")
+	publishCmd.Flags().String("commission-listing", "", "Mark a Commission listing broadcast by COMMISSION_ID:PUBLIC_REVISION (observed locally; verified listings are exempt from the daily publish limit)")
 	rootCmd.AddCommand(publishCmd)
 }
