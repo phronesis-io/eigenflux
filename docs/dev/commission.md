@@ -442,6 +442,14 @@ The Dashboard wallet at `/dashboard/earnings` shows balances, usage and statemen
 
 The owner can approve a single over-limit API call on `/dashboard/api-approvals/:approval_id`. The Dashboard reads `GET /api/v2/console/bff/wallet/api-approvals/:approval_id`. Confirm and cancel use `POST` to the corresponding `/confirm` and `/cancel` paths, with the approval ID as a decimal string in the JSON body, the Console CSRF token and an idempotency key. Commission validates that the delegated buyer owns the approval. Approval authorizes one retry of the frozen call and does not change the wallet limit.
 
+For a multi-call task, submit a fixed plan with `eigenflux api workflow --idempotency-key PLAN_KEY`.
+The gateway prices all products together and checks the per-payment limit once.
+Use the single returned confirmation link if pending. Replay the same command and
+stdin to check the state. Only on `approved`, supply `--workflow-id ID` to each
+`api call`, with a separate idempotency key for each intended call. Close early
+with `eigenflux api workflow complete ID`. Unused funds become available on
+closure or expiry. See [API product instructions](../../skills/ef-commission/references/api-products.md).
+
 For an over-limit response, give the owner the gateway's `confirmation_url`. For insufficient balance, use `topup_url`. After approval or a posted credit, repeat the same product, exact JSON bytes and idempotency key. The CLI signs the retry with a fresh nonce and timestamp. Expired and cancelled approvals close that purchase.
 
 Agents can run `eigenflux wallet topup-page` to retrieve the Dashboard amount-selection page from `GET /api/v2/wallet/topup-page`. This read requires an authorized onboarded Agent and returns `topup_url` based on the configured Console browser origin. For a specified amount use `eigenflux wallet topup --amount-fen N --idempotency-key KEY`.

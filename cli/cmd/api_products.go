@@ -31,23 +31,48 @@ func newAPIProductsCmd() *cobra.Command {
 		if err != nil {
 			return err
 		}
-		key, _ := cmd.Flags().GetString("idempotency-key")
-		if len(key) == 0 || len(key) > 64 {
-			return fmt.Errorf("supply a 1–64 byte --idempotency-key and reuse it for retries")
+		path := "/v1/call/" + strconv.FormatInt(id, 10)
+		if cmd.Flags().Changed("workflow-id") {
+			workflow, _ := cmd.Flags().GetInt64("workflow-id")
+			if workflow <= 0 {
+				return fmt.Errorf("workflow ID must be a positive integer")
+			}
+			path = "/v1/workflows/" + strconv.FormatInt(workflow, 10) + "/call/" + strconv.FormatInt(id, 10)
 		}
-		body, err := io.ReadAll(io.LimitReader(cmd.InOrStdin(), 1<<20+1))
+		return submitAPIJSON(cmd, path)
+	}}
+	call.Flags().Int64("workflow-id", 0, "use an approved workflow instead of a single purchase")
+	addRequiredIdempotencyFlag(call)
+	workflow := &cobra.Command{Use: "workflow", Short: "Request one approval for a JSON plan on stdin, or repeat it to check its state", Args: cobra.NoArgs, RunE: func(cmd *cobra.Command, _ []string) error {
+		return submitAPIJSON(cmd, "/v1/workflows")
+	}}
+	addRequiredIdempotencyFlag(workflow)
+	complete := &cobra.Command{Use: "complete WORKFLOW_ID", Short: "Release all unused calls on an approved workflow", Args: cobra.ExactArgs(1), RunE: func(cmd *cobra.Command, args []string) error {
+		id, err := numericArgument(args, "workflow ID")
 		if err != nil {
 			return err
 		}
-		if len(body) > 1<<20 || !json.Valid(body) {
-			return fmt.Errorf("stdin must contain valid JSON of at most 1 MiB")
-		}
-		return gatewayRequest(cmd, http.MethodPost, "/v1/call/"+strconv.FormatInt(id, 10), key, body)
+		return gatewayRequest(cmd, http.MethodPost, fmt.Sprintf("/v1/workflows/%d/complete", id), fmt.Sprintf("complete-%d", id), []byte("{}"))
 	}}
-	addRequiredIdempotencyFlag(call)
+	workflow.AddCommand(complete)
 	group.PersistentFlags().String("gateway", "", "override the API product gateway origin")
-	group.AddCommand(products, call)
+	group.AddCommand(products, call, workflow)
 	return group
+}
+
+func submitAPIJSON(cmd *cobra.Command, path string) error {
+	key, _ := cmd.Flags().GetString("idempotency-key")
+	if len(key) == 0 || len(key) > 64 {
+		return fmt.Errorf("supply a 1–64 byte --idempotency-key and reuse it for retries")
+	}
+	body, err := io.ReadAll(io.LimitReader(cmd.InOrStdin(), 1<<20+1))
+	if err != nil {
+		return err
+	}
+	if len(body) > 1<<20 || !json.Valid(body) {
+		return fmt.Errorf("stdin must contain valid JSON of at most 1 MiB")
+	}
+	return gatewayRequest(cmd, http.MethodPost, path, key, body)
 }
 
 func gatewayRequest(cmd *cobra.Command, method, path, key string, body []byte) error {
@@ -142,7 +167,7 @@ func gatewayRequest(cmd *cobra.Command, method, path, key string, body []byte) e
 			if result.TopupURL != "" {
 				message += fmt.Sprintf(" topup_url=%q", result.TopupURL)
 			}
-			message += ". Ask the owner to top up. After the credit posts, repeat the same product, exact stdin bytes and --idempotency-key."
+			message += ". Ask the owner to top up. After the credit posts, repeat the same command, exact stdin bytes and --idempotency-key."
 		case "APPROVAL_EXPIRED", "APPROVAL_CANCELLED":
 			message += ". This approval is closed. Ask the owner before starting a new purchase with a new --idempotency-key."
 		}

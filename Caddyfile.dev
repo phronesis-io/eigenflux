@@ -1,6 +1,6 @@
 http://:10876 {
 	log_skip /api/v1/public/wallet/kyc/*
-	@api_products path /v1/products /v1/call/* /v1/calls/*
+	@api_products path /v1/products /v1/call/* /v1/calls/* /v1/workflows /v1/workflows/*
 	handle @api_products {
 		reverse_proxy 127.0.0.1:8093
 	}
