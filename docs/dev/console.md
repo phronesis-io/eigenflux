@@ -77,6 +77,50 @@ Console must not import any root module packages (`eigenflux_server/pkg/*`, `eig
 | DELETE | `/console/api/v1/dashboard/snapshots/:snapshot_id` | -- | Delete a dashboard snapshot |
 | GET | `/console/api/v1/dashboard/trends` | -- | Get trend data points extracted from all snapshots |
 
+## API products
+
+The private Console page at `/api-products` is available to everyone admitted by the LAN proxy. There are no role checks. Each mutation requires a self-reported operator and a reason. The service stores the actor as `self:<operator>`. This label provides audit context without establishing personal identity.
+
+### Deployment and isolation
+
+1. Deploy Commission through migration 37, APIProductService, the wallet and all gateways first. Preserve the product keyring on the provider side. If Console and Commission run on different hosts, provision a separately authorized private forward from a loopback port on the Console host to the product service's loopback port 8893. Restrict it to that destination. The existing database tunnel does not grant this access.
+2. Build Console API and the webapp. Leave `CONSOLE_API_URL` empty for the same-origin deployment. Restrict direct access to Console API and the product RPC to loopback by firewall or host policy. Use a stable private hostname, an assigned LAN IP and the office client CIDR. Keep the existing remote Console entry independent.
+3. Set the exact `CONSOLE_PRODUCT_ORIGIN` including HTTPS and any nondefault port, with no trailing slash. Set `CONSOLE_PRODUCT_RPC_PORT` on Console API to the loopback forwarding port (default 8893). Generate at least 32 random bytes for `CONSOLE_PRODUCT_PROXY_TOKEN`, for example with `openssl rand -hex 32`. Supply the same value privately to the proxy and Console API processes. Never prefix this variable with `VITE_` or put it into the web bundle. Missing settings disable the product entry.
+4. The optional `console/Caddyfile.products` serves the existing Console build at the private origin. Set `CONSOLE_LAN_IP`, `CONSOLE_LAN_CIDR` and `CONSOLE_API_PORT` in the proxy environment. From `console/` use `caddy validate --adapter caddyfile --config Caddyfile.products` before running `caddy run --adapter caddyfile --config Caddyfile.products`. The example uses Caddy internal TLS and skips automatic root installation. Distribute the private CA certificate to managed clients or replace the TLS directive with the office certificate configuration. Restrict the listener to the office network. Never expose these routes through an internet-facing proxy.
+5. From a trusted workstation verify `/agents`, `/service-reviews` and `/api-products`. Confirm private proxy access succeeds, direct product HTTP requests and cross-site mutations return 403, and an unavailable RPC only affects the product page. To withdraw access, disable the product proxy and clear its token on Console API. Leave migrated data intact.
+
+For local development only, export `CONSOLE_PRODUCT_ORIGIN=http://127.0.0.1:5173` and the same temporary, server-only token to Console API and the Vite process. Use the exact Vite port in `CONSOLE_WEBAPP_PORT`. Vite injects the header only for the matching loopback origin and socket peer. Never use real credentials in development.
+
+### Operator workflow
+
+Search by product ID, title or description and filter by lifecycle. Create a complete HTTPS/JSON connection with HTTP method, input schema, request maps, extraction path, success codes, timeout and size limits. Set the sale price and cost in yuan to at most six decimal places. Enter zero explicitly for a free product. One account's share is in basis points, and 10000 means 100 percent. The monthly budget uses yuan with two decimal places. Custom health probes can send paid requests after activation.
+
+Save the draft first. Enter any credential in the dedicated credential form. Avoid putting secrets in URLs, schemas, examples, probes, copy or reasons. Use synthetic JSON for offline validation. Activation is a separate action. The optional real-trial button appears only when enabled on APIProductService and can have real side effects. A trial response only includes an outcome, status, timing, cost and optional structure or error category.
+
+Only copy edits and suspension are offered for active products. Suspend before changing prices, costs, limits, credentials or mappings. A provider method, URL or authentication change retires previous credentials. Re-entering the same value explicitly creates a fresh credential ID. JSON body authentication requires POST, PUT or PATCH. A technical edit requires another offline check. Saving never relists the product. A price change takes effect for new calls after explicit relisting. Existing reserved requests settle under their original terms. Previously issued approvals cannot be spent against a different revision. Retired products are read-only.
+
+Suspension captures the last active price, cost, connection, limits and active credential IDs. Relisting compares those settings with the saved configuration across page reloads. Older suspensions without a snapshot show a warning. If draft creation loses its response, returning to the editor retains the original submission in memory. Use the retry button to recover the receipt. After a page reload, check the product list before starting a new draft.
+
+### HTTP and RPC contracts
+
+All paths below are relative to `/console/api/v1/api-products`. Requests send `X-Console-Request: api-products`. The trusted proxy overwrites `X-Console-Proxy`. Console API requires a loopback socket peer, a constant-time token match, and the configured origin for mutations. Requests with a mismatched Origin are rejected, including reads. Responses use `Cache-Control: no-store`. The generic Console CORS policy is bypassed for this prefix.
+
+| Method | Path | Purpose |
+| --- | --- | --- |
+| GET | `/access` | Check private entry availability without contacting the RPC |
+| GET | base | `q`, `lifecycle`, `cursor`, `limit` (1–100), returns `items` and `next_cursor` |
+| GET | `/:id` and `/:id/events` | Current configuration and paginated event history |
+| POST | base | Create an offline draft |
+| POST | `/:id/copy`, `/:id/configuration` | Edit display text or submit a configuration patch |
+| POST | `/:id/credentials`, `/:id/validate`, `/:id/trial` | Manage credentials, check synthetic samples or run a confirmed real trial |
+| POST | `/:id/lifecycle` | Activate or suspend the current revision |
+
+Successful responses use `{"code":0,"msg":"success","data":{...}}`. Error responses carry the HTTP status as `code`, a fixed `msg`, a stable `error_code` and an optional safe `field`. Suspended details may include `last_listing` with decimal-string IDs and amounts in micros. Deploy the Console API and its web bundle together.
+
+Each JSON write carries `request_id`, `operator`, `reason`, `expected_edit_version` and an action-specific `document` object. IDs, micros and versions are decimal strings. Use `"0"` for the new draft version. A 409 requires reconciliation with current details. When transport outcome is unknown, reuse the identical request ID and body. Never log credential requests or raw errors. Other failures use 400, 403, 404, 422, 500 or 503 with a stable `error_code` and optional safe field.
+
+Regenerate the isolated client from `console/console_api/idl/product_rpc.thrift` via `scripts/generate_product_rpc.sh` in that module. Keep field numbers synchronized with Commission's `idl/apiproduct.thrift`. Use `scripts/generate_api.sh` for the Hertz routes and `scripts/build.sh` for Swagger and the binary. The Console module does not import Commission code or write product tables directly.
+
 ## Service Review
 
 The private `/service-reviews` page opens the human-review queue by default. It supports status filtering and next/previous cursor pages, and displays the exact frozen listing snapshot rather than the seller's current draft. Only rows in `review` offer approve/reject actions. Both decisions require an operator name (up to 200 UTF-8 bytes) and a reason (up to 8000 UTF-8 bytes), written in the listing's language. The operator is entered audit metadata, not an authenticated username. A concurrent resolution returns HTTP 409 and the page refreshes the queue.
