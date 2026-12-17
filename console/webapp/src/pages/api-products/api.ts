@@ -14,12 +14,14 @@ const errors: Record<string, string> = {
 };
 export class ProductError extends Error {
   code: string;
+  field?: string;
   constructor(code: string, field?: string) {
     super(
       (field && fields[field] ? fields[field] + " · " : "") +
         (errors[code] ?? errors.API_PRODUCT_UNAVAILABLE),
     );
     this.code = code;
+    this.field = field;
   }
 }
 export async function request<T>(path: string, body?: string, signal?: AbortSignal): Promise<T> {
@@ -38,9 +40,17 @@ export async function request<T>(path: string, body?: string, signal?: AbortSign
   if (!response.headers.get("content-type")?.includes("application/json"))
     throw new ProductError("API_PRODUCT_UNAVAILABLE");
   const data = await response.json();
-  if (!response.ok) throw new ProductError(data.error_code, data.field);
-  return data;
+  if (!response.ok) throw new ProductError(data?.error_code ?? "API_PRODUCT_UNAVAILABLE", data?.field);
+  if (data?.code !== 0 || !data.data || typeof data.data !== "object" || Array.isArray(data.data))
+    throw new ProductError("API_PRODUCT_UNAVAILABLE");
+  return data.data;
 }
+export type Submission = { id: string; operator: string; reason: string; change: Change };
+
+export function beginSubmission(change: Change, retry?: Submission): Submission {
+  return retry ?? { id: crypto.randomUUID(), operator: "", reason: "", change };
+}
+
 export function submit(change: Change, operator: string, reason: string, id: string) {
   const { action, target, document } = change;
   if (target ? !canChange(target, action) : action !== "create")

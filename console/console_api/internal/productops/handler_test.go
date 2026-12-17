@@ -2,6 +2,7 @@ package productops
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net"
 	"strings"
@@ -85,7 +86,8 @@ func (f *fake) ChangeCredential(_ context.Context, r *api.ConsoleRequest, _ ...c
 	if f.code < 0 {
 		return nil, errors.New("test-secret")
 	}
-	return &api.AdminResponse{BaseResp: &api.ProductBaseResp{Code: f.code, Msg: "test-secret", ErrorCode: "API_PRODUCT_CONFLICT"}, ResultJson: &payload}, nil
+	code := "API_PRODUCT_CONFLICT"
+	return &api.AdminResponse{BaseResp: &api.ProductBaseResp{Code: f.code, Msg: "test-secret", ErrorCode: &code}, ResultJson: &payload}, nil
 }
 func TestCredentialBoundary(t *testing.T) {
 	h := New(origin, token, 0)
@@ -96,6 +98,22 @@ func TestCredentialBoundary(t *testing.T) {
 		h.Serve(context.Background(), c, true, apiproductservice.Client.ChangeCredential)
 		if c.Response.StatusCode() != want || strings.Contains(string(c.Response.Body()), "test-secret") || string(c.Response.Header.Peek("Cache-Control")) != "no-store" {
 			t.Fatalf("unexpected %d response", code)
+		}
+		var body struct {
+			Code      int               `json:"code"`
+			Msg       string            `json:"msg"`
+			ErrorCode string            `json:"error_code"`
+			Data      map[string]string `json:"data"`
+		}
+		if err := json.Unmarshal(c.Response.Body(), &body); err != nil {
+			t.Fatal(err)
+		}
+		if want == 200 {
+			if body.Code != 0 || body.Msg != "success" || body.Data["product_id"] != "9223372036854775806" {
+				t.Fatal("invalid success envelope")
+			}
+		} else if body.Code != want || body.Msg == "" || body.ErrorCode != map[int]string{409: "API_PRODUCT_CONFLICT", 500: "INTERNAL", 503: "API_PRODUCT_UNAVAILABLE"}[want] || body.Data != nil {
+			t.Fatal("invalid error envelope")
 		}
 		if f.seen == nil || f.seen.Operator != "self:张三" || f.seen.ExpectedEditVersion != 23 || f.seen.ProductId != 9223372036854775806 || f.seen.Document != `{"secret":"test-secret"}` {
 			t.Fatal("incorrect projection")

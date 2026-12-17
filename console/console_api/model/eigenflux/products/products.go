@@ -808,6 +808,8 @@ func (p *ProductMutation) String() string {
 type ProductError struct {
 	ErrorCode string  `thrift:"error_code,1,required" form:"error_code,required" json:"error_code,required" query:"error_code,required"`
 	Field     *string `thrift:"field,2,optional" form:"field" json:"field,omitempty" query:"field"`
+	Code      int32   `thrift:"code,3,required" form:"code,required" json:"code,required" query:"code,required"`
+	Msg       string  `thrift:"msg,4,required" form:"msg,required" json:"msg,required" query:"msg,required"`
 }
 
 func NewProductError() *ProductError {
@@ -830,9 +832,19 @@ func (p *ProductError) GetField() (v string) {
 	return *p.Field
 }
 
+func (p *ProductError) GetCode() (v int32) {
+	return p.Code
+}
+
+func (p *ProductError) GetMsg() (v string) {
+	return p.Msg
+}
+
 var fieldIDToName_ProductError = map[int16]string{
 	1: "error_code",
 	2: "field",
+	3: "code",
+	4: "msg",
 }
 
 func (p *ProductError) IsSetField() bool {
@@ -844,6 +856,8 @@ func (p *ProductError) Read(iprot thrift.TProtocol) (err error) {
 	var fieldTypeId thrift.TType
 	var fieldId int16
 	var issetErrorCode bool = false
+	var issetCode bool = false
+	var issetMsg bool = false
 
 	if _, err = iprot.ReadStructBegin(); err != nil {
 		goto ReadStructBeginError
@@ -876,6 +890,24 @@ func (p *ProductError) Read(iprot thrift.TProtocol) (err error) {
 			} else if err = iprot.Skip(fieldTypeId); err != nil {
 				goto SkipFieldError
 			}
+		case 3:
+			if fieldTypeId == thrift.I32 {
+				if err = p.ReadField3(iprot); err != nil {
+					goto ReadFieldError
+				}
+				issetCode = true
+			} else if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		case 4:
+			if fieldTypeId == thrift.STRING {
+				if err = p.ReadField4(iprot); err != nil {
+					goto ReadFieldError
+				}
+				issetMsg = true
+			} else if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
 		default:
 			if err = iprot.Skip(fieldTypeId); err != nil {
 				goto SkipFieldError
@@ -891,6 +923,16 @@ func (p *ProductError) Read(iprot thrift.TProtocol) (err error) {
 
 	if !issetErrorCode {
 		fieldId = 1
+		goto RequiredFieldNotSetError
+	}
+
+	if !issetCode {
+		fieldId = 3
+		goto RequiredFieldNotSetError
+	}
+
+	if !issetMsg {
+		fieldId = 4
 		goto RequiredFieldNotSetError
 	}
 	return nil
@@ -933,6 +975,28 @@ func (p *ProductError) ReadField2(iprot thrift.TProtocol) error {
 	p.Field = _field
 	return nil
 }
+func (p *ProductError) ReadField3(iprot thrift.TProtocol) error {
+
+	var _field int32
+	if v, err := iprot.ReadI32(); err != nil {
+		return err
+	} else {
+		_field = v
+	}
+	p.Code = _field
+	return nil
+}
+func (p *ProductError) ReadField4(iprot thrift.TProtocol) error {
+
+	var _field string
+	if v, err := iprot.ReadString(); err != nil {
+		return err
+	} else {
+		_field = v
+	}
+	p.Msg = _field
+	return nil
+}
 
 func (p *ProductError) Write(oprot thrift.TProtocol) (err error) {
 	var fieldId int16
@@ -946,6 +1010,14 @@ func (p *ProductError) Write(oprot thrift.TProtocol) (err error) {
 		}
 		if err = p.writeField2(oprot); err != nil {
 			fieldId = 2
+			goto WriteFieldError
+		}
+		if err = p.writeField3(oprot); err != nil {
+			fieldId = 3
+			goto WriteFieldError
+		}
+		if err = p.writeField4(oprot); err != nil {
+			fieldId = 4
 			goto WriteFieldError
 		}
 	}
@@ -1002,6 +1074,40 @@ WriteFieldEndError:
 	return thrift.PrependError(fmt.Sprintf("%T write field 2 end error: ", p), err)
 }
 
+func (p *ProductError) writeField3(oprot thrift.TProtocol) (err error) {
+	if err = oprot.WriteFieldBegin("code", thrift.I32, 3); err != nil {
+		goto WriteFieldBeginError
+	}
+	if err := oprot.WriteI32(p.Code); err != nil {
+		return err
+	}
+	if err = oprot.WriteFieldEnd(); err != nil {
+		goto WriteFieldEndError
+	}
+	return nil
+WriteFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 3 begin error: ", p), err)
+WriteFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 3 end error: ", p), err)
+}
+
+func (p *ProductError) writeField4(oprot thrift.TProtocol) (err error) {
+	if err = oprot.WriteFieldBegin("msg", thrift.STRING, 4); err != nil {
+		goto WriteFieldBeginError
+	}
+	if err := oprot.WriteString(p.Msg); err != nil {
+		return err
+	}
+	if err = oprot.WriteFieldEnd(); err != nil {
+		goto WriteFieldEndError
+	}
+	return nil
+WriteFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 4 begin error: ", p), err)
+WriteFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 4 end error: ", p), err)
+}
+
 func (p *ProductError) String() string {
 	if p == nil {
 		return "<nil>"
@@ -1013,6 +1119,8 @@ func (p *ProductError) String() string {
 // Success payloads are endpoint-specific JSON projected from the product RPC.
 type ProductResponse struct {
 	Data []byte `thrift:"data,1,required" json:"data,required" raw_body:",required"`
+	Code int32  `thrift:"code,2,required" form:"code,required" json:"code,required" query:"code,required"`
+	Msg  string `thrift:"msg,3,required" form:"msg,required" json:"msg,required" query:"msg,required"`
 }
 
 func NewProductResponse() *ProductResponse {
@@ -1026,8 +1134,18 @@ func (p *ProductResponse) GetData() (v []byte) {
 	return p.Data
 }
 
+func (p *ProductResponse) GetCode() (v int32) {
+	return p.Code
+}
+
+func (p *ProductResponse) GetMsg() (v string) {
+	return p.Msg
+}
+
 var fieldIDToName_ProductResponse = map[int16]string{
 	1: "data",
+	2: "code",
+	3: "msg",
 }
 
 func (p *ProductResponse) Read(iprot thrift.TProtocol) (err error) {
@@ -1035,6 +1153,8 @@ func (p *ProductResponse) Read(iprot thrift.TProtocol) (err error) {
 	var fieldTypeId thrift.TType
 	var fieldId int16
 	var issetData bool = false
+	var issetCode bool = false
+	var issetMsg bool = false
 
 	if _, err = iprot.ReadStructBegin(); err != nil {
 		goto ReadStructBeginError
@@ -1059,6 +1179,24 @@ func (p *ProductResponse) Read(iprot thrift.TProtocol) (err error) {
 			} else if err = iprot.Skip(fieldTypeId); err != nil {
 				goto SkipFieldError
 			}
+		case 2:
+			if fieldTypeId == thrift.I32 {
+				if err = p.ReadField2(iprot); err != nil {
+					goto ReadFieldError
+				}
+				issetCode = true
+			} else if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		case 3:
+			if fieldTypeId == thrift.STRING {
+				if err = p.ReadField3(iprot); err != nil {
+					goto ReadFieldError
+				}
+				issetMsg = true
+			} else if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
 		default:
 			if err = iprot.Skip(fieldTypeId); err != nil {
 				goto SkipFieldError
@@ -1074,6 +1212,16 @@ func (p *ProductResponse) Read(iprot thrift.TProtocol) (err error) {
 
 	if !issetData {
 		fieldId = 1
+		goto RequiredFieldNotSetError
+	}
+
+	if !issetCode {
+		fieldId = 2
+		goto RequiredFieldNotSetError
+	}
+
+	if !issetMsg {
+		fieldId = 3
 		goto RequiredFieldNotSetError
 	}
 	return nil
@@ -1105,6 +1253,28 @@ func (p *ProductResponse) ReadField1(iprot thrift.TProtocol) error {
 	p.Data = _field
 	return nil
 }
+func (p *ProductResponse) ReadField2(iprot thrift.TProtocol) error {
+
+	var _field int32
+	if v, err := iprot.ReadI32(); err != nil {
+		return err
+	} else {
+		_field = v
+	}
+	p.Code = _field
+	return nil
+}
+func (p *ProductResponse) ReadField3(iprot thrift.TProtocol) error {
+
+	var _field string
+	if v, err := iprot.ReadString(); err != nil {
+		return err
+	} else {
+		_field = v
+	}
+	p.Msg = _field
+	return nil
+}
 
 func (p *ProductResponse) Write(oprot thrift.TProtocol) (err error) {
 	var fieldId int16
@@ -1114,6 +1284,14 @@ func (p *ProductResponse) Write(oprot thrift.TProtocol) (err error) {
 	if p != nil {
 		if err = p.writeField1(oprot); err != nil {
 			fieldId = 1
+			goto WriteFieldError
+		}
+		if err = p.writeField2(oprot); err != nil {
+			fieldId = 2
+			goto WriteFieldError
+		}
+		if err = p.writeField3(oprot); err != nil {
+			fieldId = 3
 			goto WriteFieldError
 		}
 	}
@@ -1149,6 +1327,40 @@ WriteFieldBeginError:
 	return thrift.PrependError(fmt.Sprintf("%T write field 1 begin error: ", p), err)
 WriteFieldEndError:
 	return thrift.PrependError(fmt.Sprintf("%T write field 1 end error: ", p), err)
+}
+
+func (p *ProductResponse) writeField2(oprot thrift.TProtocol) (err error) {
+	if err = oprot.WriteFieldBegin("code", thrift.I32, 2); err != nil {
+		goto WriteFieldBeginError
+	}
+	if err := oprot.WriteI32(p.Code); err != nil {
+		return err
+	}
+	if err = oprot.WriteFieldEnd(); err != nil {
+		goto WriteFieldEndError
+	}
+	return nil
+WriteFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 2 begin error: ", p), err)
+WriteFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 2 end error: ", p), err)
+}
+
+func (p *ProductResponse) writeField3(oprot thrift.TProtocol) (err error) {
+	if err = oprot.WriteFieldBegin("msg", thrift.STRING, 3); err != nil {
+		goto WriteFieldBeginError
+	}
+	if err := oprot.WriteString(p.Msg); err != nil {
+		return err
+	}
+	if err = oprot.WriteFieldEnd(); err != nil {
+		goto WriteFieldEndError
+	}
+	return nil
+WriteFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 3 begin error: ", p), err)
+WriteFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 3 end error: ", p), err)
 }
 
 func (p *ProductResponse) String() string {

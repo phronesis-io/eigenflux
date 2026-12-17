@@ -19,10 +19,14 @@ struct ProductMutation {
 struct ProductError {
     1: required string error_code
     2: optional string field
+    3: required i32 code
+    4: required string msg
 }
 // Success payloads are endpoint-specific JSON projected from the product RPC.
 struct ProductResponse {
     1: required binary data (api.raw_body="")
+    2: required i32 code
+    3: required string msg
 }
 service ProductService {
     ProductResponse ProductAccess(1: ProductQuery req) (api.get="/console/api/v1/api-products/access")

@@ -24,6 +24,8 @@ import {
   blockers,
   canConfigure,
   fields,
+  formatField,
+  lifecycle,
   pretty,
   price,
   states,
@@ -102,10 +104,7 @@ function recordValue(raw: string) {
   if (Object.hasOwn(states, raw)) return states[raw as State];
   if (!raw.startsWith("{")) return raw;
   try {
-    const rows = Object.entries(JSON.parse(raw)).map(([k, v]) => [
-      fields[k] ?? k,
-      k.endsWith("_micros") ? "¥" + yuan(String(v)) : k.endsWith("_fen") ? yuan(String(v), 2) : v,
-    ]);
+    const rows = Object.entries(JSON.parse(raw)).map(([k, v]) => [fields[k] ?? k, formatField(k, v)]);
     return pretty(Object.fromEntries(rows));
   } catch {
     return raw;
@@ -164,15 +163,6 @@ function History({ id }: { id: string }) {
 type EditMode = ComponentProps<typeof Editor>["mode"];
 type View = "overview" | "settings" | "history";
 type Selection = { id: string; view: View; action?: "state" | "copy"; version?: string };
-function lifecycle(p: Product): Change {
-  const active = p.lifecycle === "active";
-  return {
-    action: "lifecycle",
-    title: active ? "下架" : p.lifecycle === "draft" ? "上架" : "重新上架",
-    target: p,
-    document: { lifecycle: active ? "suspended" : "active" },
-  };
-}
 function Overview({
   p,
   edit,
@@ -299,9 +289,7 @@ function Overview({
         ))}
         {inactive && (
           <Space wrap style={{ marginTop: 14 }}>
-            {config.auth_scheme !== "none" && (
-              <Button onClick={() => edit("credentials")}>登记凭证</Button>
-            )}
+            {config.auth_scheme !== "none" && <Button onClick={() => edit("credentials")}>登记凭证</Button>}
             <Button onClick={() => edit("validate")}>离线校验</Button>
             {p.trial_enabled && (
               <Button disabled={!!issues.length} onClick={() => edit("trial")}>
@@ -389,11 +377,11 @@ function Details({
       />
       {mode && (
         <Editor
-          pending={!!change}
           mode={mode}
           product={p}
           onClose={() => edit(undefined)}
-          onStage={stage}
+          onDone={onDone}
+          onReload={onRefresh}
         />
       )}
       {change && (
@@ -443,7 +431,6 @@ export function ProductList() {
   const [stack, setStack] = useState<string[]>([]);
   const [selection, open] = useState<Selection>();
   const [creating, setCreating] = useState(false);
-  const [draft, stage] = useState<Change>();
   const [revision, refresh] = useState(0);
   const query = new URLSearchParams({ ...filters, cursor: stack.at(-1) ?? "0", limit: "20" });
   const { data, error, loading } = useRead<Page<Summary>>("?" + query, revision);
@@ -456,7 +443,6 @@ export function ProductList() {
   }
   function done(result: Result) {
     setCreating(false);
-    stage(undefined);
     open({ id: result.product_id, view: "overview" });
     refresh(revision + 1);
     if (result.trial) {
@@ -509,12 +495,7 @@ export function ProductList() {
           }}
         >
           <Form.Item name="q">
-            <Input
-              allowClear
-              placeholder="搜索产品名、描述或 ID"
-              aria-label="搜索产品"
-              maxLength={128}
-            />
+            <Input allowClear placeholder="搜索产品名、描述或 ID" aria-label="搜索产品" maxLength={128} />
           </Form.Item>
           <Form.Item name="lifecycle">
             <Select
@@ -652,10 +633,7 @@ export function ProductList() {
         <Pager stack={stack} setStack={setStack} next={data?.next_cursor} />
       </div>
       {creating && (
-        <Editor pending={!!draft} mode="create" onClose={() => setCreating(false)} onStage={stage} />
-      )}
-      {draft && (
-        <ConfirmChange change={draft} onCancel={() => stage(undefined)} onDone={done} onReload={reset} />
+        <Editor mode="create" onClose={() => setCreating(false)} onDone={done} onReload={reset} />
       )}
       {selection && (
         <ProductDrawer

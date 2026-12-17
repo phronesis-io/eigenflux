@@ -8,9 +8,9 @@ import (
 )
 
 type ProductBaseResp struct {
-	Code      int32  `thrift:"code,1" frugal:"1,default,i32" json:"code"`
-	Msg       string `thrift:"msg,2" frugal:"2,default,string" json:"msg"`
-	ErrorCode string `thrift:"error_code,3" frugal:"3,default,string" json:"error_code"`
+	Code      int32   `thrift:"code,1,required" frugal:"1,required,i32" json:"code"`
+	Msg       string  `thrift:"msg,2,required" frugal:"2,required,string" json:"msg"`
+	ErrorCode *string `thrift:"error_code,3,optional" frugal:"3,optional,string" json:"error_code,omitempty"`
 }
 
 func NewProductBaseResp() *ProductBaseResp {
@@ -28,8 +28,13 @@ func (p *ProductBaseResp) GetMsg() (v string) {
 	return p.Msg
 }
 
+var ProductBaseResp_ErrorCode_DEFAULT string
+
 func (p *ProductBaseResp) GetErrorCode() (v string) {
-	return p.ErrorCode
+	if !p.IsSetErrorCode() {
+		return ProductBaseResp_ErrorCode_DEFAULT
+	}
+	return *p.ErrorCode
 }
 func (p *ProductBaseResp) SetCode(val int32) {
 	p.Code = val
@@ -37,8 +42,12 @@ func (p *ProductBaseResp) SetCode(val int32) {
 func (p *ProductBaseResp) SetMsg(val string) {
 	p.Msg = val
 }
-func (p *ProductBaseResp) SetErrorCode(val string) {
+func (p *ProductBaseResp) SetErrorCode(val *string) {
 	p.ErrorCode = val
+}
+
+func (p *ProductBaseResp) IsSetErrorCode() bool {
+	return p.ErrorCode != nil
 }
 
 func (p *ProductBaseResp) String() string {

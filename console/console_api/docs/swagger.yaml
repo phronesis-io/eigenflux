@@ -549,11 +549,24 @@ definitions:
       request_id:
         type: string
     type: object
+  productops.Success:
+    properties:
+      code:
+        type: integer
+      data:
+        type: object
+      msg:
+        type: string
+    type: object
   products.ProductFailure:
     properties:
+      code:
+        type: integer
       error_code:
         type: string
       field:
+        type: string
+      msg:
         type: string
     type: object
   servicereview.ResolveServiceReviewBody:
@@ -703,8 +716,7 @@ paths:
         "200":
           description: OK
           schema:
-            additionalProperties: true
-            type: object
+            $ref: '#/definitions/productops.Success'
         "400":
           description: Bad Request
           schema:
@@ -757,8 +769,7 @@ paths:
         "200":
           description: OK
           schema:
-            additionalProperties: true
-            type: object
+            $ref: '#/definitions/productops.Success'
         "400":
           description: Bad Request
           schema:
@@ -809,8 +820,7 @@ paths:
         "200":
           description: OK
           schema:
-            additionalProperties: true
-            type: object
+            $ref: '#/definitions/productops.Success'
         "400":
           description: Bad Request
           schema:
@@ -869,8 +879,7 @@ paths:
         "200":
           description: OK
           schema:
-            additionalProperties: true
-            type: object
+            $ref: '#/definitions/productops.Success'
         "400":
           description: Bad Request
           schema:
@@ -929,8 +938,7 @@ paths:
         "200":
           description: OK
           schema:
-            additionalProperties: true
-            type: object
+            $ref: '#/definitions/productops.Success'
         "400":
           description: Bad Request
           schema:
@@ -989,8 +997,7 @@ paths:
         "200":
           description: OK
           schema:
-            additionalProperties: true
-            type: object
+            $ref: '#/definitions/productops.Success'
         "400":
           description: Bad Request
           schema:
@@ -1049,8 +1056,7 @@ paths:
         "200":
           description: OK
           schema:
-            additionalProperties: true
-            type: object
+            $ref: '#/definitions/productops.Success'
         "400":
           description: Bad Request
           schema:
@@ -1109,8 +1115,7 @@ paths:
         "200":
           description: OK
           schema:
-            additionalProperties: true
-            type: object
+            $ref: '#/definitions/productops.Success'
         "400":
           description: Bad Request
           schema:
@@ -1169,8 +1174,7 @@ paths:
         "200":
           description: OK
           schema:
-            additionalProperties: true
-            type: object
+            $ref: '#/definitions/productops.Success'
         "400":
           description: Bad Request
           schema:
@@ -1229,8 +1233,7 @@ paths:
         "200":
           description: OK
           schema:
-            additionalProperties: true
-            type: object
+            $ref: '#/definitions/productops.Success'
         "400":
           description: Bad Request
           schema:
@@ -1276,8 +1279,7 @@ paths:
         "200":
           description: OK
           schema:
-            additionalProperties: true
-            type: object
+            $ref: '#/definitions/productops.Success'
         "400":
           description: Bad Request
           schema:

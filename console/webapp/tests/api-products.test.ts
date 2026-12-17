@@ -1,6 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
+  lifecycle,
+  formatField,
+  supportsBodyAuth,
   units,
   price,
   yuan,
@@ -14,7 +17,7 @@ import {
   statuses,
   type Product,
 } from "../src/pages/api-products/model.ts";
-import { submit, ProductError } from "../src/pages/api-products/api.ts";
+import { submit, beginSubmission, ProductError, request } from "../src/pages/api-products/api.ts";
 
 test("CNY is exact and blank is never free", () => {
   for (const invalid of ["", "  ", ".1", "-1", "1.0000001", "1e3", "0x1", "9007199254.740001"])
@@ -79,7 +82,10 @@ test("credential retries keep the same request ID, no-store and same-origin", as
     assert.equal(options.cache, "no-store");
     assert.equal(options.mode, "same-origin");
     sent.push(String(options.body));
-    return Response.json({ error_code: "API_PRODUCT_CONFLICT", msg: "private" }, { status: 409 });
+    return Response.json(
+      { code: 409, error_code: "API_PRODUCT_CONFLICT", msg: "private" },
+      { status: 409 },
+    );
   });
   for (let i = 0; i < 2; i++)
     await assert.rejects(
@@ -99,4 +105,84 @@ test("credential retries keep the same request ID, no-store and same-origin", as
     );
   assert.equal(sent[0], sent[1]);
   assert.equal(JSON.parse(sent[0]).expected_edit_version, "21");
+});
+
+test("relister sees last active price, method, limits and credential IDs, sends lifecycle only", () => {
+  const product: Product = {
+    ...p,
+    lifecycle: "suspended",
+    price_micros: "12000",
+    credentials: [],
+    last_listing: {
+      revision: "1",
+      price_micros: p.price_micros,
+      cost_micros: p.cost_micros,
+      connection: { ...p.connection, method: "POST" },
+      limits: { ...p.limits, qps: 1 },
+      credential_ids: ["78"],
+    },
+  };
+  const change = lifecycle(product);
+  assert.deepEqual(change.document, { lifecycle: "active" });
+  assert.deepEqual(
+    change.differences?.map((item) => item.label),
+    ["售价", "请求方法", "每秒请求数", "有效凭证编号"],
+  );
+  assert.equal(change.differences?.[0].before, "¥0.015625");
+  assert.equal(change.differences?.[0].after, "¥0.012000");
+  assert.deepEqual(
+    lifecycle({ ...product, last_listing: { ...product, credential_ids: [] } }).differences,
+    [],
+  );
+  assert.equal(formatField("monthly_budget_fen", 12), "¥0.12");
+  assert.equal(formatField("cost_micros", "10"), "¥0.000010");
+});
+test("body auth is only available on supported methods", () => {
+  for (const m of ["GET", "DELETE"]) assert.equal(supportsBodyAuth(m), false);
+  for (const m of ["POST", "PUT", "PATCH"]) assert.equal(supportsBodyAuth(m), true);
+});
+test("the Console unwraps successful data and exposes safe validation fields", async (t) => {
+  const mock = t.mock.method(globalThis, "fetch", async () =>
+    Response.json({ code: 0, msg: "success", data: { enabled: true } }),
+  );
+  assert.deepEqual(await request("/access"), { enabled: true });
+  mock.mock.mockImplementation(async () =>
+    Response.json(
+      { code: 400, error_code: "API_PRODUCT_INVALID", field: "input", msg: "private" },
+      { status: 400 },
+    ),
+  );
+  await assert.rejects(
+    request("/1/validate"),
+    (e: Error) => e instanceof ProductError && e.field === "input" && !e.message.includes("private"),
+  );
+  mock.mock.mockImplementation(async () => Response.json({ code: 0, msg: "success" }));
+  await assert.rejects(request("/access"), ProductError);
+});
+
+test("confirmation remount reuses the entire uncertain draft submission", async (t) => {
+  const sent: string[] = [];
+  t.mock.method(globalThis, "fetch", async (_: string, options: RequestInit) => {
+    sent.push(String(options.body));
+    if (sent.length === 1) throw new TypeError("connection reset");
+    return Response.json({ code: 0, msg: "success", data: { product_id: "11" } });
+  });
+  const change = { action: "create" as const, title: "保存草稿", document: { title: "demo" } };
+  const pending = { ...beginSubmission(change), operator: "one", reason: "test" };
+  await assert.rejects(submit(pending.change, pending.operator, pending.reason, pending.id));
+  const retry = beginSubmission(change, pending);
+  const result = await submit(retry.change, retry.operator, retry.reason, retry.id);
+  assert.equal(result.product_id, "11");
+  assert.equal(sent[0], sent[1]);
+  assert.notEqual(beginSubmission(change).id, retry.id);
+});
+test("reordered JSON object fields are not a configuration change", () => {
+  const product = {
+    ...p,
+    connection: { ...p.connection, query_map: { z: "/z", a: "/a" }, success_status: [200, 201] },
+  };
+  const reordered = { ...product.connection, query_map: { a: "/a", z: "/z" } };
+  assert.throws(() => configurationChange(product, { connection: reordered }), /没有变化/);
+  const edited = configurationChange(product, { connection: { ...reordered, success_status: [201, 200] } });
+  assert.equal(edited.differences?.length, 1);
 });

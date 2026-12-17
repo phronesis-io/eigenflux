@@ -2,9 +2,9 @@
 namespace go eigenflux.apiproduct
 
 struct ProductBaseResp {
-    1: i32 code
-    2: string msg
-    3: string error_code
+    1: required i32 code
+    2: required string msg
+    3: optional string error_code
 }
 struct AdminResponse {
     1: optional string result_json

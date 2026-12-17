@@ -48,12 +48,16 @@ export type Credential = {
   status: string;
   rotated_at: number;
 };
-export type Product = Summary & {
+type Configuration = Pick<Summary, "price_micros" | "cost_micros"> & {
   connection: Connection;
   limits: Limits;
-  credentials: Credential[];
-  trial_enabled: boolean;
 };
+export type Product = Summary &
+  Configuration & {
+    last_listing?: Configuration & { revision: string; credential_ids: string[] };
+    credentials: Credential[];
+    trial_enabled: boolean;
+  };
 export type HistoryEntry = {
   event_id: string;
   dimension: string;
@@ -92,8 +96,7 @@ export type Change = {
 };
 export function units(value: string, places = 6): string {
   const match = /^(\d+)(?:\.(\d+))?$/.exec(value.trim());
-  if (!match || (match[2]?.length ?? 0) > places)
-    throw Error("请输入非负金额，最多 " + places + " 位小数");
+  if (!match || (match[2]?.length ?? 0) > places) throw Error("请输入非负金额，最多 " + places + " 位小数");
   const amount = BigInt(match[1] + (match[2] ?? "").padEnd(places, "0"));
   if (amount > 900719925474n * 10n ** BigInt(places - 2)) throw Error("金额超出上限");
   return String(amount);
@@ -204,38 +207,86 @@ export const fields: Record<string, string> = {
   monthly_budget_fen: "月预算（元）",
   input: "样例输入",
 };
-export function configurationChange(
-  target: Product,
-  values: Partial<Pick<Product, "price_micros" | "cost_micros" | "connection" | "limits">>,
-): Change {
+export function formatField(key: string, value: unknown) {
+  if (key.endsWith("_micros")) return "¥" + yuan(String(value));
+  if (key.endsWith("_fen")) return "¥" + yuan(String(value), 2);
+  return typeof value === "object" ? pretty(value) : String(value) || "—";
+}
+
+export function supportsBodyAuth(method: string) {
+  return ["POST", "PUT", "PATCH"].includes(method);
+}
+
+// PostgreSQL JSONB can reorder object keys. Array order remains significant.
+function comparable(value: unknown) {
+  return JSON.stringify(value, (_, v) =>
+    v && typeof v === "object" && !Array.isArray(v)
+      ? Object.fromEntries(
+          Object.keys(v)
+            .sort()
+            .map((k) => [k, v[k]]),
+        )
+      : v,
+  );
+}
+
+function compareConfiguration(target: Configuration, values: Partial<Configuration>) {
   const document: Record<string, unknown> = {};
   const differences: NonNullable<Change["differences"]> = [];
   function compare(key: string, before: unknown, after: unknown) {
     const label = fields[key] ?? key;
-    const fmt = (v: unknown) =>
-      key.endsWith("_micros")
-        ? "¥" + yuan(String(v))
-        : key.endsWith("_fen")
-          ? "¥" + yuan(String(v), 2)
-          : typeof v === "object"
-            ? pretty(v)
-            : String(v) || "—";
-    if (pretty(before) !== pretty(after)) {
-      differences.push({ label, before: fmt(before), after: fmt(after) });
+    if (comparable(before) !== comparable(after)) {
+      differences.push({ label, before: formatField(key, before), after: formatField(key, after) });
     }
   }
   for (const k of Object.keys(values) as (keyof typeof values)[]) {
     const value = values[k];
     const n = differences.length;
     if (value && typeof value === "object") {
-      const before = target[k] as unknown as Record<string, unknown>;
+      const before: Record<string, unknown> = { ...(target[k] as Connection | Limits) };
       for (const [key, v] of Object.entries(value)) compare(key, before[key], v);
     } else compare(k, target[k], value);
     if (n !== differences.length) document[k] = value;
   }
+  return { document, differences };
+}
+export function configurationChange(target: Product, values: Partial<Configuration>): Change {
+  const { document, differences } = compareConfiguration(target, values);
   if (!differences.length) throw Error("配置没有变化");
   return { action: "configuration", title: "保存配置", target, document, differences };
 }
+export function lifecycle(p: Product): Change {
+  const active = p.lifecycle === "active";
+  const change: Change = {
+    action: "lifecycle",
+    title: active ? "下架" : p.lifecycle === "draft" ? "上架" : "重新上架",
+    target: p,
+    document: { lifecycle: active ? "suspended" : "active" },
+  };
+  const previous = p.last_listing;
+  if (p.lifecycle === "suspended" && previous) {
+    const { price_micros, cost_micros, connection, limits } = p;
+    const { differences } = compareConfiguration(previous, {
+      price_micros,
+      cost_micros,
+      connection,
+      limits,
+    });
+    const current = p.credentials.filter((c) => c.status === "active").map((c) => c.credential_id);
+    const describe = (ids: string[]) =>
+      ids
+        .slice()
+        .sort()
+        .map((id) => "#" + id)
+        .join("、") || "无";
+    const before = describe(previous.credential_ids);
+    const after = describe(current);
+    if (before !== after) differences.push({ label: "有效凭证编号", before, after });
+    change.differences = differences;
+  }
+  return change;
+}
+
 export function changesDestination(p: Product, doc: Change["document"]) {
   const next = doc.connection as Connection | undefined;
   return (

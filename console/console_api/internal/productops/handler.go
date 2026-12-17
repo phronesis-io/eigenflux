@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"mime"
 	"net"
+	"net/http"
 	"net/url"
 	"strconv"
 	"strings"
@@ -108,6 +109,17 @@ func request(c *app.RequestContext, hasID bool) (*api.ConsoleRequest, bool) {
 	return r, true
 }
 
+// Success preserves the service's JSON object and its exact numeric values.
+type Success struct {
+	Code int             `json:"code"`
+	Msg  string          `json:"msg"`
+	Data json.RawMessage `json:"data" swaggertype:"object"`
+}
+
+func success(c *app.RequestContext, data json.RawMessage) {
+	c.JSON(http.StatusOK, Success{Code: 0, Msg: "success", Data: data})
+}
+
 type method func(apiproductservice.Client, context.Context, *api.ConsoleRequest, ...callopt.Option) (*api.AdminResponse, error)
 
 func (h *Handler) Serve(ctx context.Context, c *app.RequestContext, hasID bool, call method) {
@@ -117,7 +129,7 @@ func (h *Handler) Serve(ctx context.Context, c *app.RequestContext, hasID bool, 
 		return
 	}
 	if call == nil {
-		c.JSON(200, map[string]bool{"enabled": true})
+		success(c, json.RawMessage(`{"enabled":true}`))
 		return
 	}
 	req, valid := request(c, hasID)
@@ -141,21 +153,21 @@ func (h *Handler) Serve(ctx context.Context, c *app.RequestContext, hasID bool, 
 			fail(c, 503, "API_PRODUCT_UNAVAILABLE", "")
 			return
 		}
-		c.Data(200, "application/json; charset=utf-8", data)
+		success(c, data)
 		return
 	}
 	// Never forward upstream error text or transport failures to the client.
-	switch b.ErrorCode {
+	switch b.GetErrorCode() {
 	case "API_PRODUCT_INVALID", "API_PRODUCT_NOT_FOUND", "API_PRODUCT_STATE", "API_PRODUCT_INCOMPLETE", "API_PRODUCT_CONFLICT", "API_PRODUCT_TRIAL_PENDING", "API_PRODUCT_UNAVAILABLE":
 		_, field, _ := strings.Cut(b.Msg, ": ")
 		switch field {
-		case "limits", "url_template", "price_micros", "cost_micros", "connection", "header_map", "query_map", "input", "input_schema", "request_map", "response_map", "probe":
+		case "limits", "url_template", "auth_scheme", "auth_param", "body_map", "price_micros", "cost_micros", "connection", "header_map", "query_map", "input", "input_schema", "request_map", "response_map", "probe":
 		default:
 			field = ""
 		}
 		switch b.Code {
 		case 400, 404, 409, 422, 503:
-			fail(c, int(b.Code), b.ErrorCode, field)
+			fail(c, int(b.Code), b.GetErrorCode(), field)
 			return
 		}
 	case "FORBIDDEN":
@@ -165,5 +177,5 @@ func (h *Handler) Serve(ctx context.Context, c *app.RequestContext, hasID bool, 
 	fail(c, 500, "INTERNAL", "")
 }
 func fail(c *app.RequestContext, status int, code, field string) {
-	c.JSON(status, map[string]string{"error_code": code, "field": field})
+	c.JSON(status, map[string]any{"code": status, "msg": http.StatusText(status), "error_code": code, "field": field})
 }

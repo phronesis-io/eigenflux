@@ -195,8 +195,7 @@ const docTemplate = `{
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "type": "object",
-                            "additionalProperties": true
+                            "$ref": "#/definitions/productops.Success"
                         }
                     },
                     "400": {
@@ -276,8 +275,7 @@ const docTemplate = `{
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "type": "object",
-                            "additionalProperties": true
+                            "$ref": "#/definitions/productops.Success"
                         }
                     },
                     "400": {
@@ -347,8 +345,7 @@ const docTemplate = `{
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "type": "object",
-                            "additionalProperties": true
+                            "$ref": "#/definitions/productops.Success"
                         }
                     },
                     "400": {
@@ -425,8 +422,7 @@ const docTemplate = `{
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "type": "object",
-                            "additionalProperties": true
+                            "$ref": "#/definitions/productops.Success"
                         }
                     },
                     "400": {
@@ -515,8 +511,7 @@ const docTemplate = `{
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "type": "object",
-                            "additionalProperties": true
+                            "$ref": "#/definitions/productops.Success"
                         }
                     },
                     "400": {
@@ -605,8 +600,7 @@ const docTemplate = `{
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "type": "object",
-                            "additionalProperties": true
+                            "$ref": "#/definitions/productops.Success"
                         }
                     },
                     "400": {
@@ -695,8 +689,7 @@ const docTemplate = `{
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "type": "object",
-                            "additionalProperties": true
+                            "$ref": "#/definitions/productops.Success"
                         }
                     },
                     "400": {
@@ -785,8 +778,7 @@ const docTemplate = `{
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "type": "object",
-                            "additionalProperties": true
+                            "$ref": "#/definitions/productops.Success"
                         }
                     },
                     "400": {
@@ -875,8 +867,7 @@ const docTemplate = `{
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "type": "object",
-                            "additionalProperties": true
+                            "$ref": "#/definitions/productops.Success"
                         }
                     },
                     "400": {
@@ -965,8 +956,7 @@ const docTemplate = `{
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "type": "object",
-                            "additionalProperties": true
+                            "$ref": "#/definitions/productops.Success"
                         }
                     },
                     "400": {
@@ -1055,8 +1045,7 @@ const docTemplate = `{
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "type": "object",
-                            "additionalProperties": true
+                            "$ref": "#/definitions/productops.Success"
                         }
                     },
                     "400": {
@@ -2914,13 +2903,33 @@ const docTemplate = `{
                 }
             }
         },
+        "productops.Success": {
+            "type": "object",
+            "properties": {
+                "code": {
+                    "type": "integer"
+                },
+                "data": {
+                    "type": "object"
+                },
+                "msg": {
+                    "type": "string"
+                }
+            }
+        },
         "products.ProductFailure": {
             "type": "object",
             "properties": {
+                "code": {
+                    "type": "integer"
+                },
                 "error_code": {
                     "type": "string"
                 },
                 "field": {
+                    "type": "string"
+                },
+                "msg": {
                     "type": "string"
                 }
             }

@@ -26,7 +26,7 @@ func Init(h *productops.Handler) { handler = h }
 // @Param limit query int false "Page size"
 // @Param q query string false "Search"
 // @Param lifecycle query string false "Lifecycle"
-// @Success 200 {object} map[string]interface{}
+// @Success 200 {object} productops.Success
 // @Failure 400,403,404,409,422,500,503 {object} ProductFailure
 // @Router /console/api/v1/api-products [get]
 func ListProducts(ctx context.Context, c *app.RequestContext) {
@@ -39,7 +39,7 @@ func ListProducts(ctx context.Context, c *app.RequestContext) {
 // @Produce json
 // @Param X-Console-Request header string true "api-products"
 // @Param id path string true "Product ID"
-// @Success 200 {object} map[string]interface{}
+// @Success 200 {object} productops.Success
 // @Failure 400,403,404,409,422,500,503 {object} ProductFailure
 // @Router /console/api/v1/api-products/{id} [get]
 func GetProduct(ctx context.Context, c *app.RequestContext) {
@@ -54,7 +54,7 @@ func GetProduct(ctx context.Context, c *app.RequestContext) {
 // @Param id path string true "Product ID"
 // @Param cursor query string false "Last ID"
 // @Param limit query int false "Page size"
-// @Success 200 {object} map[string]interface{}
+// @Success 200 {object} productops.Success
 // @Failure 400,403,404,409,422,500,503 {object} ProductFailure
 // @Router /console/api/v1/api-products/{id}/events [get]
 func ListProductEvents(ctx context.Context, c *app.RequestContext) {
@@ -68,7 +68,7 @@ func ListProductEvents(ctx context.Context, c *app.RequestContext) {
 // @Param X-Console-Request header string true "api-products"
 // @Accept json
 // @Param request body productops.Mutation true "Versioned change"
-// @Success 200 {object} map[string]interface{}
+// @Success 200 {object} productops.Success
 // @Failure 400,403,404,409,422,500,503 {object} ProductFailure
 // @Router /console/api/v1/api-products [post]
 func CreateDraft(ctx context.Context, c *app.RequestContext) {
@@ -83,7 +83,7 @@ func CreateDraft(ctx context.Context, c *app.RequestContext) {
 // @Param id path string true "Product ID"
 // @Accept json
 // @Param request body productops.Mutation true "Versioned change"
-// @Success 200 {object} map[string]interface{}
+// @Success 200 {object} productops.Success
 // @Failure 400,403,404,409,422,500,503 {object} ProductFailure
 // @Router /console/api/v1/api-products/{id}/copy [post]
 func UpdateCopy(ctx context.Context, c *app.RequestContext) {
@@ -98,7 +98,7 @@ func UpdateCopy(ctx context.Context, c *app.RequestContext) {
 // @Param id path string true "Product ID"
 // @Accept json
 // @Param request body productops.Mutation true "Versioned change"
-// @Success 200 {object} map[string]interface{}
+// @Success 200 {object} productops.Success
 // @Failure 400,403,404,409,422,500,503 {object} ProductFailure
 // @Router /console/api/v1/api-products/{id}/configuration [post]
 func UpdateConfiguration(ctx context.Context, c *app.RequestContext) {
@@ -113,7 +113,7 @@ func UpdateConfiguration(ctx context.Context, c *app.RequestContext) {
 // @Param id path string true "Product ID"
 // @Accept json
 // @Param request body productops.Mutation true "Versioned change"
-// @Success 200 {object} map[string]interface{}
+// @Success 200 {object} productops.Success
 // @Failure 400,403,404,409,422,500,503 {object} ProductFailure
 // @Router /console/api/v1/api-products/{id}/credentials [post]
 func ChangeCredential(ctx context.Context, c *app.RequestContext) {
@@ -128,7 +128,7 @@ func ChangeCredential(ctx context.Context, c *app.RequestContext) {
 // @Param id path string true "Product ID"
 // @Accept json
 // @Param request body productops.Mutation true "Versioned change"
-// @Success 200 {object} map[string]interface{}
+// @Success 200 {object} productops.Success
 // @Failure 400,403,404,409,422,500,503 {object} ProductFailure
 // @Router /console/api/v1/api-products/{id}/validate [post]
 func ValidateProduct(ctx context.Context, c *app.RequestContext) {
@@ -143,7 +143,7 @@ func ValidateProduct(ctx context.Context, c *app.RequestContext) {
 // @Param id path string true "Product ID"
 // @Accept json
 // @Param request body productops.Mutation true "Versioned change"
-// @Success 200 {object} map[string]interface{}
+// @Success 200 {object} productops.Success
 // @Failure 400,403,404,409,422,500,503 {object} ProductFailure
 // @Router /console/api/v1/api-products/{id}/lifecycle [post]
 func ChangeLifecycle(ctx context.Context, c *app.RequestContext) {
@@ -158,7 +158,7 @@ func ChangeLifecycle(ctx context.Context, c *app.RequestContext) {
 // @Param id path string true "Product ID"
 // @Accept json
 // @Param request body productops.Mutation true "Versioned change"
-// @Success 200 {object} map[string]interface{}
+// @Success 200 {object} productops.Success
 // @Failure 400,403,404,409,422,500,503 {object} ProductFailure
 // @Router /console/api/v1/api-products/{id}/trial [post]
 func TrialProduct(ctx context.Context, c *app.RequestContext) {
@@ -170,7 +170,7 @@ func TrialProduct(ctx context.Context, c *app.RequestContext) {
 // @Summary ProductAccess
 // @Produce json
 // @Param X-Console-Request header string true "api-products"
-// @Success 200 {object} map[string]interface{}
+// @Success 200 {object} productops.Success
 // @Failure 400,403,404,409,422,500,503 {object} ProductFailure
 // @Router /console/api/v1/api-products/access [get]
 func ProductAccess(ctx context.Context, c *app.RequestContext) {

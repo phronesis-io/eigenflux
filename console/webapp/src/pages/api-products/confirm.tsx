@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { Alert, Button, Form, Input, Modal, Space, Typography } from "antd";
-import { ProductError, submit } from "./api";
+import { beginSubmission, type Submission, ProductError, submit } from "./api";
 import {
   changesDestination,
   price,
@@ -14,21 +14,24 @@ import {
 export function ConfirmChange({
   change,
   onCancel,
+  retry,
+  onInvalid,
   onDone,
   onReload,
 }: {
   change: Change;
-  onCancel: () => void;
+  onCancel: (retry?: Submission) => void;
+  retry?: Submission;
+  onInvalid?: (e: ProductError) => void;
   onDone: (result: Result) => void;
   onReload: () => void;
 }) {
   const { action, target, document } = change;
-  const [id] = useState(() => crypto.randomUUID());
-  const [operator, setOperator] = useState("");
-  const [reason, setReason] = useState("");
+  const [submission, setSubmission] = useState(() => beginSubmission(change, retry));
+  const { id, operator, reason } = submission;
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const [locked, setLocked] = useState(false);
+  const [locked, setLocked] = useState(!!retry);
   const [conflict, setConflict] = useState(false);
   const sale = String(document.price_micros ?? target?.price_micros ?? "0");
   const cost = String(document.cost_micros ?? target?.cost_micros ?? "0");
@@ -49,7 +52,10 @@ export function ConfirmChange({
       : "将公开此产品并接受新调用。价格或调用版本已改变时，需要重新授权。部分已配置内置探测的上游会自动发出探测请求。",
   }[action];
   const danger = suspend || action === "trial" || !!document.retire_credential_id;
-  const delta = target ? BigInt(sale) - BigInt(target.price_micros) : 0n;
+  const relisting = action === "lifecycle" && target?.lifecycle === "suspended";
+  const previous = relisting ? target.last_listing : undefined;
+  const delta = target ? BigInt(sale) - BigInt(previous?.price_micros ?? target.price_micros) : 0n;
+  const back = () => onCancel(locked && action === "create" ? submission : undefined);
   const risk = warning(sale, cost);
   async function confirm() {
     if (busy || conflict) return;
@@ -59,11 +65,18 @@ export function ConfirmChange({
       onDone(await submit(change, operator, reason, id));
     } catch (e) {
       const known = e instanceof ProductError;
+      if (
+        known &&
+        e.field &&
+        onInvalid &&
+        ["API_PRODUCT_INVALID", "API_PRODUCT_INCOMPLETE"].includes(e.code)
+      ) {
+        onInvalid(e);
+        return;
+      }
       const uncertain =
         !known || ["API_PRODUCT_UNAVAILABLE", "API_PRODUCT_TRIAL_PENDING", "INTERNAL"].includes(e.code);
-      setError(
-        uncertain ? "未能确认结果。请核对操作记录，或使用同一请求编号重试。编号 " + id : e.message,
-      );
+      setError(uncertain ? "未能确认结果。请核对操作记录，或使用同一请求编号重试。编号 " + id : e.message);
       setConflict(known && ["API_PRODUCT_CONFLICT", "API_PRODUCT_STATE"].includes(e.code));
       setLocked(uncertain);
     } finally {
@@ -80,10 +93,10 @@ export function ConfirmChange({
       maskClosable={false}
       closable={!busy}
       keyboard={!busy}
-      onCancel={onCancel}
+      onCancel={back}
       footer={
         <Space>
-          <Button disabled={busy} onClick={onCancel}>
+          <Button disabled={busy} onClick={back}>
             返回
           </Button>
           {conflict && target ? (
@@ -146,6 +159,17 @@ export function ConfirmChange({
             }
           </div>
         )}
+        {relisting &&
+          (previous ? (
+            <Typography.Text strong>
+              与上次在售版本 v{previous.revision} 对比{change.differences?.length ? "" : "，价格和配置未变"}
+            </Typography.Text>
+          ) : (
+            <Alert type="warning" message="缺少上次在售版本记录，请核对当前价格和配置后再上架。" />
+          ))}
+        {locked && retry && (
+          <Alert showIcon type="warning" message={"上次提交结果未确认。将使用原请求编号重试 " + id} />
+        )}
         {change.differences?.map((d) => (
           <div key={d.label}>
             <strong>{d.label}</strong>
@@ -161,7 +185,7 @@ export function ConfirmChange({
               maxLength={48}
               placeholder="填写姓名或工号"
               value={operator}
-              onChange={(e) => setOperator(e.target.value)}
+              onChange={(e) => setSubmission({ ...submission, operator: e.target.value })}
             />
           </Form.Item>
           <Form.Item required label="操作原因">
@@ -170,7 +194,7 @@ export function ConfirmChange({
               maxLength={500}
               placeholder="说明本次操作原因，请勿填写密钥"
               value={reason}
-              onChange={(e) => setReason(e.target.value)}
+              onChange={(e) => setSubmission({ ...submission, reason: e.target.value })}
             />
           </Form.Item>
         </Form>

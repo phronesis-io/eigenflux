@@ -22,6 +22,7 @@ import {
   pretty,
   price,
   statuses,
+  supportsBodyAuth,
   units,
   warning,
   yuan,
@@ -29,14 +30,18 @@ import {
   type Connection,
   type Mapping,
   type Product,
+  type Result,
 } from "./model";
+
+import { ConfirmChange } from "./confirm";
+import type { ProductError, Submission } from "./api";
 
 type Mode = "create" | "copy" | "prices" | "technical" | "validate" | "trial" | "credentials";
 type Props = {
-  pending: boolean;
   mode: Mode;
   product?: Product;
-  onStage: (c: Change) => void;
+  onDone: (result: Result) => void;
+  onReload: () => void;
   onClose: () => void;
 };
 const titles = {
@@ -183,8 +188,7 @@ function buildChange(mode: Mode, v: Values, p?: Product): Change {
   switch (mode) {
     case "copy": {
       const document = { title: v.title.trim(), description: v.description };
-      if (p.title === document.title && p.description === document.description)
-        throw Error("文案没有变化");
+      if (p.title === document.title && p.description === document.description) throw Error("文案没有变化");
       return {
         action: "copy",
         title: "保存文案",
@@ -301,14 +305,64 @@ function MappingRows({ name }: { name: "query_map" | "header_map" | "body_map" }
   );
 }
 
-export function Editor({ mode, product, onStage, onClose, pending }: Props) {
+function fieldLocation(field: string, mode: Mode): { step: number; name: keyof Values } {
+  if (mode === "validate" || mode === "trial")
+    return { step: 0, name: field === "response_map" ? "response" : "input" };
+  const aliases: Record<string, keyof Values> = {
+    auth_scheme: "auth_scheme",
+    auth_param: "auth_param",
+    url_template: "url_template",
+    query_map: "query_map",
+    header_map: "header_map",
+    body_map: "body_map",
+    response_map: "response_map",
+    input_schema: "schema",
+    price_micros: "price",
+    cost_micros: "cost",
+    limits: "qps",
+    connection: "url_template",
+    request_map: "url_template",
+    probe: "probe_input",
+  };
+  const step = field.startsWith("auth_")
+    ? 3
+    : ["price_micros", "cost_micros", "limits"].includes(field)
+      ? 2
+      : 1;
+  return { step, name: aliases[field] ?? "url_template" };
+}
+
+export function Editor({ mode, product, onDone, onClose, onReload }: Props) {
+  const [change, stage] = useState<Change>();
+  const [retry, setRetry] = useState<Submission>();
+  const invalid = useRef<ProductError | undefined>(undefined);
   const pane = useRef<HTMLDivElement>(null);
   const [step, setStep] = useState(0);
   const [error, setError] = useState("");
   const [form] = Form.useForm<Values>();
   const { modal } = App.useApp();
   const creating = mode === "create";
+
+  function showFieldError(e: ProductError) {
+    invalid.current = e;
+    setError(e.message);
+    if (mode === "create" && e.field) setStep(fieldLocation(e.field, mode).step);
+    setRetry(undefined);
+    stage(undefined);
+  }
+  function focusField(open: boolean) {
+    const issue = invalid.current;
+    if (!open || !issue?.field) return;
+    invalid.current = undefined;
+    const { name } = fieldLocation(issue.field, mode);
+    const path: keyof Values | ["header_map" | "query_map" | "body_map", number, "name"] =
+      name === "header_map" || name === "query_map" || name === "body_map" ? [name, 0, "name"] : name;
+    form.setFields([{ name: path, errors: [issue.message] }]);
+    form.scrollToField(path, { focus: true });
+  }
+
   const watch = { form, preserve: true };
+  const method = Form.useWatch("method", watch);
   const scheme = Form.useWatch("auth_scheme", watch);
   const probe = Form.useWatch("probe", watch);
   const name = Form.useWatch("title", watch);
@@ -333,7 +387,8 @@ export function Editor({ mode, product, onStage, onClose, pending }: Props) {
   const close = () => {
     if (form.isFieldsTouched() || step > 0)
       modal.confirm({
-        title: "放弃未保存的内容？",
+        title: retry ? "草稿可能已创建，确认放弃本次重试？" : "放弃未保存的内容？",
+        content: retry ? "请先在列表核对结果，避免重复创建。" : undefined,
         okText: "放弃",
         cancelText: "继续编辑",
         onOk: onClose,
@@ -347,7 +402,7 @@ export function Editor({ mode, product, onStage, onClose, pending }: Props) {
       return;
     }
     try {
-      onStage(buildChange(mode, form.getFieldsValue(true), product));
+      stage(buildChange(mode, form.getFieldsValue(true), product));
     } catch (e) {
       setError((e as Error).message);
     }
@@ -359,310 +414,365 @@ export function Editor({ mode, product, onStage, onClose, pending }: Props) {
     /* Field rules give the detailed error. */
   }
   return (
-    <Modal
-      open={!pending}
-      centered
-      title={titles[mode]}
-      width={720}
-      maskClosable={false}
-      onCancel={close}
-      footer={
-        <Space>
-          <Button onClick={close}>取消</Button>
-          {creating && step > 0 && (
-            <Button
-              onClick={() => {
-                setStep(step - 1);
-                setError("");
-              }}
-            >
-              上一步
+    <>
+      <Modal
+        open={!change}
+        afterOpenChange={focusField}
+        centered
+        title={titles[mode]}
+        width={720}
+        maskClosable={false}
+        onCancel={close}
+        footer={
+          <Space>
+            <Button onClick={close}>取消</Button>
+            {creating && step > 0 && !retry && (
+              <Button
+                onClick={() => {
+                  setStep(step - 1);
+                  setError("");
+                }}
+              >
+                上一步
+              </Button>
+            )}
+            <Button type="primary" onClick={() => (retry ? stage(retry.change) : form.submit())}>
+              {final ? "核对并继续" : "下一步"}
             </Button>
+          </Space>
+        }
+      >
+        <div className="ops-editor" ref={pane}>
+          {creating && (
+            <Steps
+              size="small"
+              current={step}
+              items={["基本信息", "请求与响应", "成本与限额", "鉴权"].map((title) => ({ title }))}
+            />
           )}
-          <Button type="primary" onClick={() => form.submit()}>
-            {final ? "核对并继续" : "下一步"}
-          </Button>
-        </Space>
-      }
-    >
-      <div className="ops-editor" ref={pane}>
-        {creating && (
-          <Steps
-            size="small"
-            current={step}
-            items={["基本信息", "请求与响应", "成本与限额", "鉴权"].map((title) => ({ title }))}
-          />
-        )}
-        <Form
-          form={form}
-          layout="vertical"
-          initialValues={defaults(product)}
-          onFinish={finish}
-          autoComplete="off"
-          scrollToFirstError={{ focus: true }}
-          onValuesChange={(changed) => {
-            setError("");
-            for (const name of ["header_map", "query_map", "body_map"] as const) {
-              if (name in changed) form.setFields([{ name, errors: [] }]);
-            }
-          }}
-        >
-          {page === "copy" && (
-            <>
-              <Form.Item
-                label="产品名称"
-                name="title"
-                rules={[
-                  required,
-                  validate((v) => {
-                    if (new TextEncoder().encode(v).length > 512) throw Error("名称需在 512 字节以内");
-                  }),
-                ]}
-              >
-                <Input placeholder="如 城市地址解析" maxLength={512} />
-              </Form.Item>
-              <Form.Item
-                label="产品描述"
-                name="description"
-                rules={[
-                  validate((v) => {
-                    if (new TextEncoder().encode(v).length > 16000)
-                      throw Error("描述需在 16000 字节以内");
-                  }),
-                ]}
-              >
-                <Input.TextArea rows={4} placeholder="说明功能、输入及返回内容" />
-              </Form.Item>
-              <div className="ops-preview">
-                <Typography.Text type="secondary">目录预览</Typography.Text>
-                <div className="ops-line">
-                  <strong>{name || "产品名称"}</strong>
-                  {product && price(product.price_micros)}
-                </div>
-                <div>{desc || "暂无描述"}</div>
-              </div>
-            </>
+          {retry && (
+            <Alert
+              type="warning"
+              showIcon
+              message="草稿创建结果未确认，已保留原表单。核对后可按原请求重试。"
+            />
           )}
-          {page === "technical" && (
-            <>
-              <div className="ops-url">
-                <Form.Item label="方法" name="method">
-                  <Select
-                    options={["GET", "POST", "PUT", "PATCH", "DELETE"].map((value) => ({ value }))}
-                  />
-                </Form.Item>
+          <Form
+            form={form}
+            disabled={!!retry}
+            layout="vertical"
+            initialValues={defaults(product)}
+            onFinish={finish}
+            autoComplete="off"
+            scrollToFirstError={{ focus: true }}
+            onValuesChange={(changed) => {
+              setError("");
+              for (const name of ["header_map", "query_map", "body_map"] as const) {
+                if (name in changed) form.setFields([{ name, errors: [] }]);
+              }
+            }}
+          >
+            {page === "copy" && (
+              <>
                 <Form.Item
-                  label="HTTPS 上游地址"
-                  name="url_template"
+                  label="产品名称"
+                  name="title"
                   rules={[
                     required,
                     validate((v) => {
-                      let url: URL;
-                      try {
-                        url = new URL(v);
-                      } catch {
-                        throw Error("请输入完整 HTTPS 地址");
-                      }
-                      if (
-                        url.protocol !== "https:" ||
-                        url.username ||
-                        url.password ||
-                        /[?#]/.test(v) ||
-                        /[{}]/.test(url.host) ||
-                        !url.hostname.includes(".")
-                      )
-                        throw Error("仅支持公网 HTTPS 地址，请移除查询串、凭证和片段");
+                      if (new TextEncoder().encode(v).length > 512) throw Error("名称需在 512 字节以内");
                     }),
                   ]}
                 >
-                  <Input placeholder="https://api.example.invalid/places/{city}" />
+                  <Input placeholder="如 城市地址解析" maxLength={512} />
                 </Form.Item>
-              </div>
-              <Form.Item
-                label="输入 JSON Schema"
-                name="schema"
-                rules={[required, validate((v) => parseJSON(v, true))]}
-                extra="路径占位符 {city} 读取输入中的 city 字段。请勿填写密钥。"
-              >
-                <Input.TextArea className="ops-code" autoSize={{ minRows: 3, maxRows: 10 }} />
-              </Form.Item>
-              <Typography.Text type="secondary">
-                用 JSON Pointer 指定参数来源，例如 /lang。留空表示完整输入。
-              </Typography.Text>
-              <MappingRows name="query_map" />
-              <MappingRows name="header_map" />
-              <MappingRows name="body_map" />
-              <div className="ops-grid">
                 <Form.Item
-                  label="响应提取路径"
-                  name="response_map"
-                  rules={[{ pattern: /^\//, message: "路径应以 / 开头" }]}
+                  label="产品描述"
+                  name="description"
+                  rules={[
+                    validate((v) => {
+                      if (new TextEncoder().encode(v).length > 16000)
+                        throw Error("描述需在 16000 字节以内");
+                    }),
+                  ]}
                 >
-                  <Input placeholder="如 /data/items，留空返回全部" />
+                  <Input.TextArea rows={4} placeholder="说明功能、输入及返回内容" />
                 </Form.Item>
-                <Form.Item label="成功状态码" name="statuses" rules={[required, validate(statuses)]}>
-                  <Input placeholder="200, 201" />
-                </Form.Item>
-              </div>
-              <Divider plain>请求限制</Divider>
-              <div className="ops-grid">
-                {integer("timeout_ms", 1, 120000)}
-                {integer("max_request_bytes", 1, 1048576)}
-                {integer("max_response_bytes", 1, 16777216)}
-              </div>
-              <Form.Item name="probe" valuePropName="checked">
-                <Checkbox>启用自定义探测（会产生真实请求与上游成本）</Checkbox>
-              </Form.Item>
-              {probe && (
-                <>
-                  <div className="ops-grid">
-                    {integer("interval_ms", 5000, Number.MAX_SAFE_INTEGER, "探测间隔（毫秒）")}
-                    {integer("allowed_cost_fen", 0, 900719925474, "单次允许成本（分）")}
+                <div className="ops-preview">
+                  <Typography.Text type="secondary">目录预览</Typography.Text>
+                  <div className="ops-line">
+                    <strong>{name || "产品名称"}</strong>
+                    {product && price(product.price_micros)}
                   </div>
-                  <Form.Item
-                    label="探测输入 JSON"
-                    name="probe_input"
-                    rules={[required, validate((v) => parseJSON(v))]}
-                  >
-                    <Input.TextArea rows={3} className="ops-code" />
+                  <div>{desc || "暂无描述"}</div>
+                </div>
+              </>
+            )}
+            {page === "technical" && (
+              <>
+                <div className="ops-url">
+                  <Form.Item label="方法" name="method">
+                    <Select
+                      options={["GET", "POST", "PUT", "PATCH", "DELETE"].map((value) => ({ value }))}
+                    />
                   </Form.Item>
-                </>
-              )}
-            </>
-          )}
-          {page === "prices" && (
-            <>
-              <div className="ops-grid">
+                  <Form.Item
+                    label="HTTPS 上游地址"
+                    name="url_template"
+                    rules={[
+                      required,
+                      validate((v) => {
+                        let url: URL;
+                        try {
+                          url = new URL(v);
+                        } catch {
+                          throw Error("请输入完整 HTTPS 地址");
+                        }
+                        if (
+                          url.protocol !== "https:" ||
+                          url.username ||
+                          url.password ||
+                          /[?#]/.test(v) ||
+                          /[{}]/.test(url.host) ||
+                          !url.hostname.includes(".")
+                        )
+                          throw Error("仅支持公网 HTTPS 地址，请移除查询串、凭证和片段");
+                      }),
+                    ]}
+                  >
+                    <Input placeholder="https://api.example.invalid/places/{city}" />
+                  </Form.Item>
+                </div>
                 <Form.Item
-                  label="售价（元 / 次）"
-                  name="price"
-                  rules={[required, money]}
-                  extra="最多六位小数，填 0 表示免费"
+                  label="输入 JSON Schema"
+                  name="schema"
+                  rules={[required, validate((v) => parseJSON(v, true))]}
+                  extra="路径占位符 {city} 读取输入中的 city 字段。请勿填写密钥。"
                 >
-                  <Input inputMode="decimal" prefix="¥" placeholder="0.015625" />
+                  <Input.TextArea className="ops-code" autoSize={{ minRows: 3, maxRows: 10 }} />
                 </Form.Item>
-                <Form.Item label="上游成本（元 / 次）" name="cost" rules={[required, money]}>
-                  <Input inputMode="decimal" prefix="¥" placeholder="0.010000" />
+                <Typography.Text type="secondary">
+                  用 JSON Pointer 指定参数来源，例如 /lang。留空表示完整输入。
+                </Typography.Text>
+                <MappingRows name="query_map" />
+                <MappingRows name="header_map" />
+                <MappingRows name="body_map" />
+                <div className="ops-grid">
+                  <Form.Item
+                    label="响应提取路径"
+                    name="response_map"
+                    rules={[{ pattern: /^\//, message: "路径应以 / 开头" }]}
+                  >
+                    <Input placeholder="如 /data/items，留空返回全部" />
+                  </Form.Item>
+                  <Form.Item label="成功状态码" name="statuses" rules={[required, validate(statuses)]}>
+                    <Input placeholder="200, 201" />
+                  </Form.Item>
+                </div>
+                <Divider plain>请求限制</Divider>
+                <div className="ops-grid">
+                  {integer("timeout_ms", 1, 120000)}
+                  {integer("max_request_bytes", 1, 1048576)}
+                  {integer("max_response_bytes", 1, 16777216)}
+                </div>
+                <Form.Item name="probe" valuePropName="checked">
+                  <Checkbox>启用自定义探测（会产生真实请求与上游成本）</Checkbox>
                 </Form.Item>
-              </div>
-              {hint && <Alert type="warning" showIcon message={hint} />}
-              <Divider plain>调用限额</Divider>
-              <div className="ops-grid">
-                {integer("qps", 1, 2147483647)}
-                {integer("burst", 1, 2147483647)}
-                {integer("max_concurrency", 1, 2147483647)}
-                {integer("max_account_share_bps", 1, 10000, "单账户上限（10000 基点为 100%）")}
-                {integer("daily_call_cap", 1, Number.MAX_SAFE_INTEGER)}
+                {probe && (
+                  <>
+                    <div className="ops-grid">
+                      {integer("interval_ms", 5000, Number.MAX_SAFE_INTEGER, "探测间隔（毫秒）")}
+                      {integer("allowed_cost_fen", 0, 900719925474, "单次允许成本（分）")}
+                    </div>
+                    <Form.Item
+                      label="探测输入 JSON"
+                      name="probe_input"
+                      rules={[required, validate((v) => parseJSON(v))]}
+                    >
+                      <Input.TextArea rows={3} className="ops-code" />
+                    </Form.Item>
+                  </>
+                )}
+              </>
+            )}
+            {page === "prices" && (
+              <>
+                <div className="ops-grid">
+                  <Form.Item
+                    label="售价（元 / 次）"
+                    name="price"
+                    rules={[required, money]}
+                    extra="最多六位小数，填 0 表示免费"
+                  >
+                    <Input inputMode="decimal" prefix="¥" placeholder="0.015625" />
+                  </Form.Item>
+                  <Form.Item label="上游成本（元 / 次）" name="cost" rules={[required, money]}>
+                    <Input inputMode="decimal" prefix="¥" placeholder="0.010000" />
+                  </Form.Item>
+                </div>
+                {hint && <Alert type="warning" showIcon message={hint} />}
+                <Divider plain>调用限额</Divider>
+                <div className="ops-grid">
+                  {integer("qps", 1, 2147483647)}
+                  {integer("burst", 1, 2147483647)}
+                  {integer("max_concurrency", 1, 2147483647)}
+                  {integer("max_account_share_bps", 1, 10000, "单账户上限（10000 基点为 100%）")}
+                  {integer("daily_call_cap", 1, Number.MAX_SAFE_INTEGER)}
+                  <Form.Item
+                    label="月预算（元）"
+                    name="budget"
+                    rules={[
+                      required,
+                      validate((v) => {
+                        if (units(v, 2) === "0") throw Error("预算必须大于 0");
+                      }),
+                    ]}
+                  >
+                    <Input prefix="¥" inputMode="decimal" />
+                  </Form.Item>
+                </div>
+              </>
+            )}
+            {(page === "auth" || mode === "technical") && (
+              <>
                 <Form.Item
-                  label="月预算（元）"
-                  name="budget"
+                  name="auth_scheme"
+                  label="鉴权方式"
+                  extra={
+                    supportsBodyAuth(method) ? undefined : "JSON 字段鉴权仅适用于 POST、PUT 和 PATCH。"
+                  }
+                  dependencies={["method"]}
                   rules={[
-                    required,
                     validate((v) => {
-                      if (units(v, 2) === "0") throw Error("预算必须大于 0");
+                      if (v === "body" && !supportsBodyAuth(form.getFieldValue("method")))
+                        throw Error("请更换鉴权方式，或将请求方法改为 POST、PUT 或 PATCH");
                     }),
                   ]}
                 >
-                  <Input prefix="¥" inputMode="decimal" />
-                </Form.Item>
-              </div>
-            </>
-          )}
-          {(page === "auth" || mode === "technical") && (
-            <>
-              <Form.Item name="auth_scheme" label="鉴权方式">
-                <Select options={auth} />
-              </Form.Item>
-              {scheme && !["none", "bearer"].includes(scheme) && (
-                <Form.Item
-                  name="auth_param"
-                  label="鉴权参数名"
-                  rules={[
-                    required,
-                    { pattern: /^[a-zA-Z0-9_-]+$/, message: "仅支持字母、数字、横线与下划线" },
-                  ]}
-                >
-                  <Input placeholder={scheme === "header" ? "X-API-Key" : "api_key"} />
-                </Form.Item>
-              )}
-              <Alert
-                showIcon
-                type="info"
-                message={
-                  creating
-                    ? "保存草稿后再登记密钥并离线校验。产品需要手动上架。"
-                    : "更换请求方法、地址或鉴权配置会停用现有凭证。修改接入配置后需重新校验。"
-                }
-              />
-            </>
-          )}
-          {page === "credentials" && product && (
-            <>
-              <Form.Item label="同时停用旧凭证" name="retire">
-                <Select
-                  allowClear
-                  placeholder="仅新增，保留现有凭证"
-                  options={product.credentials
-                    .filter((c) => c.status !== "retired")
-                    .map((c) => ({ value: c.credential_id, label: c.fingerprint + " · " + c.status }))}
-                />
-              </Form.Item>
-              <Form.Item
-                label="新密钥"
-                name="secret"
-                extra="密钥只写入一次，保存后无法查看。请勿粘贴到备注、文案或样例。"
-                rules={[
-                  required,
-                  validate((v) => {
-                    if (/[\r\n]/.test(v) || new TextEncoder().encode(v).length > 8192)
-                      throw Error("密钥只允许单行且不超过 8192 字节");
-                  }),
-                ]}
-              >
-                <Input.Password autoComplete="new-password" visibilityToggle={false} />
-              </Form.Item>
-            </>
-          )}
-          {(page === "validate" || page === "trial") && (
-            <>
-              <Alert
-                showIcon
-                type={page === "trial" ? "warning" : "info"}
-                message={
-                  page === "trial"
-                    ? "将请求真实上游，可能产生费用和写入。"
-                    : "仅校验约束与映射，不会请求真实上游。样例中请勿填入密钥。"
-                }
-              />
-              <Form.Item
-                label="样例输入 JSON"
-                name="input"
-                rules={[required, validate((v) => parseJSON(v))]}
-              >
-                <Input.TextArea rows={5} className="ops-code" />
-              </Form.Item>
-              {page === "validate" && (
-                <Form.Item
-                  label="模拟响应 JSON（选填）"
-                  name="response"
-                  rules={[
-                    validate((v) => {
-                      if (v.trim()) parseJSON(v);
-                    }),
-                  ]}
-                >
-                  <Input.TextArea
-                    rows={4}
-                    className="ops-code"
-                    placeholder="填写后同时检查响应提取路径"
+                  <Select
+                    options={auth.map((item) => ({
+                      ...item,
+                      disabled: item.value === "body" && !supportsBodyAuth(method),
+                    }))}
                   />
                 </Form.Item>
-              )}
-            </>
-          )}
-          {error && <Alert type="error" message={error} showIcon />}
-        </Form>
-      </div>
-    </Modal>
+                {scheme && !["none", "bearer"].includes(scheme) && (
+                  <Form.Item
+                    name="auth_param"
+                    label="鉴权参数名"
+                    rules={[
+                      required,
+                      { pattern: /^[a-zA-Z0-9_-]+$/, message: "仅支持字母、数字、横线与下划线" },
+                      validate((v) => {
+                        const map =
+                          scheme === "body" ? "body_map" : scheme === "header" ? "header_map" : "query_map";
+                        const rows: Mapping[] = form.getFieldValue(map) ?? [];
+                        if (
+                          rows.some((row) =>
+                            scheme === "query"
+                              ? row.name?.trim() === v.trim()
+                              : row.name?.trim().toLowerCase() === v.trim().toLowerCase(),
+                          )
+                        )
+                          throw Error("鉴权参数与请求映射重名，请修改参数名");
+                      }),
+                    ]}
+                  >
+                    <Input placeholder={scheme === "header" ? "X-API-Key" : "api_key"} />
+                  </Form.Item>
+                )}
+                <Alert
+                  showIcon
+                  type="info"
+                  message={
+                    creating
+                      ? "保存草稿后再登记密钥并离线校验。产品需要手动上架。"
+                      : "更换请求方法、地址或鉴权配置会停用现有凭证。修改接入配置后需重新校验。"
+                  }
+                />
+              </>
+            )}
+            {page === "credentials" && product && (
+              <>
+                <Form.Item label="同时停用旧凭证" name="retire">
+                  <Select
+                    allowClear
+                    placeholder="仅新增，保留现有凭证"
+                    options={product.credentials
+                      .filter((c) => c.status !== "retired")
+                      .map((c) => ({ value: c.credential_id, label: c.fingerprint + " · " + c.status }))}
+                  />
+                </Form.Item>
+                <Form.Item
+                  label="新密钥"
+                  name="secret"
+                  extra="密钥只写入一次，保存后无法查看。请勿粘贴到备注、文案或样例。"
+                  rules={[
+                    required,
+                    validate((v) => {
+                      if (/[\r\n]/.test(v) || new TextEncoder().encode(v).length > 8192)
+                        throw Error("密钥只允许单行且不超过 8192 字节");
+                    }),
+                  ]}
+                >
+                  <Input.Password autoComplete="new-password" visibilityToggle={false} />
+                </Form.Item>
+              </>
+            )}
+            {(page === "validate" || page === "trial") && (
+              <>
+                <Alert
+                  showIcon
+                  type={page === "trial" ? "warning" : "info"}
+                  message={
+                    page === "trial"
+                      ? "将请求真实上游，可能产生费用和写入。"
+                      : "仅校验约束与映射，不会请求真实上游。样例中请勿填入密钥。"
+                  }
+                />
+                <Form.Item
+                  label="样例输入 JSON"
+                  name="input"
+                  rules={[required, validate((v) => parseJSON(v))]}
+                >
+                  <Input.TextArea rows={5} className="ops-code" />
+                </Form.Item>
+                {page === "validate" && (
+                  <Form.Item
+                    label="模拟响应 JSON（选填）"
+                    name="response"
+                    rules={[
+                      validate((v) => {
+                        if (v.trim()) parseJSON(v);
+                      }),
+                    ]}
+                  >
+                    <Input.TextArea
+                      rows={4}
+                      className="ops-code"
+                      placeholder="填写后同时检查响应提取路径"
+                    />
+                  </Form.Item>
+                )}
+              </>
+            )}
+            {error && <Alert type="error" message={error} showIcon />}
+          </Form>
+        </div>
+      </Modal>
+      {change && (
+        <ConfirmChange
+          change={change}
+          retry={retry}
+          onInvalid={showFieldError}
+          onCancel={(pending) => {
+            setRetry(pending);
+            stage(undefined);
+          }}
+          onDone={onDone}
+          onReload={onReload}
+        />
+      )}
+    </>
   );
 }
