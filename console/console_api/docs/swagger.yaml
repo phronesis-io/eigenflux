@@ -536,6 +536,26 @@ definitions:
       msg:
         type: string
     type: object
+  productops.Mutation:
+    properties:
+      document:
+        type: object
+      expected_edit_version:
+        type: string
+      operator:
+        type: string
+      reason:
+        type: string
+      request_id:
+        type: string
+    type: object
+  products.ProductFailure:
+    properties:
+      error_code:
+        type: string
+      field:
+        type: string
+    type: object
   servicereview.ResolveServiceReviewBody:
     properties:
       decision:
@@ -653,6 +673,642 @@ paths:
       summary: Get agent by ID
       tags:
       - console
+  /console/api/v1/api-products:
+    get:
+      parameters:
+      - description: api-products
+        in: header
+        name: X-Console-Request
+        required: true
+        type: string
+      - description: Last ID
+        in: query
+        name: cursor
+        type: string
+      - description: Page size
+        in: query
+        name: limit
+        type: integer
+      - description: Search
+        in: query
+        name: q
+        type: string
+      - description: Lifecycle
+        in: query
+        name: lifecycle
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            additionalProperties: true
+            type: object
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/products.ProductFailure'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/products.ProductFailure'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/products.ProductFailure'
+        "409":
+          description: Conflict
+          schema:
+            $ref: '#/definitions/products.ProductFailure'
+        "422":
+          description: Unprocessable Entity
+          schema:
+            $ref: '#/definitions/products.ProductFailure'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/products.ProductFailure'
+        "503":
+          description: Service Unavailable
+          schema:
+            $ref: '#/definitions/products.ProductFailure'
+      summary: ListProducts
+      tags:
+      - API products
+    post:
+      consumes:
+      - application/json
+      parameters:
+      - description: api-products
+        in: header
+        name: X-Console-Request
+        required: true
+        type: string
+      - description: Versioned change
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/productops.Mutation'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            additionalProperties: true
+            type: object
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/products.ProductFailure'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/products.ProductFailure'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/products.ProductFailure'
+        "409":
+          description: Conflict
+          schema:
+            $ref: '#/definitions/products.ProductFailure'
+        "422":
+          description: Unprocessable Entity
+          schema:
+            $ref: '#/definitions/products.ProductFailure'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/products.ProductFailure'
+        "503":
+          description: Service Unavailable
+          schema:
+            $ref: '#/definitions/products.ProductFailure'
+      summary: CreateDraft
+      tags:
+      - API products
+  /console/api/v1/api-products/{id}:
+    get:
+      parameters:
+      - description: api-products
+        in: header
+        name: X-Console-Request
+        required: true
+        type: string
+      - description: Product ID
+        in: path
+        name: id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            additionalProperties: true
+            type: object
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/products.ProductFailure'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/products.ProductFailure'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/products.ProductFailure'
+        "409":
+          description: Conflict
+          schema:
+            $ref: '#/definitions/products.ProductFailure'
+        "422":
+          description: Unprocessable Entity
+          schema:
+            $ref: '#/definitions/products.ProductFailure'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/products.ProductFailure'
+        "503":
+          description: Service Unavailable
+          schema:
+            $ref: '#/definitions/products.ProductFailure'
+      summary: GetProduct
+      tags:
+      - API products
+  /console/api/v1/api-products/{id}/configuration:
+    post:
+      consumes:
+      - application/json
+      parameters:
+      - description: api-products
+        in: header
+        name: X-Console-Request
+        required: true
+        type: string
+      - description: Product ID
+        in: path
+        name: id
+        required: true
+        type: string
+      - description: Versioned change
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/productops.Mutation'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            additionalProperties: true
+            type: object
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/products.ProductFailure'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/products.ProductFailure'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/products.ProductFailure'
+        "409":
+          description: Conflict
+          schema:
+            $ref: '#/definitions/products.ProductFailure'
+        "422":
+          description: Unprocessable Entity
+          schema:
+            $ref: '#/definitions/products.ProductFailure'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/products.ProductFailure'
+        "503":
+          description: Service Unavailable
+          schema:
+            $ref: '#/definitions/products.ProductFailure'
+      summary: UpdateConfiguration
+      tags:
+      - API products
+  /console/api/v1/api-products/{id}/copy:
+    post:
+      consumes:
+      - application/json
+      parameters:
+      - description: api-products
+        in: header
+        name: X-Console-Request
+        required: true
+        type: string
+      - description: Product ID
+        in: path
+        name: id
+        required: true
+        type: string
+      - description: Versioned change
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/productops.Mutation'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            additionalProperties: true
+            type: object
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/products.ProductFailure'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/products.ProductFailure'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/products.ProductFailure'
+        "409":
+          description: Conflict
+          schema:
+            $ref: '#/definitions/products.ProductFailure'
+        "422":
+          description: Unprocessable Entity
+          schema:
+            $ref: '#/definitions/products.ProductFailure'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/products.ProductFailure'
+        "503":
+          description: Service Unavailable
+          schema:
+            $ref: '#/definitions/products.ProductFailure'
+      summary: UpdateCopy
+      tags:
+      - API products
+  /console/api/v1/api-products/{id}/credentials:
+    post:
+      consumes:
+      - application/json
+      parameters:
+      - description: api-products
+        in: header
+        name: X-Console-Request
+        required: true
+        type: string
+      - description: Product ID
+        in: path
+        name: id
+        required: true
+        type: string
+      - description: Versioned change
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/productops.Mutation'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            additionalProperties: true
+            type: object
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/products.ProductFailure'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/products.ProductFailure'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/products.ProductFailure'
+        "409":
+          description: Conflict
+          schema:
+            $ref: '#/definitions/products.ProductFailure'
+        "422":
+          description: Unprocessable Entity
+          schema:
+            $ref: '#/definitions/products.ProductFailure'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/products.ProductFailure'
+        "503":
+          description: Service Unavailable
+          schema:
+            $ref: '#/definitions/products.ProductFailure'
+      summary: ChangeCredential
+      tags:
+      - API products
+  /console/api/v1/api-products/{id}/events:
+    get:
+      parameters:
+      - description: api-products
+        in: header
+        name: X-Console-Request
+        required: true
+        type: string
+      - description: Product ID
+        in: path
+        name: id
+        required: true
+        type: string
+      - description: Last ID
+        in: query
+        name: cursor
+        type: string
+      - description: Page size
+        in: query
+        name: limit
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            additionalProperties: true
+            type: object
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/products.ProductFailure'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/products.ProductFailure'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/products.ProductFailure'
+        "409":
+          description: Conflict
+          schema:
+            $ref: '#/definitions/products.ProductFailure'
+        "422":
+          description: Unprocessable Entity
+          schema:
+            $ref: '#/definitions/products.ProductFailure'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/products.ProductFailure'
+        "503":
+          description: Service Unavailable
+          schema:
+            $ref: '#/definitions/products.ProductFailure'
+      summary: ListProductEvents
+      tags:
+      - API products
+  /console/api/v1/api-products/{id}/lifecycle:
+    post:
+      consumes:
+      - application/json
+      parameters:
+      - description: api-products
+        in: header
+        name: X-Console-Request
+        required: true
+        type: string
+      - description: Product ID
+        in: path
+        name: id
+        required: true
+        type: string
+      - description: Versioned change
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/productops.Mutation'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            additionalProperties: true
+            type: object
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/products.ProductFailure'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/products.ProductFailure'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/products.ProductFailure'
+        "409":
+          description: Conflict
+          schema:
+            $ref: '#/definitions/products.ProductFailure'
+        "422":
+          description: Unprocessable Entity
+          schema:
+            $ref: '#/definitions/products.ProductFailure'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/products.ProductFailure'
+        "503":
+          description: Service Unavailable
+          schema:
+            $ref: '#/definitions/products.ProductFailure'
+      summary: ChangeLifecycle
+      tags:
+      - API products
+  /console/api/v1/api-products/{id}/trial:
+    post:
+      consumes:
+      - application/json
+      parameters:
+      - description: api-products
+        in: header
+        name: X-Console-Request
+        required: true
+        type: string
+      - description: Product ID
+        in: path
+        name: id
+        required: true
+        type: string
+      - description: Versioned change
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/productops.Mutation'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            additionalProperties: true
+            type: object
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/products.ProductFailure'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/products.ProductFailure'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/products.ProductFailure'
+        "409":
+          description: Conflict
+          schema:
+            $ref: '#/definitions/products.ProductFailure'
+        "422":
+          description: Unprocessable Entity
+          schema:
+            $ref: '#/definitions/products.ProductFailure'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/products.ProductFailure'
+        "503":
+          description: Service Unavailable
+          schema:
+            $ref: '#/definitions/products.ProductFailure'
+      summary: TrialProduct
+      tags:
+      - API products
+  /console/api/v1/api-products/{id}/validate:
+    post:
+      consumes:
+      - application/json
+      parameters:
+      - description: api-products
+        in: header
+        name: X-Console-Request
+        required: true
+        type: string
+      - description: Product ID
+        in: path
+        name: id
+        required: true
+        type: string
+      - description: Versioned change
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/productops.Mutation'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            additionalProperties: true
+            type: object
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/products.ProductFailure'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/products.ProductFailure'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/products.ProductFailure'
+        "409":
+          description: Conflict
+          schema:
+            $ref: '#/definitions/products.ProductFailure'
+        "422":
+          description: Unprocessable Entity
+          schema:
+            $ref: '#/definitions/products.ProductFailure'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/products.ProductFailure'
+        "503":
+          description: Service Unavailable
+          schema:
+            $ref: '#/definitions/products.ProductFailure'
+      summary: ValidateProduct
+      tags:
+      - API products
+  /console/api/v1/api-products/access:
+    get:
+      parameters:
+      - description: api-products
+        in: header
+        name: X-Console-Request
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            additionalProperties: true
+            type: object
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/products.ProductFailure'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/products.ProductFailure'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/products.ProductFailure'
+        "409":
+          description: Conflict
+          schema:
+            $ref: '#/definitions/products.ProductFailure'
+        "422":
+          description: Unprocessable Entity
+          schema:
+            $ref: '#/definitions/products.ProductFailure'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/products.ProductFailure'
+        "503":
+          description: Service Unavailable
+          schema:
+            $ref: '#/definitions/products.ProductFailure'
+      summary: ProductAccess
+      tags:
+      - API products
   /console/api/v1/blacklist-keywords:
     get:
       description: Returns a paginated list of content blacklist keywords

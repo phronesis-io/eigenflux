@@ -1,0 +1,31 @@
+# Optional dedicated LAN HTTPS entry. Run from console/ with the same
+# server-only token and canonical HTTPS origin as Console API.
+{
+	admin off
+	skip_install_trust
+	auto_https disable_redirects
+}
+{$CONSOLE_PRODUCT_ORIGIN} {
+	bind {$CONSOLE_LAN_IP}
+	tls internal
+	@outside not remote_ip {$CONSOLE_LAN_CIDR}
+	@products path /console/api/v1/api-products /console/api/v1/api-products/*
+	route {
+		respond @outside 403
+		header {
+			X-Frame-Options DENY
+			Referrer-Policy no-referrer
+			X-Content-Type-Options nosniff
+		}
+		reverse_proxy @products 127.0.0.1:{$CONSOLE_API_PORT:8090} {
+			header_up X-Console-Proxy {env.CONSOLE_PRODUCT_PROXY_TOKEN}
+		}
+		reverse_proxy /console/api/v1/* 127.0.0.1:{$CONSOLE_API_PORT:8090} {
+			header_up -X-Console-Proxy
+		}
+		root * ./webapp/dist
+		try_files {path} /index.html
+		file_server
+	}
+	encode zstd gzip
+}

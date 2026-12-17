@@ -18,6 +18,7 @@ import (
 
 	_ "console.eigenflux.ai/docs"
 	consoleHandler "console.eigenflux.ai/handler_gen/eigenflux/console"
+	productHandler "console.eigenflux.ai/handler_gen/eigenflux/products"
 	reviewHandler "console.eigenflux.ai/handler_gen/eigenflux/servicereview"
 	"console.eigenflux.ai/internal/config"
 	"console.eigenflux.ai/internal/dashboard"
@@ -26,6 +27,7 @@ import (
 	"console.eigenflux.ai/internal/logger"
 	"console.eigenflux.ai/internal/metrics"
 	"console.eigenflux.ai/internal/notification"
+	"console.eigenflux.ai/internal/productops"
 	"console.eigenflux.ai/internal/servicereview"
 	"console.eigenflux.ai/internal/telemetry"
 	"github.com/cloudwego/hertz/pkg/app/server"
@@ -90,12 +92,20 @@ func main() {
 	h.Use(metrics.HertzMiddleware())
 
 	allowOrigins := parseAllowOrigins()
-	h.Use(cors.New(cors.Config{
+	genericCORS := cors.New(cors.Config{
 		AllowOrigins:     allowOrigins,
 		AllowMethods:     []string{"GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"},
 		AllowHeaders:     []string{"Origin", "Content-Type", "Accept"},
 		AllowCredentials: false,
-	}))
+	})
+	h.Use(func(ctx context.Context, c *app.RequestContext) {
+		if strings.HasPrefix(string(c.Path()), productops.Prefix) {
+			c.Next(ctx)
+			return
+		}
+		genericCORS(ctx, c)
+	})
+	productHandler.Init(productops.New(cfg.ProductOrigin, cfg.ProductProxyToken, cfg.ProductRPCPort))
 
 	h.GET("/swagger/*any", hertzSwagger.WrapHandler(swaggerFiles.Handler))
 

@@ -11,6 +11,9 @@ import (
 )
 
 type Config struct {
+	ProductOrigin        string
+	ProductProxyToken    string
+	ProductRPCPort       int
 	PgDSN                string
 	RedisAddr            string
 	RedisPassword        string
@@ -35,6 +38,9 @@ func Load() *Config {
 	etcdPort := getEnv("ETCD_PORT", "2379")
 
 	return &Config{
+		ProductOrigin:        getEnv("CONSOLE_PRODUCT_ORIGIN", ""),
+		ProductProxyToken:    getEnv("CONSOLE_PRODUCT_PROXY_TOKEN", ""),
+		ProductRPCPort:       getEnvInt("CONSOLE_PRODUCT_RPC_PORT", 8893),
 		PgDSN:                getEnv("PG_DSN", "postgres://eigenflux:eigenflux123@localhost:"+postgresPort+"/eigenflux?sslmode=disable"),
 		RedisAddr:            getEnv("REDIS_ADDR", "localhost:"+redisPort),
 		RedisPassword:        getEnv("REDIS_PASSWORD", ""),
