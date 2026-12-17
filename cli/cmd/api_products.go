@@ -193,7 +193,12 @@ func readGatewayResponse(resp *http.Response) (json.RawMessage, error) {
 	defer resp.Body.Close()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		var result struct {
-			ErrorCode       string `json:"error_code"`
+			ErrorCode   string `json:"error_code"`
+			FieldErrors []struct {
+				Field   string `json:"field"`
+				Rule    string `json:"rule"`
+				Message string `json:"message"`
+			} `json:"field_errors"`
 			ApprovalID      string `json:"approval_id"`
 			ConfirmationURL string `json:"confirmation_url"`
 			TopupURL        string `json:"topup_url"`
@@ -212,6 +217,13 @@ func readGatewayResponse(resp *http.Response) (json.RawMessage, error) {
 			message += fmt.Sprintf(" console_url=%q", result.ConsoleURL)
 		}
 		switch result.ErrorCode {
+		case "INVALID_INPUT":
+			for _, issue := range result.FieldErrors {
+				message += fmt.Sprintf(" field=%q rule=%q message=%q", issue.Field, issue.Rule, issue.Message)
+			}
+			if len(result.FieldErrors) == 0 {
+				message += ". Check the product input_schema with eigenflux api products."
+			}
 		case "AUTO_PAY_LIMIT_EXCEEDED":
 			if result.ConfirmationURL != "" {
 				message += fmt.Sprintf(" approval_id=%q confirmation_url=%q", result.ApprovalID, result.ConfirmationURL)

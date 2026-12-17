@@ -98,6 +98,19 @@ func TestAPIProductOutputAndRecoveryFields(t *testing.T) {
 	}
 }
 
+func TestGatewayInvalidInputReportsFieldErrors(t *testing.T) {
+	const body = `{"error_code":"INVALID_INPUT","field_errors":[{"field":"handle","rule":"pattern","message":"Use a username without @"},{"field":"max_cost_usd","rule":"enum","message":"Expected 0.00045"}]}`
+	_, err := readGatewayResponse(&http.Response{StatusCode: 400, Body: io.NopCloser(strings.NewReader(body))})
+	if err == nil {
+		t.Fatal("expected validation error")
+	}
+	for _, want := range []string{"gateway HTTP 400 INVALID_INPUT", "handle", "pattern", "Use a username without @", "max_cost_usd", "0.00045"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("missing %q in %v", want, err)
+		}
+	}
+}
+
 func TestSingleCallRecoveryKeepsInputAndKeyAcrossOwnerApproval(t *testing.T) {
 	tempHome(t)
 	public, _, _, err := auth.LoadOrCreateIdentity(activeServerName())
