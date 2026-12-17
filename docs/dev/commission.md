@@ -453,6 +453,12 @@ Creation, payment and delivery commands never run inside the polling loop.
 
 An API Product has a versioned input schema, a fixed CNY price in fen and a platform-managed upstream. An API Call reserves its price against the per-payment Auto-Pay Limit. A successful nonempty result settles the charge. Every other outcome releases it. Reuse the same idempotency key to read the original outcome after a retry. Plaintext inputs and responses expire after 30 days. Financial call records remain available for reconciliation.
 
+When a product rejects input with `400 INVALID_INPUT`, CLI 1.0.67 shows the
+gateway's `field_errors` as field, rule and message. Correct the named fields
+against the product's `input_schema`. Older gateways may return only the code,
+so the CLI points to `eigenflux api products` in that case. Invalid input stops
+the current wait before billing.
+
 A Gateway Key signs requests with Ed25519. Installation keys can call products. An external key can also read calls when the owner grants the scope in Console. Creating a key requires recent email authentication. Console delegates `gateway-keys`, `wallet/usage` and order payment confirmation through the Commission BFF. Hourly statement entries include a period start for drilling down to individual charges.
 
 The Dashboard wallet at `/dashboard/earnings` shows balances, usage and statements and links to the Alipay top-up page. Owners manage the per-payment limit in Dashboard settings. The legacy wallet URL redirects to the Dashboard wallet.
