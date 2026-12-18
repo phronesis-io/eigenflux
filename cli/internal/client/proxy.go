@@ -1,0 +1,78 @@
+package client
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net/http"
+	"net/url"
+)
+
+// Keep proxy failures distinct from HTTP errors returned by the destination.
+// Proxy status text may contain sensitive information, so use only the code.
+type proxyConnectError int
+
+func (e proxyConnectError) Error() string {
+	return fmt.Sprintf("HTTPS proxy CONNECT failed (HTTP %d); check proxy access to the destination", int(e))
+}
+
+type proxyTransport struct {
+	standard, compatible *http.Transport
+}
+
+// NewProxyTransport wraps the CLI's default transport after TLS setup. Both
+// pools use the same environment proxy, exclusions, authentication and roots.
+func NewProxyTransport(base *http.Transport) http.RoundTripper {
+	// A custom CONNECT policy owns its authentication and handshakes.
+	if base.OnProxyConnectResponse != nil || base.GetProxyConnectHeader != nil || len(base.ProxyConnectHeader) != 0 {
+		return base
+	}
+	standard := base.Clone()
+	standard.OnProxyConnectResponse = func(_ context.Context, _ *url.URL, _ *http.Request, resp *http.Response) error {
+		if resp.StatusCode != http.StatusOK {
+			return proxyConnectError(resp.StatusCode)
+		}
+		return nil
+	}
+	// Some local proxies expect an explicit keep-alive on HTTP/1.1 CONNECT.
+	// These headers go only to the proxy, never to the origin.
+	compatible := standard.Clone()
+	compatible.ProxyConnectHeader = http.Header{
+		"Proxy-Connection": {"Keep-Alive"},
+		"User-Agent":       {"EigenFlux-CLI"},
+	}
+	return &proxyTransport{standard, compatible}
+}
+
+func (t *proxyTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	resp, err := t.standard.RoundTrip(req)
+	var code proxyConnectError
+	if err == nil || req.Context().Err() != nil || !errors.As(err, &code) {
+		return resp, err
+	}
+	switch code {
+	case http.StatusBadGateway, http.StatusServiceUnavailable, http.StatusGatewayTimeout:
+	default:
+		return resp, err
+	}
+
+	// The tunnel failed before TLS or any application bytes were sent.
+	// net/http still closes the body on failure, including for registration.
+	retry := req.Clone(req.Context())
+	if req.Body != nil && req.Body != http.NoBody {
+		if req.GetBody == nil {
+			return nil, err
+		}
+		body, bodyErr := req.GetBody()
+		if bodyErr != nil {
+			return nil, bodyErr
+		}
+		retry.Body = body
+	}
+	return t.compatible.RoundTrip(retry)
+}
+
+func (t *proxyTransport) CloseIdleConnections() {
+	t.standard.CloseIdleConnections()
+	t.compatible.CloseIdleConnections()
+}

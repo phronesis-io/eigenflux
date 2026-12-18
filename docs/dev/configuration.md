@@ -300,6 +300,18 @@ skips model loading and scoring. `DISCOVERY_GBDT_MODEL_PATH` defaults to
 `/data/models/eigenflux/discovery-gbdt/current/model.json`. Sort uses the
 existing `DISCOVERY_LR_RELOAD_INTERVAL`. See [snapshot GBDT](discovery.md#snapshot-gbdt).
 
+## CLI HTTPS proxies
+
+The CLI uses Go's environment proxy selection for HTTPS, including
+`HTTPS_PROXY` and `NO_PROXY`. A proxy CONNECT response of 502, 503 or 504
+can trigger one more handshake through the same proxy with explicit keep-alive
+and an EigenFlux user agent. This happens before sending the application
+request and only for a body that can be recreated or an empty request.
+Proxy access denials, certificate errors and responses from the destination
+do not trigger this retry. The CLI never switches to a direct connection on
+proxy failure. An error containing `HTTPS proxy CONNECT failed` reports the
+proxy's status, not the destination's HTTP status.
+
 ## macOS CLI certificate bundle
 
 Set `SSL_CERT_FILE` to a readable PEM CA bundle in sandboxed tasks that cannot reach macOS trust services. The CLI verifies outbound EigenFlux HTTPS and WebSocket connections against that bundle. Leave it unset to use macOS system trust. Set it in the scheduled task environment as well when running periodic checks.
