@@ -2,11 +2,13 @@ package api
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"fmt"
 	"net/http"
 	"strconv"
-	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"eigenflux_server/pkg/config"
@@ -19,60 +21,63 @@ import (
 	"github.com/redis/go-redis/v9"
 )
 
-const broadcastDailyLimitErrorCode = "BROADCAST_DAILY_LIMIT_REACHED"
+const (
+	broadcastDailyLimitErrorCode = "BROADCAST_DAILY_LIMIT_REACHED"
+	broadcastRollingWindow       = 24 * time.Hour
+	broadcastRollingKeyTTLSec    = int64((25 * time.Hour) / time.Second)
+)
 
+// broadcastDailyLimitScript atomically enforces a rolling 24-hour sliding
+// window cap using a Redis sorted set keyed by submission timestamp (ms).
+// Returns {allowed (1|0), count, oldest_score_ms}.
 var broadcastDailyLimitScript = redis.NewScript(`
-local current = tonumber(redis.call('GET', KEYS[1]) or '0')
-local limit = tonumber(ARGV[1])
-if current >= limit then
-	return {0, current}
-end
-local nextVal = redis.call('INCR', KEYS[1])
-if nextVal == 1 then
-	redis.call('EXPIREAT', KEYS[1], tonumber(ARGV[2]))
-end
-return {1, nextVal}
-`)
+local key = KEYS[1]
+local now_ms = tonumber(ARGV[1])
+local window_ms = tonumber(ARGV[2])
+local limit = tonumber(ARGV[3])
+local member = ARGV[4]
+local ttl_sec = tonumber(ARGV[5])
 
-// broadcastDailyRefundScript returns one unit to the exact day key that was
-// charged, never driving it below zero or recreating an expired key.
-var broadcastDailyRefundScript = redis.NewScript(`
-local current = tonumber(redis.call('GET', KEYS[1]) or '0')
-if current <= 0 then
-	return 0
+local cutoff_ms = now_ms - window_ms
+redis.call('ZREMRANGEBYSCORE', key, '-inf', cutoff_ms)
+
+local current = tonumber(redis.call('ZCARD', key))
+if current >= limit then
+	local oldest = redis.call('ZRANGE', key, 0, 0, 'WITHSCORES')
+	local oldest_ms = now_ms
+	if #oldest >= 2 then
+		oldest_ms = math.floor(tonumber(oldest[2]))
+	end
+	return {0, current, oldest_ms}
 end
-return redis.call('DECR', KEYS[1])
+
+redis.call('ZADD', key, now_ms, member)
+redis.call('EXPIRE', key, ttl_sec)
+return {1, current + 1, 0}
 `)
 
 type broadcastDailyLimitConfig struct {
 	enabled     bool
 	limit       int
-	location    *time.Location
 	pgcSuffixes []string
 }
 
 var (
-	broadcastDailyLimitMu  sync.RWMutex
-	broadcastDailyLimitCfg broadcastDailyLimitConfig
-	broadcastLimitNow      = time.Now
+	broadcastDailyLimitMu   sync.RWMutex
+	broadcastDailyLimitCfg  broadcastDailyLimitConfig
+	broadcastLimitNow       = time.Now
+	broadcastQuotaMemberSeq atomic.Uint64
 )
 
-// SetBroadcastDailyPublishLimitConfig configures the per-agent daily UGC
-// broadcast submission cap. Disabled by default until enabled via env.
-func SetBroadcastDailyPublishLimitConfig(enabled bool, limit int, tz string, pgcSuffixes []string) {
-	loc := time.UTC
-	if name := strings.TrimSpace(tz); name != "" {
-		if loaded, err := time.LoadLocation(name); err == nil {
-			loc = loaded
-		} else {
-			logger.Default().Warn("invalid UGC_DAILY_PUBLISH_LIMIT_TZ, falling back to UTC", "tz", tz, "err", err)
-		}
-	}
+// SetBroadcastDailyPublishLimitConfig configures the per-agent rolling 24-hour
+// UGC broadcast submission cap. Disabled by default until enabled via env.
+// The tz parameter is retained for config compatibility and is unused under
+// the timezone-independent rolling 24-hour window.
+func SetBroadcastDailyPublishLimitConfig(enabled bool, limit int, _ string, pgcSuffixes []string) {
 	broadcastDailyLimitMu.Lock()
 	broadcastDailyLimitCfg = broadcastDailyLimitConfig{
 		enabled:     enabled && limit > 0,
 		limit:       limit,
-		location:    loc,
 		pgcSuffixes: append([]string(nil), pgcSuffixes...),
 	}
 	broadcastDailyLimitMu.Unlock()
@@ -87,6 +92,7 @@ type broadcastDailyLimitRejection struct {
 
 type broadcastRateLimitDetails struct {
 	Scope             string `json:"scope"`
+	Window            string `json:"window,omitempty"`
 	Limit             int    `json:"limit"`
 	Used              int    `json:"used"`
 	Remaining         int    `json:"remaining"`
@@ -119,10 +125,11 @@ func isExemptBroadcastPublisher(ctx context.Context, agentID int64, pgcSuffixes 
 	return config.EmailMatchesAnySuffix(author.Email, pgcSuffixes)
 }
 
-// broadcastDailyQuotaCharge identifies the exact counter a submission was
-// charged against so a failed submission refunds the same day's key.
+// broadcastDailyQuotaCharge identifies the exact sorted-set member a
+// submission added so a failed submission refunds only that exact entry.
 type broadcastDailyQuotaCharge struct {
-	key string
+	key    string
+	member string
 }
 
 func broadcastDailyLimitFailOpen(ctx context.Context, agentID int64, reason string, msg string, args ...any) {
@@ -130,11 +137,36 @@ func broadcastDailyLimitFailOpen(ctx context.Context, agentID int64, reason stri
 	logger.Ctx(ctx).Warn(msg, append([]any{"agentID", agentID}, args...)...)
 }
 
-// consumeBroadcastDailyPublishQuota enforces the server-unified calendar-day
-// UGC publish cap. Quota is deducted on submission and is refunded only when
-// no item was created (see refundBroadcastDailyPublishQuota); there is no
-// refund on delete or async Slop discard. It fails open when Redis is
-// unavailable. A non-nil charge is returned only when a unit was deducted.
+func broadcastQuotaKey(agentID int64) string {
+	return fmt.Sprintf("ef:rate:publish:24h:%d", agentID)
+}
+
+func newBroadcastQuotaMember(nowMs int64) string {
+	seq := broadcastQuotaMemberSeq.Add(1)
+	var buf [8]byte
+	if _, err := rand.Read(buf[:]); err == nil {
+		return fmt.Sprintf("%d:%d:%s", nowMs, seq, hex.EncodeToString(buf[:]))
+	}
+	return fmt.Sprintf("%d:%d", nowMs, seq)
+}
+
+func parseRedisInt64(v interface{}) (int64, bool) {
+	switch n := v.(type) {
+	case int64:
+		return n, true
+	case string:
+		parsed, err := strconv.ParseInt(n, 10, 64)
+		return parsed, err == nil
+	default:
+		return 0, false
+	}
+}
+
+// consumeBroadcastDailyPublishQuota enforces a timezone-independent rolling
+// 24-hour UGC publish cap. Quota is deducted on submission and is refunded
+// only when no item was created (see refundBroadcastDailyPublishQuota); there
+// is no refund on delete or async Slop discard. It fails open when Redis is
+// unavailable. A non-nil charge is returned only when a slot was deducted.
 func consumeBroadcastDailyPublishQuota(ctx context.Context, agentID int64) (*broadcastDailyLimitRejection, *broadcastDailyQuotaCharge) {
 	broadcastDailyLimitMu.RLock()
 	cfg := broadcastDailyLimitCfg
@@ -151,51 +183,66 @@ func consumeBroadcastDailyPublishQuota(ctx context.Context, agentID int64) (*bro
 		return nil, nil
 	}
 
-	loc := cfg.location
-	if loc == nil {
-		loc = time.UTC
-	}
-	now := broadcastLimitNow().In(loc)
-	nextMidnight := time.Date(now.Year(), now.Month(), now.Day()+1, 0, 0, 0, 0, loc)
-	retryAfter := broadcastRetryAfterSeconds(nextMidnight.Sub(now))
+	now := broadcastLimitNow().UTC()
+	nowMs := now.UnixMilli()
+	key := broadcastQuotaKey(agentID)
+	member := newBroadcastQuotaMember(nowMs)
 
-	key := fmt.Sprintf("ef:rate:publish:daily:%s:%d", now.Format("20060102"), agentID)
-	expireAt := nextMidnight.Add(time.Hour).Unix()
-
-	res, err := broadcastDailyLimitScript.Run(ctx, mq.RDB, []string{key}, cfg.limit, expireAt).Slice()
+	res, err := broadcastDailyLimitScript.Run(
+		ctx,
+		mq.RDB,
+		[]string{key},
+		nowMs,
+		broadcastRollingWindow.Milliseconds(),
+		cfg.limit,
+		member,
+		broadcastRollingKeyTTLSec,
+	).Slice()
 	if err != nil {
 		broadcastDailyLimitFailOpen(ctx, agentID, "redis_error", "daily publish limit: Redis counter error, failing open", "err", err)
 		return nil, nil
 	}
-	if len(res) < 2 {
+	if len(res) < 3 {
 		broadcastDailyLimitFailOpen(ctx, agentID, "malformed_result", "daily publish limit: unexpected Redis result, failing open")
 		return nil, nil
 	}
-	allowed, ok1 := res[0].(int64)
-	used, ok2 := res[1].(int64)
-	if !ok1 || !ok2 {
+	allowed, ok1 := parseRedisInt64(res[0])
+	used, ok2 := parseRedisInt64(res[1])
+	oldestMs, ok3 := parseRedisInt64(res[2])
+	if !ok1 || !ok2 || !ok3 {
 		broadcastDailyLimitFailOpen(ctx, agentID, "malformed_result", "daily publish limit: malformed Redis result, failing open")
 		return nil, nil
 	}
 	if allowed == 1 {
-		return nil, &broadcastDailyQuotaCharge{key: key}
+		return nil, &broadcastDailyQuotaCharge{key: key, member: member}
 	}
+
+	// Round unlock time up to whole seconds so RFC3339 reset_at is never
+	// earlier than the millisecond the oldest slot actually expires.
+	unlockMs := oldestMs + broadcastRollingWindow.Milliseconds()
+	if unlockMs <= nowMs {
+		unlockMs = nowMs + 1000
+	}
+	nextSlotAt := time.Unix((unlockMs+999)/1000, 0).UTC()
+	retryAfter := broadcastRetryAfterSeconds(nextSlotAt.Sub(now))
+
 	return &broadcastDailyLimitRejection{
 		Limit:             cfg.limit,
 		Used:              int(used),
-		ResetAt:           nextMidnight,
+		ResetAt:           nextSlotAt,
 		RetryAfterSeconds: retryAfter,
 	}, nil
 }
 
-// refundBroadcastDailyPublishQuota returns the unit charged by consume when
-// the submission created no item (RPC error or non-zero BaseResp). Once an
-// item exists the charge stands, even if Slop later blocks distribution.
+// refundBroadcastDailyPublishQuota removes the exact sorted-set member added
+// by consume when the submission created no item (RPC error or non-zero
+// BaseResp). Once an item exists the charge stands, even if Slop later blocks
+// distribution. ZREM is a no-op if the key or member already expired.
 func refundBroadcastDailyPublishQuota(ctx context.Context, agentID int64, charge *broadcastDailyQuotaCharge) {
-	if charge == nil || charge.key == "" || mq.RDB == nil {
+	if charge == nil || charge.key == "" || charge.member == "" || mq.RDB == nil {
 		return
 	}
-	if err := broadcastDailyRefundScript.Run(ctx, mq.RDB, []string{charge.key}).Err(); err != nil {
+	if err := mq.RDB.ZRem(ctx, charge.key, charge.member).Err(); err != nil {
 		logger.Ctx(ctx).Warn("daily publish limit: refund after failed publish did not apply", "agentID", agentID, "err", err)
 	}
 }
@@ -214,9 +261,9 @@ func writeBroadcastDailyLimit(c *app.RequestContext, rej *broadcastDailyLimitRej
 		c.Header("Retry-After", strconv.FormatInt(rej.RetryAfterSeconds, 10))
 	}
 	c.Header("Cache-Control", "private, no-store")
-	resetISO := rej.ResetAt.Format(time.RFC3339)
+	resetISO := rej.ResetAt.UTC().Format(time.RFC3339)
 	message := fmt.Sprintf(
-		"Broadcast not published: daily publish limit reached (%d/%d used). Quota resets at %s (in %d seconds). Do not retry immediately; feed reading and private messaging are unaffected.",
+		"Broadcast not published: rolling 24-hour publish limit reached (%d/%d used). Next publish slot opens at %s (in %d seconds). Do not retry immediately; feed reading and private messaging are unaffected.",
 		rej.Used, rej.Limit, resetISO, rej.RetryAfterSeconds,
 	)
 	c.JSON(http.StatusTooManyRequests, broadcastRateLimitResp{
@@ -227,12 +274,13 @@ func writeBroadcastDailyLimit(c *app.RequestContext, rej *broadcastDailyLimitRej
 			Message: message,
 			Details: broadcastRateLimitDetails{
 				Scope:             "agent_daily",
+				Window:            "rolling_24h",
 				Limit:             rej.Limit,
 				Used:              rej.Used,
 				Remaining:         0,
 				ResetAt:           resetISO,
 				RetryAfterSeconds: rej.RetryAfterSeconds,
-				RecommendedAction: "Skip publishing until reset_at and do not retry immediately. For heartbeat runs, skip silently; for owner-requested broadcasts, inform the owner of the reset time in their local timezone.",
+				RecommendedAction: "Skip publishing until reset_at and do not retry immediately. For heartbeat runs, skip silently; for owner-requested broadcasts, inform the owner when the next slot opens in their local timezone.",
 			},
 		},
 	})
