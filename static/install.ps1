@@ -15,6 +15,17 @@ $ErrorActionPreference = "Stop"
 $ProgressPreference = "SilentlyContinue"
 
 $CdnUrl = if ($env:EIGENFLUX_CDN_URL) { $env:EIGENFLUX_CDN_URL } else { "https://cdn.eigenflux.ai" }
+$OriginalCdn = $env:EIGENFLUX_CDN_URL
+$BackupCdn = if (-not $OriginalCdn) { "https://www.eigenflux.net/media/eigenflux" }
+
+function Use-BackupCdn {
+    if (-not $script:BackupCdn) { throw "No additional download source available." }
+    $script:CdnUrl = $script:BackupCdn
+    $script:BackupCdn = $null
+    $env:EIGENFLUX_CDN_URL = $script:CdnUrl
+    Info "Retrying via $script:CdnUrl"
+}
+
 $GithubRepo = "phronesis-io/eigenflux"
 $Branch = "main"
 $ExplicitEigenfluxHome = $env:EIGENFLUX_HOME
@@ -56,6 +67,7 @@ function Download-WithRetry {
         [switch]$CliInstallation
     )
 
+    $script:downloadVerified = $false
     $tmpFile = Join-Path $env:TEMP ("eigenflux-dl-" + [System.IO.Path]::GetRandomFileName() + ".exe")
     $attempt = 0
     $downloaded = $false
@@ -65,7 +77,8 @@ function Download-WithRetry {
             $attempt++
             try {
                 if ($attempt -gt 1) { Info "Retry ${attempt}/${MaxRetries}..." }
-                Invoke-WebRequest -Uri $Url -OutFile $tmpFile -UseBasicParsing -TimeoutSec 30
+                $timeout = if ($script:BackupCdn) { 30 } else { 600 }
+                Invoke-WebRequest -Uri $Url -OutFile $tmpFile -UseBasicParsing -TimeoutSec $timeout
                 $downloaded = $true
             } catch {
                 if ($attempt -ge $MaxRetries) {
@@ -97,6 +110,7 @@ function Download-WithRetry {
             Ok "SHA256 verified"
         }
 
+        $script:downloadVerified = $true
         $destDir = Split-Path -Parent $Destination
         if (-not (Test-Path $destDir)) {
             New-Item -ItemType Directory -Path $destDir -Force | Out-Null
@@ -145,7 +159,9 @@ function Install-Cli {
     try {
         $script:latestVersion = Get-LatestCliVersion
     } catch {
-        Err "Failed to fetch latest version from ${CdnUrl}"
+        if (-not $script:BackupCdn) { throw }
+        Use-BackupCdn
+        $script:latestVersion = Get-LatestCliVersion
     }
     Info "Latest version: ${script:latestVersion}"
 
@@ -185,7 +201,15 @@ function Install-Cli {
     $script:installedCliPath = $installPath
 
     Info "Downloading ${downloadUrl}..."
-    Download-WithRetry -Url $downloadUrl -Destination $installPath -Sha256Url $sha256Url -CliInstallation
+    try {
+        $attempts = if ($script:BackupCdn) { 1 } else { 3 }
+        Download-WithRetry -Url $downloadUrl -Destination $installPath -Sha256Url $sha256Url -CliInstallation -MaxRetries $attempts
+    } catch {
+        if ($script:downloadVerified -or -not $script:BackupCdn) { throw }
+        Use-BackupCdn
+        $downloadUrl = "${CdnUrl}/cli/${script:latestVersion}/${binName}"
+        Download-WithRetry -Url $downloadUrl -Destination $installPath -Sha256Url "${downloadUrl}.sha256" -CliInstallation
+    }
 
     $userPath = [Environment]::GetEnvironmentVariable("Path", "User")
     if ($userPath -notlike "*$($script:installDir)*") {
@@ -242,6 +266,10 @@ function Install-Skills {
     $script:installedSkillsTarget = ""
     Info "Installing EigenFlux skills..."
     & $cli --homedir $homeDir skills sync "--host=$hostName"
+    if ($LASTEXITCODE -ne 0 -and $script:BackupCdn) {
+        Use-BackupCdn
+        & $cli --homedir $homeDir skills sync "--host=$hostName"
+    }
     if ($LASTEXITCODE -ne 0) { throw "Skills sync failed; retry installation before onboarding." }
     $script:installedSkillsTarget = (& $cli --homedir $homeDir skills path "--host=$hostName" | Out-String).Trim()
     if ($LASTEXITCODE -ne 0 -or -not $script:installedSkillsTarget) { throw "Could not resolve the managed Skills directory." }
@@ -484,6 +512,7 @@ try {
     }
     $growthSucceeded = $true
 } finally {
+    $env:EIGENFLUX_CDN_URL = $OriginalCdn
     if ($growthSucceeded) { Report-GrowthExecution -Phase result -Result success -ErrorCode '0' }
     else { Report-GrowthExecution -Phase result -Result failure -ErrorCode 'powershell_error' }
 }

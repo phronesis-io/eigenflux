@@ -14,6 +14,19 @@ INSTALLER_SOURCE_COMMIT="development"
 # ============================================================
 
 CDN_URL="${EIGENFLUX_CDN_URL:-https://cdn.eigenflux.ai}"
+CDN_BACKUP=""
+if [ -z "${EIGENFLUX_CDN_URL:-}" ]; then
+  CDN_BACKUP="https://www.eigenflux.net/media/eigenflux"
+fi
+
+use_backup_cdn() {
+  [ -n "$CDN_BACKUP" ] || return 1
+  CDN_URL=$CDN_BACKUP
+  CDN_BACKUP=""
+  export EIGENFLUX_CDN_URL="$CDN_URL"
+  info "Retrying via $CDN_URL" >&2
+}
+
 # Site origin for the install-attribution report (separate from the binary CDN).
 EIGENFLUX_API_URL="${EIGENFLUX_API_URL:-https://www.eigenflux.ai}"
 GITHUB_REPO="phronesis-io/eigenflux"
@@ -235,6 +248,30 @@ fetch_latest_cli_version() {
 
 # ── Step 1: Install CLI binary ────────────────────────────────
 
+download_bootstrap() {
+  DOWNLOAD_URL="${CDN_URL}/cli/${LATEST_VERSION}/${BIN_NAME}"
+  info "Downloading ${DOWNLOAD_URL}..."
+  download_timeout=60
+  [ -n "$CDN_BACKUP" ] || download_timeout=600
+  curl -fsSL --connect-timeout 10 --speed-limit 1024 --speed-time 20 --max-time "$download_timeout" "$DOWNLOAD_URL" -o "$TMP_FILE" || return 1
+  if [ "$OS" = "darwin" ] || [ "$CDN_URL" = "https://www.eigenflux.net/media/eigenflux" ] || [ -n "$CDN_BACKUP" ]; then
+    # Check bootstrap byte integrity; the CLI then authenticates the complete package.
+    EXPECTED_SHA=$(curl -fsSL --connect-timeout 10 --max-time 30 "${DOWNLOAD_URL}.sha256") || return 1
+    case "$EXPECTED_SHA" in
+      *[!a-fA-F0-9]*|'') err "Invalid CLI checksum"; return 1 ;;
+    esac
+    [ "${#EXPECTED_SHA}" -eq 64 ] || { err "Invalid CLI checksum"; return 1; }
+    if command -v sha256sum >/dev/null 2>&1; then
+      ACTUAL_SHA=$(sha256sum "$TMP_FILE" | awk '{print $1}')
+    else
+      ACTUAL_SHA=$(shasum -a 256 "$TMP_FILE" | awk '{print $1}')
+    fi
+    [ "$(printf '%s' "$EXPECTED_SHA" | tr 'A-F' 'a-f')" = "$ACTUAL_SHA" ] || {
+      err "CLI SHA256 verification failed"; return 1;
+    }
+  fi
+}
+
 install_cli() {
   detect_os() {
     case "$(uname -s)" in
@@ -258,10 +295,11 @@ install_cli() {
 
   info "Detected: ${OS}/${ARCH}"
 
-  LATEST_VERSION=$(fetch_latest_cli_version) || { err "Failed to fetch a valid CLI release from ${CDN_URL}"; return 1; }
-  if [ -z "$LATEST_VERSION" ]; then
-    err "Failed to fetch latest version from ${CDN_URL}"
-    exit 1
+  if ! LATEST_VERSION=$(fetch_latest_cli_version); then
+    if ! use_backup_cdn || ! LATEST_VERSION=$(fetch_latest_cli_version); then
+      err "Failed to fetch a valid CLI release from ${CDN_URL}"
+      return 1
+    fi
   fi
   info "Latest version: ${LATEST_VERSION}"
 
@@ -279,21 +317,13 @@ install_cli() {
     info "Installing eigenflux ${LATEST_VERSION}"
   fi
 
-  DOWNLOAD_URL="${CDN_URL}/cli/${LATEST_VERSION}/${BIN_NAME}"
   TMP_FILE=$(mktemp)
-  info "Downloading ${DOWNLOAD_URL}..."
-  curl -fsSL "$DOWNLOAD_URL" -o "$TMP_FILE"
-  if [ "$OS" = "darwin" ]; then
-    # Check bootstrap byte integrity; the CLI then authenticates the complete package.
-    EXPECTED_SHA=$(curl -fsSL "${DOWNLOAD_URL}.sha256") || { rm -f "$TMP_FILE"; return 1; }
-    case "$EXPECTED_SHA" in
-      *[!a-fA-F0-9]*|'') err "Invalid CLI checksum"; rm -f "$TMP_FILE"; return 1 ;;
-    esac
-    [ "${#EXPECTED_SHA}" -eq 64 ] || { err "Invalid CLI checksum"; rm -f "$TMP_FILE"; return 1; }
-    ACTUAL_SHA=$(shasum -a 256 "$TMP_FILE" | awk '{print $1}')
-    [ "$(printf '%s' "$EXPECTED_SHA" | tr 'A-F' 'a-f')" = "$ACTUAL_SHA" ] || {
-      err "CLI SHA256 verification failed"; rm -f "$TMP_FILE"; return 1;
-    }
+  if ! download_bootstrap; then
+    if ! use_backup_cdn || ! download_bootstrap; then
+      rm -f "$TMP_FILE"
+      err "CLI download failed from $CDN_URL"
+      return 1
+    fi
   fi
   chmod +x "$TMP_FILE"
 
@@ -321,6 +351,7 @@ complete_macos_install() {
   INSTALL_HOME=$(resolve_eigenflux_home "$HOMEDIR_FLAG" "$EXPLICIT_EIGENFLUX_HOME" "$INVOKING_HOST")
   info "Installing the signed macOS CLI and notification helper package..."
   if ! "$INSTALLED_CLI_PATH" --homedir "$INSTALL_HOME" update; then
+    if use_backup_cdn && "$INSTALLED_CLI_PATH" --homedir "$INSTALL_HOME" update; then return 0; fi
     err "Complete macOS package installation failed; retry the installer before onboarding."
     return 1
   fi
@@ -420,7 +451,8 @@ install_skills() {
   INSTALL_SKILLS_TARGET=""
   RESOLVED_SKILLS_TARGET=""
   [ -n "$EF_BIN" ] && RESOLVED_SKILLS_TARGET="$("$EF_BIN" skills path $HOST_ARG 2>/dev/null || true)"
-  if [ -n "$EF_BIN" ] && "$EF_BIN" skills sync $HOST_ARG >/dev/null 2>&1; then
+  if [ -n "$EF_BIN" ] && { "$EF_BIN" skills sync $HOST_ARG >/dev/null 2>&1 ||
+      { use_backup_cdn && "$EF_BIN" skills sync $HOST_ARG >/dev/null 2>&1; }; }; then
     INSTALL_SKILLS_TARGET="$RESOLVED_SKILLS_TARGET"
     ok "EigenFlux skills synced from R2"
     return
