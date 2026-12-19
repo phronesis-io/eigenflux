@@ -65,6 +65,7 @@ reconciled away when they leave the manifest.`,
 				CLIVersion: version,
 				CDNBase:    cdnBase(),
 			}
+			opts.RetryDownloads = !ifStale
 			if !quiet {
 				opts.OnRetry = retryProgress(cmd, "Skills download")
 			}

@@ -18,6 +18,7 @@ func TestSyncRetriesOnlyTheFailedDownload(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		var current, legacy, archives int
 		var retries []int
+		opts.RetryDownloads = true
 		opts.OnRetry = func(n int) { retries = append(retries, n) }
 		opts.HTTPClient = &http.Client{Transport: syncTestTransport(func(r *http.Request) (*http.Response, error) {
 			if r.Method != http.MethodGet || r.Header.Get("X-Client-CLI-Version") != opts.CLIVersion {
@@ -63,15 +64,16 @@ func TestManifestFallbackSharesRetryBudget(t *testing.T) {
 		first, wantCurrent, wantLegacy int
 	}{
 		{"gateway", 502, 4, 0},
+		{"background", 503, 1, 1},
 		{"legacy path", 410, 1, 3},
 		{"rate limit beyond deadline", 429, 1, 0},
 		{"access denied", 403, 1, 0},
-		{"invalid manifest", 200, 1, 0},
+		{"invalid manifest", 200, 1, 3},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				var current, legacy int
-				opts := SyncOptions{HTTPClient: &http.Client{Transport: syncTestTransport(func(r *http.Request) (*http.Response, error) {
+				opts := SyncOptions{RetryDownloads: tc.name != "background", HTTPClient: &http.Client{Transport: syncTestTransport(func(r *http.Request) (*http.Response, error) {
 					code := tc.first
 					if r.URL.Path == "/skills/latest/manifest.json" {
 						current++
@@ -98,7 +100,7 @@ func TestManifestCancellationStopsFallback(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	calls := 0
-	opts := SyncOptions{Context: ctx, HTTPClient: &http.Client{Transport: syncTestTransport(func(r *http.Request) (*http.Response, error) {
+	opts := SyncOptions{RetryDownloads: true, Context: ctx, HTTPClient: &http.Client{Transport: syncTestTransport(func(r *http.Request) (*http.Response, error) {
 		calls++
 		cancel()
 		return nil, r.Context().Err()

@@ -39,7 +39,7 @@ func reportProvisionedInstall(server config.Server, ref string, meta client.Meta
 	c.HTTPClient.Timeout = 5 * time.Second
 	var lastErr error
 	for attempt := 0; attempt < 3; attempt++ {
-		lastErr = sendProvisionedInstallReport(c, ref)
+		lastErr = sendProvisionedInstallReport(c.WithProxyAttempt(attempt), ref)
 		if lastErr == nil {
 			return nil
 		}

@@ -134,7 +134,7 @@ func (c *Client) doWithHeaders(method, path string, body interface{}, headers ma
 				return nil, fmt.Errorf("unexpected registration redirect (HTTP %d)", resp.StatusCode)
 			}
 		} else {
-			resp, respBody, err = readOnce(c.HTTPClient, req, maxResponseBytes)
+			resp, respBody, err = readOnce(c.HTTPClient, req, maxResponseBytes, false)
 		}
 		if err != nil {
 			return nil, err

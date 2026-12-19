@@ -10,7 +10,6 @@ import (
 	"runtime"
 
 	"cli.eigenflux.ai/cmd"
-	"cli.eigenflux.ai/internal/client"
 	"github.com/gorilla/websocket"
 )
 
@@ -22,9 +21,6 @@ var (
 func main() {
 	if path := os.Getenv("SSL_CERT_FILE"); runtime.GOOS == "darwin" && path != "" {
 		configureCertificateFile(path)
-	}
-	if base, ok := http.DefaultTransport.(*http.Transport); ok && (os.Getenv("HTTPS_PROXY") != "" || os.Getenv("https_proxy") != "") {
-		http.DefaultTransport = client.NewProxyTransport(base)
 	}
 	cmd.SetVersion(Version)
 	cmd.SetCommit(Commit)

@@ -214,3 +214,21 @@ func TestProxyAndOriginShareRegistrationAttempts(t *testing.T) {
 		t.Fatalf("CONNECT=%d origin=%d err=%v", connects.Load(), hits.Load(), err)
 	}
 }
+
+func TestCallerOwnedProxyAttempts(t *testing.T) {
+	var calls atomic.Int32
+	c := New("https://example.com/api/v1", "", "1", Meta{})
+	c.HTTPClient = proxyClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		n := calls.Add(1)
+		if (r.UserAgent() == "EigenFlux-CLI") != (n > 1) {
+			t.Error("wrong CONNECT handshake")
+		}
+		w.WriteHeader(http.StatusBadGateway)
+	}), nil)
+	for i := 0; i < 3; i++ {
+		_, err := c.WithProxyAttempt(i).Post("/install/report", nil)
+		if err == nil || int(calls.Load()) != i+1 {
+			t.Fatalf("attempt %d: CONNECT=%d err=%v", i, calls.Load(), err)
+		}
+	}
+}

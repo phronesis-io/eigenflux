@@ -29,6 +29,13 @@ func httpClient(opts SyncOptions) *http.Client {
 	return &http.Client{Timeout: fetchTimeout}
 }
 
+func (opts SyncOptions) downloadBudget() *client.RetryBudget {
+	if !opts.RetryDownloads {
+		return nil
+	}
+	return &client.RetryBudget{OnRetry: opts.OnRetry}
+}
+
 // fetchManifest pulls ONLY the small manifest.json (the cheap freshness check),
 // trying the CLI-independent skills/latest path first and falling back to
 // cli/latest for back-compat. Skills are published under their own path so a
@@ -37,7 +44,7 @@ func httpClient(opts SyncOptions) *http.Client {
 // Empty/garbage manifests are rejected so a truncated CDN response can never
 // drive a swap that wipes the user's skills.
 func fetchManifest(opts SyncOptions) (m *Manifest, dirURL, source string, err error) {
-	budget := client.RetryBudget{OnRetry: opts.OnRetry}
+	budget := opts.downloadBudget()
 	base := strings.TrimRight(opts.cdnBase(), "/")
 	candidates := []struct{ path, source string }{
 		{base + "/skills/latest", "skills/latest"},
@@ -45,12 +52,15 @@ func fetchManifest(opts SyncOptions) (m *Manifest, dirURL, source string, err er
 	}
 	var lastErr error
 	for _, c := range candidates {
-		manBytes, status, e := opts.httpGet(&budget, c.path+"/"+RemoteManifest)
+		if budget != nil && budget.Exhausted() {
+			break
+		}
+		manBytes, status, e := opts.httpGet(budget, c.path+"/"+RemoteManifest)
 		if e != nil {
 			lastErr = e
-			// Only a missing path warrants trying the legacy layout. Never
-			// bypass rate limits, authentication errors or the retry budget.
-			if (status == http.StatusNotFound || status == http.StatusGone) && !budget.Exhausted() {
+			// Keep the original background fallback. Foreground retries share
+			// one budget and must not bypass a denial or a rate limit.
+			if budget == nil || status == http.StatusNotFound || status == http.StatusGone {
 				continue
 			}
 			break
@@ -58,15 +68,15 @@ func fetchManifest(opts SyncOptions) (m *Manifest, dirURL, source string, err er
 		var man Manifest
 		if e := json.Unmarshal(manBytes, &man); e != nil {
 			lastErr = fmt.Errorf("parse manifest: %w", e)
-			break
+			continue
 		}
 		if e := validateRemoteManifest(&man); e != nil {
 			lastErr = e
-			break
+			continue
 		}
 		if e := verifyManifestSignature(&man); e != nil {
 			lastErr = e
-			break
+			continue
 		}
 		return &man, c.path, c.source, nil
 	}
@@ -90,8 +100,8 @@ func fetchTarball(opts SyncOptions, dirURL, revision string) ([]byte, error) {
 	if revision != "" {
 		url += "?rev=" + revision
 	}
-	budget := client.RetryBudget{OnRetry: opts.OnRetry}
-	tarGz, _, err := opts.httpGet(&budget, url)
+	budget := opts.downloadBudget()
+	tarGz, _, err := opts.httpGet(budget, url)
 	if err != nil {
 		return nil, err
 	}

@@ -110,8 +110,9 @@ type SyncOptions struct {
 	Allowlist    []string     // explicit local/test allowlist; remote sync trusts the verified manifest
 	HTTPClient   *http.Client // injectable for tests
 
-	Context context.Context   // optional cancellation for manifest and archive downloads
-	OnRetry func(attempt int) // optional progress callback for each download
+	RetryDownloads bool              // foreground skills sync only
+	Context        context.Context   // optional cancellation for manifest and archive downloads
+	OnRetry        func(attempt int) // optional progress callback for each download
 }
 
 func (o SyncOptions) allowlist() []string { return o.Allowlist }

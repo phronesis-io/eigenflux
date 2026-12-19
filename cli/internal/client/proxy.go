@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"os"
+	"sync"
 	"time"
 )
 
@@ -23,6 +25,16 @@ func (e proxyConnectError) Error() string {
 type proxyTransport struct {
 	standard, compatible *http.Transport
 }
+
+// Keep CLI proxy handling out of the process-wide default transport. Initialize
+// after main configures the platform TLS roots and retain connection pooling.
+var cliProxy = sync.OnceValue(func() http.RoundTripper {
+	base, ok := http.DefaultTransport.(*http.Transport)
+	if !ok || (os.Getenv("HTTPS_PROXY") == "" && os.Getenv("https_proxy") == "") {
+		return nil
+	}
+	return NewProxyTransport(base)
+})
 
 // NewProxyTransport wraps the CLI's default transport after TLS setup. Both
 // pools use the same environment proxy, exclusions, authentication and roots.
@@ -46,6 +58,16 @@ func NewProxyTransport(base *http.Transport) http.RoundTripper {
 		"User-Agent":       {"EigenFlux-CLI"},
 	}
 	return &proxyTransport{standard, compatible}
+}
+
+// WithProxyAttempt lets a caller with its own retry loop select the handshake
+// without starting a second retry loop in the transport.
+func (c *Client) WithProxyAttempt(attempt int) *Client {
+	ctx := c.ctx
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	return c.WithContext(context.WithValue(ctx, managedAttempt{}, attempt))
 }
 
 func (t *proxyTransport) RoundTrip(req *http.Request) (*http.Response, error) {

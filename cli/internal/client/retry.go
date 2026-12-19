@@ -32,10 +32,14 @@ func (b *RetryBudget) Exhausted() bool {
 	return b.attempts >= maxAttempts || (!b.deadline.IsZero() && time.Until(b.deadline) <= 0)
 }
 
-// Get returns the status and bounded bytes after closing the response body.
+// Get returns bounded bytes and closes the response. A nil budget performs
+// a single request with the caller's original client for background refreshes.
 func (b *RetryBudget) Get(hc *http.Client, req *http.Request, limit int64) (*http.Response, []byte, error) {
 	if req.Method != http.MethodGet || req.Body != nil {
 		return nil, nil, errors.New("expected a bodyless download")
+	}
+	if b == nil {
+		return readOnce(hc, req, limit, true)
 	}
 	return b.read(hc, req, limit)
 }
@@ -53,11 +57,17 @@ func canReplayRegistration(method, path string, body []byte) bool {
 	return json.Unmarshal(body, &payload) == nil && payload.ExpectedAgentID == "" && len(payload.Key) >= 16 && len(payload.Key) <= 128
 }
 
-func readOnce(hc *http.Client, req *http.Request, limit int64) (*http.Response, []byte, error) {
+func readOnce(hc *http.Client, req *http.Request, limit int64, download bool) (*http.Response, []byte, error) {
 	// Reserve time for a retry if the proxy or server never replies.
 	// A successful download can keep reading until the overall deadline.
 	var timer *time.Timer
-	if _, managed := req.Context().Value(managedAttempt{}).(int); managed {
+	_, managed := req.Context().Value(managedAttempt{}).(int)
+	if _, standard := http.DefaultTransport.(*http.Transport); standard && hc.Transport == nil && (managed || !download) {
+		local := *hc
+		local.Transport = cliProxy()
+		hc = &local
+	}
+	if managed {
 		ctx, cancel := context.WithCancelCause(req.Context())
 		defer cancel(nil)
 		timer = time.AfterFunc(8*time.Second, func() { cancel(context.DeadlineExceeded) })
@@ -72,12 +82,14 @@ func readOnce(hc *http.Client, req *http.Request, limit int64) (*http.Response, 
 		return nil, nil, fmt.Errorf("request failed: %w", err)
 	}
 	defer resp.Body.Close()
-	if timer != nil && req.Method == http.MethodGet {
+	if download {
 		if resp.StatusCode != http.StatusOK {
 			// CDN errors need only the status and Retry-After header.
 			return resp, nil, nil
 		}
-		timer.Stop()
+		if timer != nil {
+			timer.Stop()
+		}
 	}
 	data, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
 	if err != nil {
@@ -127,7 +139,7 @@ func (b *RetryBudget) read(hc *http.Client, req *http.Request, limit int64) (*ht
 			next.Body = body
 		}
 		b.attempts++
-		resp, data, err := readOnce(hc, next, limit)
+		resp, data, err := readOnce(hc, next, limit, req.Method == http.MethodGet)
 		if ctx.Err() != nil || b.Exhausted() || (req.Body != nil && req.GetBody == nil) {
 			return resp, data, err
 		}

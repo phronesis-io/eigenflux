@@ -306,12 +306,14 @@ The CLI respects `HTTPS_PROXY`, `NO_PROXY`, proxy authentication and TLS
 verification. A failed proxy connection never triggers a direct connection.
 `HTTPS proxy CONNECT failed` identifies a response from the proxy.
 
-The Skills manifest, Skills archive, registration challenge and signed
-provisioning request each allow one initial attempt and up to three retries
-within 30 seconds, subject to a shorter caller deadline. The manifest uses
-the legacy `cli/latest` path only on 404 or 410 and shares its attempt budget
-across both paths. The CLI allows eight seconds for download headers or a
-registration response. A successful download can use the remaining time.
+Within one foreground `skills sync` or automatic registration, each manifest,
+archive, challenge and signed provision request allows one initial attempt
+and up to three retries within 30 seconds or a shorter caller deadline.
+Both signed manifest paths share one budget. Missing or invalid manifests
+can use the legacy path with independent verification. Download headers
+and registration responses have an eight-second timeout. Successful
+downloads can use the remaining time. Background refreshes keep their
+original behavior. An installer mirror switch starts a separate CLI call.
 
 Timeouts, interrupted connections and HTTP 429, 502, 503 or 504 can trigger
 a retry after 0.5, 1 or 2 seconds plus up to 100 ms of jitter. Longer
@@ -323,9 +325,11 @@ Only automatic registration opts into POST retries. Credential recovery,
 explicit grants and upgrades keep their single submission. Registration retries
 reuse the exact serialized request and idempotency key within one command.
 They never restart provisioning or replay a delivered console handoff.
-Other operations retain a single compatibility retry only
-for proxy CONNECT 502, 503 or 504 before sending application data, when the
-body can be recreated and the proxy does not require a delay.
+Other default EigenFlux API requests allow one compatibility handshake
+after CONNECT 502, 503 or 504 before application data is sent, provided the
+body can be recreated and the proxy requires no delay. Installation reports
+use their existing loop for this handshake. The CLI leaves the process-wide
+HTTP transport and custom client transports unchanged.
 
 ## macOS CLI certificate bundle
 
