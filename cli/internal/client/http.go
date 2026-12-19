@@ -218,6 +218,9 @@ func parseRetryAfterSeconds(header string, details json.RawMessage) int64 {
 	if json.Unmarshal(details, &payload) == nil && payload.RetryAfterSeconds > 0 {
 		return payload.RetryAfterSeconds
 	}
+	if when, err := http.ParseTime(header); err == nil {
+		return max(0, when.Unix()-time.Now().Unix())
+	}
 	return 0
 }
 

@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"cli.eigenflux.ai/internal/auth"
 	"cli.eigenflux.ai/internal/client"
@@ -229,7 +230,8 @@ func TestProvisionInstallReportRetryBudget(t *testing.T) {
 	}{
 		{"temporary unavailable", 503, true, 2, true},
 		{"rate limited", 429, true, 2, true},
-		{"retry after", 429, false, 1, false},
+		{"retry after seconds", 429, false, 1, false},
+		{"retry after date", 429, false, 1, false},
 		{"request timeout", 408, true, 2, true},
 		{"transport interrupted", 0, true, 2, true},
 		{"retry exhausted", 503, false, 3, false},
@@ -258,8 +260,11 @@ func TestProvisionInstallReportRetryBudget(t *testing.T) {
 					_ = connection.Close()
 					return
 				}
-				if tc.name == "retry after" {
+				switch tc.name {
+				case "retry after seconds":
 					w.Header().Set("Retry-After", "60")
+				case "retry after date":
+					w.Header().Set("Retry-After", time.Now().Add(time.Minute).UTC().Format(http.TimeFormat))
 				}
 				w.WriteHeader(tc.status)
 				fmt.Fprint(w, `{"code":1}`)
