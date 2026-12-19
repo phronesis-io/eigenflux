@@ -47,6 +47,7 @@ type Client struct {
 	Meta       Meta
 	HTTPClient *http.Client
 	OnSuccess  func()
+	OnRetry    func(int)
 	// OnUnauthorized can rotate Agent V2 credentials once and return the new
 	// access token. It is intentionally unset for legacy/email clients.
 	OnUnauthorized func() (string, error)
@@ -118,17 +119,22 @@ func (c *Client) doWithHeaders(method, path string, body interface{}, headers ma
 				req.Header.Set(k, v)
 			}
 		}
-		resp, err := c.HTTPClient.Do(req)
+		var resp *http.Response
+		var respBody []byte
+		if c.OnUnauthorized == nil && canReplayRegistration(method, path, bodyBytes) {
+			// A redirect must never forward a signed payload to a new destination.
+			hc := *c.HTTPClient
+			hc.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+			budget := RetryBudget{OnRetry: c.OnRetry}
+			resp, respBody, err = budget.read(&hc, req, maxResponseBytes)
+			if err == nil && resp.StatusCode >= 300 && resp.StatusCode < 400 {
+				return nil, fmt.Errorf("unexpected registration redirect (HTTP %d)", resp.StatusCode)
+			}
+		} else {
+			resp, respBody, err = readOnce(c.HTTPClient, req, maxResponseBytes)
+		}
 		if err != nil {
-			return nil, fmt.Errorf("request failed: %w", err)
-		}
-		respBody, readErr := io.ReadAll(io.LimitReader(resp.Body, maxResponseBytes+1))
-		_ = resp.Body.Close()
-		if readErr != nil {
-			return nil, fmt.Errorf("read response: %w", readErr)
-		}
-		if len(respBody) > maxResponseBytes {
-			return nil, fmt.Errorf("response exceeds %d bytes", maxResponseBytes)
+			return nil, err
 		}
 		if resp.StatusCode == http.StatusUnauthorized && attempt == 0 && c.OnUnauthorized != nil {
 			newToken, refreshErr := c.OnUnauthorized()

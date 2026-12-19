@@ -6,14 +6,18 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"time"
 )
 
 // Keep proxy failures distinct from HTTP errors returned by the destination.
 // Proxy status text may contain sensitive information, so use only the code.
-type proxyConnectError int
+type proxyConnectError struct {
+	status int
+	wait   time.Duration
+}
 
 func (e proxyConnectError) Error() string {
-	return fmt.Sprintf("HTTPS proxy CONNECT failed (HTTP %d); check proxy access to the destination", int(e))
+	return fmt.Sprintf("HTTPS proxy CONNECT failed (HTTP %d); check proxy access to the destination", e.status)
 }
 
 type proxyTransport struct {
@@ -30,7 +34,7 @@ func NewProxyTransport(base *http.Transport) http.RoundTripper {
 	standard := base.Clone()
 	standard.OnProxyConnectResponse = func(_ context.Context, _ *url.URL, _ *http.Request, resp *http.Response) error {
 		if resp.StatusCode != http.StatusOK {
-			return proxyConnectError(resp.StatusCode)
+			return proxyConnectError{resp.StatusCode, retryAfter(resp.Header.Get("Retry-After"))}
 		}
 		return nil
 	}
@@ -45,12 +49,18 @@ func NewProxyTransport(base *http.Transport) http.RoundTripper {
 }
 
 func (t *proxyTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	if attempt, ok := req.Context().Value(managedAttempt{}).(int); ok {
+		if attempt > 0 {
+			return t.compatible.RoundTrip(req)
+		}
+		return t.standard.RoundTrip(req)
+	}
 	resp, err := t.standard.RoundTrip(req)
 	var code proxyConnectError
-	if err == nil || req.Context().Err() != nil || !errors.As(err, &code) {
+	if err == nil || req.Context().Err() != nil || !errors.As(err, &code) || code.wait > 0 {
 		return resp, err
 	}
-	switch code {
+	switch code.status {
 	case http.StatusBadGateway, http.StatusServiceUnavailable, http.StatusGatewayTimeout:
 	default:
 		return resp, err

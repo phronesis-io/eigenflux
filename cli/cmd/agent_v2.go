@@ -434,7 +434,8 @@ rerun the command with the same Agent Home and server.`,
 		if err != nil {
 			return err
 		}
-		v2 := client.New(strings.TrimRight(server.Endpoint, "/")+"/api/v2", "", version, meta)
+		v2 := client.New(strings.TrimRight(server.Endpoint, "/")+"/api/v2", "", version, meta).WithContext(cmd.Context())
+		v2.OnRetry = retryProgress(cmd, "Agent registration")
 		v2.Meta.InstallReceipt = true
 		expectedAgentID := ""
 		preserveExistingIdentity := false

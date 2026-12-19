@@ -177,3 +177,39 @@ func TestProxyConnectStillVerifiesTLS(t *testing.T) {
 		t.Fatalf("CONNECT=%d, err=%v", calls.Load(), err)
 	}
 }
+
+func TestProxyAndOriginShareRegistrationAttempts(t *testing.T) {
+	var hits, connects atomic.Int32
+	origin := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		if r.Method != "POST" || r.URL.Path != "/api/v2"+provisionPath || r.Header.Get("Proxy-Authorization") != "" {
+			t.Error("unexpected registration")
+		}
+		// Force a fresh tunnel to exercise a later proxy failure as well.
+		w.Header().Set("Connection", "close")
+		w.WriteHeader(http.StatusServiceUnavailable)
+	}))
+	t.Cleanup(origin.Close)
+	c := New("https://example.com/api/v2", "", "1", Meta{})
+	c.HTTPClient = proxyClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		n := connects.Add(1)
+		if n == 1 {
+			w.WriteHeader(http.StatusBadGateway)
+			return
+		}
+		if r.Header.Get("Proxy-Connection") != "Keep-Alive" || r.UserAgent() != "EigenFlux-CLI" {
+			t.Error("retry lost proxy compatibility")
+		}
+		if n == 3 {
+			w.WriteHeader(http.StatusGatewayTimeout)
+			return
+		}
+		tunnel(t, w, origin.Listener.Addr().String())
+	}), origin)
+	c.HTTPClient.Timeout = 15 * time.Second
+	_, err := c.Post(provisionPath, testPayload)
+	var api *APIError
+	if !errors.As(err, &api) || api.StatusCode != 503 || connects.Load() != 4 || hits.Load() != 2 {
+		t.Fatalf("CONNECT=%d origin=%d err=%v", connects.Load(), hits.Load(), err)
+	}
+}

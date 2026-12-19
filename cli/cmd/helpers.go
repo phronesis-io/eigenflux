@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"fmt"
 	"strings"
 	"sync"
 
@@ -8,6 +9,7 @@ import (
 	"cli.eigenflux.ai/internal/client"
 	"cli.eigenflux.ai/internal/config"
 	"cli.eigenflux.ai/internal/output"
+	"github.com/spf13/cobra"
 )
 
 func newClient() *client.Client {
@@ -151,4 +153,11 @@ func activeAgentScope() string {
 
 func resolveFormat() string {
 	return output.ResolveFormat(formatFlag)
+}
+
+func retryProgress(cmd *cobra.Command, operation string) func(int) {
+	if resolveFormat() != "table" {
+		return nil
+	}
+	return func(attempt int) { fmt.Fprintf(cmd.ErrOrStderr(), "Retrying %s (%d/3)...\n", operation, attempt) }
 }

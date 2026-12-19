@@ -300,17 +300,30 @@ skips model loading and scoring. `DISCOVERY_GBDT_MODEL_PATH` defaults to
 `/data/models/eigenflux/discovery-gbdt/current/model.json`. Sort uses the
 existing `DISCOVERY_LR_RELOAD_INTERVAL`. See [snapshot GBDT](discovery.md#snapshot-gbdt).
 
-## CLI HTTPS proxies
+## CLI HTTPS proxies and installation retries
 
-The CLI uses Go's environment proxy selection for HTTPS, including
-`HTTPS_PROXY` and `NO_PROXY`. A proxy CONNECT response of 502, 503 or 504
-can trigger one more handshake through the same proxy with explicit keep-alive
-and an EigenFlux user agent. This happens before sending the application
-request and only for a body that can be recreated or an empty request.
-Proxy access denials, certificate errors and responses from the destination
-do not trigger this retry. The CLI never switches to a direct connection on
-proxy failure. An error containing `HTTPS proxy CONNECT failed` reports the
-proxy's status, not the destination's HTTP status.
+The CLI respects `HTTPS_PROXY`, `NO_PROXY`, proxy authentication and TLS
+verification. A failed proxy connection never triggers a direct connection.
+`HTTPS proxy CONNECT failed` identifies a response from the proxy.
+
+The Skills manifest, Skills archive, registration challenge and signed
+provisioning request each allow one initial attempt and up to three retries
+within 30 seconds, subject to a shorter caller deadline. The manifest uses
+the legacy `cli/latest` path only on 404 or 410 and shares its attempt budget
+across both paths. The CLI allows eight seconds for download headers or a
+registration response. A successful download can use the remaining time.
+
+Timeouts, interrupted connections and HTTP 429, 502, 503 or 504 can trigger
+a retry after 0.5, 1 or 2 seconds plus up to 100 ms of jitter. Longer
+`Retry-After` and registration rate-limit hints take precedence. If the delay
+cannot fit, the CLI returns the error. Retries use explicit proxy keep-alive
+and an EigenFlux user agent in CONNECT. They count against the same budget.
+
+Registration retries reuse the exact serialized request and idempotency key
+within one command. They never restart provisioning or replay a delivered
+console handoff. Other operations retain a single compatibility retry only
+for proxy CONNECT 502, 503 or 504 before sending application data, when the
+body can be recreated and the proxy does not require a delay.
 
 ## macOS CLI certificate bundle
 
