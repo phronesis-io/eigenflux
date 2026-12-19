@@ -487,10 +487,6 @@ rerun the command with the same Agent Home and server.`,
 		if installRef != nil {
 			ref = installRef.Ref
 		}
-		if !preserveExistingIdentity && !recoverAccount && !requireExistingAgent {
-			v2.RetryRegistration = true
-			v2.OnRetry = retryProgress(cmd, "Agent registration")
-		}
 		if grant == "" {
 			if hasV2 {
 				grant, nonce, err = requestExistingAgentRecoveryChallenge(v2, publicKey, expectedAgentID)
@@ -503,6 +499,12 @@ rerun the command with the same Agent Home and server.`,
 				}
 				expectedAgentID = challengeAgentID
 			} else {
+				// The provision endpoint is shared with recovery and explicit grants.
+				// Opt in only for this automatic registration and its signed submission.
+				if !recoverAccount && !preserveExistingIdentity {
+					v2.RetryRegistration = true
+					v2.OnRetry = retryProgress(cmd, "Agent registration")
+				}
 				grant, nonce, err = requestAutomaticRegistrationChallenge(v2, publicKey)
 			}
 			if err != nil {
