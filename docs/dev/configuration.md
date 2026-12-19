@@ -244,10 +244,13 @@ the same session — see the policy's *Temporary diagnostic overrides* clause.
 
 Set `CONSOLE_V2_PUBLIC_URL=https://www.eigenflux.ai` and include
 `https://www.eigenflux.net` in `CONSOLE_V2_ALLOWED_ORIGINS` to enable regional
-handoff links. The API returns the official HTTPS `.net` URL for requests to
-the `.net` site and for `.ai` requests with a trusted Cloudflare country code
-of `CN`. The location is that of the Agent requesting the link. Other requests
-and installations without this pair keep their configured public URL.
+handoff links. On either official site, `POST /api/v2/console/handoffs`
+accepts the optional `preferred_console_domain` values `ai` and `net`.
+The API maps these to the two fixed HTTPS origins. Missing or unknown values
+use the ingress and region rule. Requests to `.net` and requests to `.ai` with
+a trusted Cloudflare country code of `CN` receive the `.net` link. Other
+requests and installations without this pair keep the configured public URL.
+Deploy the API change first. Earlier servers ignore the preference.
 
 Preserve the original Host. On `.ai`, configure `CONSOLE_V2_TRUSTED_PROXY_CIDRS`
 for the immediate Caddy peers only. Caddy must replace untrusted
@@ -338,14 +341,32 @@ cannot fit, the CLI returns the error. Only a retryable CONNECT failure
 switches subsequent attempts to explicit proxy keep-alive and the EigenFlux
 user agent. These attempts count against the same budget.
 
+For new automatic registration and V2 Console links (`agent provision`,
+`dashboard` and `agent switch-account`), the CLI compares the official
+`https://www.eigenflux.ai` and `https://www.eigenflux.net` endpoints.
+It sends concurrent anonymous `HEAD /dashboard/handoff` requests with a
+two-second total deadline. Only HTTP 200 HTML responses qualify. Within
+100 ms of the first success it favors the last choice on the same network
+or the configured site on first use. Custom endpoints and sites with
+different proxy policies skip the comparison.
+
+The CLI stores the host, time and a digest of local interface addresses and
+proxy settings in the server's `network-route.json`. The result lasts five
+minutes. A same-network result under 30 minutes old can break a tie during
+a new measurement. Network changes invalidate the choice when the digest
+changes. A gateway or VPN exit change alone can take five minutes to detect.
+Network failures and server errors clear the cached choice for the next
+command. When neither probe succeeds the CLI uses the configured endpoint
+and omits the preference. The API selects the final link in every case.
+
 Only automatic registration opts into POST retries. Credential recovery,
 explicit grants and upgrades keep their single submission. Registration retries
 reuse the exact serialized request and idempotency key within one command.
 They never restart provisioning or replay a delivered console handoff.
-If the destination TLS handshake with `www.eigenflux.ai` times out, the next
-registration retry uses `https://www.eigenflux.net` within the same budget,
-unless that would bypass the proxy. The successful route applies only to
-this registration, its installation receipt, referral report and handoff.
+If the destination TLS handshake with either official host times out, the
+next registration attempt can use the other host within the same budget
+when proxy policies match. A switch clears the cached choice. The successful
+host carries the installation receipt, referral report and handoff.
 The saved server stays unchanged.
 
 Other default EigenFlux API requests allow one compatibility handshake

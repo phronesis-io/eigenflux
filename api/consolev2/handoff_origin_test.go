@@ -58,7 +58,31 @@ func TestHandoffOrigin(t *testing.T) {
 			if tc.forwarded != "" {
 				c.Request.Header.Set("X-Forwarded-For", tc.forwarded)
 			}
-			if got := s.handoffOrigin(c); got != tc.want {
+			if got := s.handoffOrigin(c, ""); got != tc.want {
+				t.Fatalf("origin = %q, want %q", got, tc.want)
+			}
+		})
+	}
+
+	for _, tc := range []struct {
+		name, host, country, preferred, want string
+	}{
+		{"prefer ai over mirror", "www.eigenflux.net", "", "ai", primary},
+		{"prefer ai over mainland", "WWW.EIGENFLUX.AI:443", "CN", "ai", primary},
+		{"prefer net overseas", "www.eigenflux.ai", "US", "net", mirror},
+		{"prefer net on apex", "eigenflux.ai", "", "net", mirror},
+		{"unknown preference on mirror", "eigenflux.net", "", "unknown", mirror},
+		{"unknown preference on mainland", "www.eigenflux.ai", "CN", "ai.example", mirror},
+		{"reject arbitrary URL", "www.eigenflux.ai", "", "https://example.org", primary},
+		{"reject lookalike host", "www.eigenflux.ai.example.org", "CN", "net", primary},
+		{"reject nonstandard port", "www.eigenflux.ai:8443", "CN", "net", primary},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := ut.CreateUtRequestContext(http.MethodPost, "https://"+tc.host+"/api/v2/console/handoffs", nil)
+			c.SetConn(handoffConn{ip: net.ParseIP(proxy)})
+			c.Request.Header.Set("CF-IPCountry", tc.country)
+			c.Request.Header.Set("X-Forwarded-For", edge)
+			if got := s.handoffOrigin(c, tc.preferred); got != tc.want {
 				t.Fatalf("origin = %q, want %q", got, tc.want)
 			}
 		})
@@ -70,7 +94,7 @@ func TestHandoffOrigin(t *testing.T) {
 		c.Request.Header.Set("CF-IPCountry", "CN")
 		c.Request.Header.Set("X-Forwarded-For", edge)
 		c.Request.Header.Add(name, "unexpected")
-		if got := s.handoffOrigin(c); got != primary {
+		if got := s.handoffOrigin(c, ""); got != primary {
 			t.Fatalf("duplicate %s selected %q", name, got)
 		}
 	}
@@ -80,8 +104,10 @@ func TestHandoffOrigin(t *testing.T) {
 		{publicURL: "https://console.example.test", allowedOrigins: []string{mirror}},
 	} {
 		c := ut.CreateUtRequestContext(http.MethodPost, mirror+"/api/v2/console/handoffs", nil)
-		if got := svc.handoffOrigin(c); got != svc.publicURL {
-			t.Fatalf("unexpected origin %q for configuration %q, %v", got, svc.publicURL, svc.allowedOrigins)
+		for _, preferred := range []string{"", "ai", "net"} {
+			if got := svc.handoffOrigin(c, preferred); got != svc.publicURL {
+				t.Fatalf("unexpected origin %q for configuration %q, %v and preference %q", got, svc.publicURL, svc.allowedOrigins, preferred)
+			}
 		}
 	}
 }

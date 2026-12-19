@@ -27,22 +27,35 @@ func newBrowserNonce() (string, error) {
 	return base64.RawURLEncoding.EncodeToString(raw), nil
 }
 
-func newV2ClientForServer(serverName string, requireAuth bool) (*client.Client, *config.Server, error) {
+func loadServer(serverName string) (*config.Server, error) {
 	cfg, err := config.Load()
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
-	server, err := cfg.GetActive(serverName)
+	return cfg.GetActive(serverName)
+}
+
+func newV2ClientForServer(serverName string, requireAuth bool) (*client.Client, *config.Server, error) {
+	server, err := loadServer(serverName)
 	if err != nil {
 		return nil, nil, err
 	}
+	return newV2ClientForResolvedServer(server, requireAuth, nil)
+}
+
+// A handoff may need the identity that accompanied the final access token,
+// including after a 401 refresh. Keep other clients free of this extra state.
+func newV2ClientForResolvedServer(server *config.Server, requireAuth bool, agentID *string) (*client.Client, *config.Server, error) {
 	token := ""
 	if requireAuth {
-		credentials, credentialErr := ensureV2Credentials(server.Name, server.Endpoint)
-		if credentialErr != nil {
-			return nil, nil, credentialErr
+		credentials, err := ensureV2Credentials(server.Name, server.Endpoint)
+		if err != nil {
+			return nil, nil, err
 		}
 		token = credentials.AccessToken
+		if agentID != nil {
+			*agentID = credentials.AgentID
+		}
 	}
 	result := client.New(strings.TrimRight(server.Endpoint, "/")+"/api/v2", token, version, clientMetaForServer(server))
 	if requireAuth {
@@ -51,6 +64,9 @@ func newV2ClientForServer(serverName string, requireAuth bool) (*client.Client, 
 			refreshed, refreshErr := refreshV2CredentialsAfterUnauthorized(server.Name, server.Endpoint, result.Token)
 			if refreshErr != nil {
 				return "", refreshErr
+			}
+			if agentID != nil {
+				*agentID = refreshed.AgentID
 			}
 			return refreshed.AccessToken, nil
 		}

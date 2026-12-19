@@ -19,9 +19,10 @@ import (
 )
 
 const (
-	maxAttempts        = 4
-	stepTimeout        = 30 * time.Second
-	registrationMirror = "www.eigenflux.net"
+	maxAttempts         = 4
+	stepTimeout         = 30 * time.Second
+	registrationPrimary = "www.eigenflux.ai"
+	registrationMirror  = "www.eigenflux.net"
 )
 
 // RetryBudget is owned by one operation, including legacy download paths.
@@ -110,32 +111,52 @@ func readOnce(hc *http.Client, req *http.Request, limit int64, download bool) (*
 	return resp, data, nil
 }
 
-// The eight-second attempt deadline can fire before Go's own TLS timeout.
-// A TLS proxy has a separate handshake before CONNECT. Never switch to a
-// direct connection if the mirror is excluded by NO_PROXY.
-func traceRegistrationTLS(rt http.RoundTripper, req *http.Request) (*http.Request, func() bool) {
+func otherRegistrationHost(host string) string {
+	if host == registrationMirror {
+		return registrationPrimary
+	}
+	return registrationMirror
+}
+
+// Both sites must follow the same proxy policy, even on a cache hit.
+func registrationProxy(rt http.RoundTripper, req *http.Request) (tlsProxy, compatible bool) {
 	if rt == nil {
 		rt = http.DefaultTransport
 	}
 	if p, ok := rt.(*proxyTransport); ok {
 		rt = p.standard
 	}
+	t, ok := rt.(*http.Transport)
+	if !ok || t.Proxy == nil {
+		return false, true
+	}
+	proxy, err := t.Proxy(req)
+	if err != nil {
+		return false, false
+	}
+	other := req.Clone(req.Context())
+	other.URL.Host = otherRegistrationHost(req.URL.Host)
+	other.Host = other.URL.Host
+	alt, err := t.Proxy(other)
+	if err != nil || (proxy == nil) != (alt == nil) {
+		return false, false
+	}
+	if proxy == nil {
+		return false, true
+	}
+	return proxy.Scheme == "https", proxy.String() == alt.String()
+}
+
+// The eight-second attempt deadline can fire before Go's own TLS timeout.
+// A TLS proxy has a separate handshake before CONNECT.
+func traceRegistrationTLS(rt http.RoundTripper, req *http.Request) (*http.Request, func() bool) {
+	tlsProxy, ok := registrationProxy(rt, req)
+	if !ok {
+		return req, nil
+	}
 	target := int32(1)
-	if t, ok := rt.(*http.Transport); ok && t.Proxy != nil {
-		proxy, err := t.Proxy(req)
-		if err != nil {
-			return req, nil
-		}
-		if proxy != nil {
-			mirror := req.Clone(req.Context())
-			mirror.URL.Host, mirror.Host = registrationMirror, registrationMirror
-			if p, err := t.Proxy(mirror); err != nil || p == nil {
-				return req, nil
-			}
-			if proxy.Scheme == "https" {
-				target++
-			}
-		}
+	if tlsProxy {
+		target++
 	}
 
 	var starts atomic.Int32
@@ -194,8 +215,8 @@ func (b *RetryBudget) read(hc *http.Client, req *http.Request, limit int64) (*ht
 			next.Body = body
 		}
 		var inTLS func() bool
-		if b.registrationHost == registrationMirror {
-			next.URL.Host, next.Host = registrationMirror, registrationMirror
+		if b.registrationHost != "" && b.registrationHost != req.URL.Host {
+			next.URL.Host, next.Host = b.registrationHost, b.registrationHost
 		} else if b.registrationHost != "" {
 			next, inTLS = traceRegistrationTLS(hc.Transport, next)
 		}
@@ -210,7 +231,7 @@ func (b *RetryBudget) read(hc *http.Client, req *http.Request, limit int64) (*ht
 		}
 		var network net.Error
 		if inTLS != nil && inTLS() && errors.As(err, &network) && network.Timeout() {
-			b.registrationHost = registrationMirror
+			b.registrationHost = otherRegistrationHost(req.URL.Host)
 		}
 		var proxyErr ProxyConnectError
 		if errors.As(err, &proxyErr) {

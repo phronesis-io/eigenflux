@@ -14,21 +14,28 @@ const (
 	mainlandConsoleOrigin = "https://www.eigenflux.net"
 )
 
-// Only select between configured official origins. Never copy a request header
-// into a URL carrying a ticket and browser nonce.
-func (s *Service) handoffOrigin(c *app.RequestContext) string {
+// Only configured origins may receive the handoff ticket and browser nonce.
+func (s *Service) handoffOrigin(c *app.RequestContext, preferredDomain string) string {
 	if !strings.EqualFold(s.publicURL, globalConsoleOrigin) ||
 		!validConsoleSameOrigin(mainlandConsoleOrigin, "www.eigenflux.net", s.publicURL, s.allowedOrigins...) {
 		return s.publicURL
 	}
 
-	switch strings.TrimSuffix(strings.ToLower(string(c.Host())), ":443") {
-	case "www.eigenflux.net", "eigenflux.net":
+	host := strings.TrimSuffix(strings.ToLower(string(c.Host())), ":443")
+	mirror := host == "www.eigenflux.net" || host == "eigenflux.net"
+	if !mirror && host != "www.eigenflux.ai" && host != "eigenflux.ai" {
+		return s.publicURL
+	}
+
+	// A measured CLI preference takes precedence over ingress and location.
+	switch preferredDomain {
+	case "ai":
+		return globalConsoleOrigin
+	case "net":
 		return mainlandConsoleOrigin
-	case "www.eigenflux.ai", "eigenflux.ai":
-		if s.mainlandViaCloudflare(c) {
-			return mainlandConsoleOrigin
-		}
+	}
+	if mirror || s.mainlandViaCloudflare(c) {
+		return mainlandConsoleOrigin
 	}
 	return s.publicURL
 }
