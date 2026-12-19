@@ -141,6 +141,11 @@ func traceRegistrationTLS(rt http.RoundTripper, req *http.Request) (*http.Reques
 	var starts atomic.Int32
 	var connected atomic.Bool
 	trace := &httptrace.ClientTrace{
+		// Transport can redial within one Do after a stale pooled connection.
+		GetConn: func(string) {
+			starts.Store(0)
+			connected.Store(false)
+		},
 		TLSHandshakeStart: func() { starts.Add(1) },
 		TLSHandshakeDone: func(_ tls.ConnectionState, err error) {
 			if err == nil && starts.Load() == target {

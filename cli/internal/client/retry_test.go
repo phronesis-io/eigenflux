@@ -270,6 +270,7 @@ func TestRegistrationTLSFallbackScope(t *testing.T) {
 		name, base, want string
 	}{
 		{"handshake", "https://www.eigenflux.ai", "www.eigenflux.net"},
+		{"redial", "https://www.eigenflux.ai", "www.eigenflux.net"},
 		{"connect", "https://www.eigenflux.ai", "www.eigenflux.ai"},
 		{"response", "https://www.eigenflux.ai", "www.eigenflux.ai"},
 		{"custom", "https://example.com", "example.com"},
@@ -288,6 +289,12 @@ func TestRegistrationTLSFallbackScope(t *testing.T) {
 					calls++
 					if calls == 1 {
 						if tr := httptrace.ContextClientTrace(r.Context()); tr != nil && tr.TLSHandshakeStart != nil && tc.name != "connect" {
+							if tc.name == "redial" {
+								tr.GotConn(httptrace.GotConnInfo{Reused: true})
+								if tr.GetConn != nil {
+									tr.GetConn(r.URL.Host)
+								}
+							}
 							tr.TLSHandshakeStart()
 							if tc.name == "response" {
 								tr.TLSHandshakeDone(tls.ConnectionState{}, nil)
