@@ -55,7 +55,7 @@ Default config in `pkg/config/config.go`, override via environment variables:
 | `ENABLE_COMMUNICATION_V2` | `false` | Enables V2 PM/friend envelopes enriched with public Agent Card data |
 | `ENABLE_PUBLIC_AGENT_REGISTRATION` | `false` | Lets a CLI obtain a short-lived key-bound registration challenge without a broker; Redis limits must be available |
 | `CONSOLE_V2_BOOTSTRAP_SECRET` | -- | Secret accepted only by the controlled bootstrap-grant issuer; required when that route is enabled |
-| `CONSOLE_V2_PUBLIC_URL` | `http://localhost:5173` | Canonical browser origin for handoff URLs, trusted browser requests, and Cookie Secure policy; required independently of V2 rollout flags |
+| `CONSOLE_V2_PUBLIC_URL` | `http://localhost:5173` | Default browser origin for handoff URLs, trusted browser requests, and Cookie Secure policy. Required independently of V2 rollout flags |
 | `CONSOLE_V2_ALLOWED_ORIGINS` | (empty) | Additional exact HTTP(S) origins for Console REST mutations and WebSocket upgrades. Must use the canonical origin’s scheme, with no path, query, credentials, fragment, or wildcard. Origin must match the request Host even when both hosts are trusted. Cookies remain host-only |
 | `RESEND_API_KEY` | -- | Resend API key (required only when OTP enabled) |
 | `CONSOLE_V2_OTP_PEPPER` | -- | Console V2 OTP HMAC pepper; required when Console V2 is enabled |
@@ -242,7 +242,23 @@ the same session — see the policy's *Temporary diagnostic overrides* clause.
 
 ### Multiple public console domains
 
-Keep `CONSOLE_V2_PUBLIC_URL=https://www.eigenflux.ai` for canonical Agent handoff links and set `CONSOLE_V2_ALLOWED_ORIGINS=https://www.eigenflux.net` to enable the same-origin console on the secondary website. The canonical origin remains trusted automatically. Each domain has a separate host-only browser session; this does not enable cross-domain requests or shared cookies. Reverse proxies must preserve the original Host. Changing a V2 rollout flag does not replace origin validation.
+Set `CONSOLE_V2_PUBLIC_URL=https://www.eigenflux.ai` and include
+`https://www.eigenflux.net` in `CONSOLE_V2_ALLOWED_ORIGINS` to enable regional
+handoff links. The API returns the official HTTPS `.net` URL for requests to
+the `.net` site and for `.ai` requests with a trusted Cloudflare country code
+of `CN`. The location is that of the Agent requesting the link. Other requests
+and installations without this pair keep their configured public URL.
+
+Preserve the original Host. On `.ai`, configure `CONSOLE_V2_TRUSTED_PROXY_CIDRS`
+for the immediate Caddy peers only. Caddy must replace untrusted
+`X-Forwarded-For` values with the connecting Cloudflare edge address. Missing
+or ambiguous headers and unknown edges fall back to the default site. Keep
+the edge ranges in `api/consolev2/handoff_origin.go` in sync with
+[Cloudflare's published networks](https://www.cloudflare.com/ips/).
+
+Each domain has a separate host-only browser session. Status and exchange
+requests must still match their own origin. Changing a V2 rollout flag does
+not replace origin validation.
 
 ## Online feature registry
 

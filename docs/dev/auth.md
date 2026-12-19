@@ -342,6 +342,8 @@ Credentials are never stored in localStorage.
 
 ## Console handoff confirmation and single redemption
 
+The API selects the [public console origin](configuration.md#multiple-public-console-domains)
+when issuing a handoff. The CLI passes the returned URL through unchanged.
 Console handoff links expire after 72 hours and can be opened in any browser.
 Opening or refreshing the page only checks ticket status through
 `POST /api/v2/console/handoffs/status`; this endpoint never consumes a ticket or
