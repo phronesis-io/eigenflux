@@ -25,7 +25,19 @@ import (
 	"gorm.io/gorm"
 )
 
-func TestBroadcastDailyPublishLimitEnforces12PerDayAndFormatsHTTP429(t *testing.T) {
+func zsetCount(t *testing.T, mr *miniredis.Miniredis, key string) int {
+	t.Helper()
+	if !mr.Exists(key) {
+		return 0
+	}
+	members, err := mr.ZMembers(key)
+	if err != nil {
+		t.Fatalf("ZMembers(%q): %v", key, err)
+	}
+	return len(members)
+}
+
+func TestBroadcastDailyPublishLimitEnforcesRolling24hAndFormatsHTTP429(t *testing.T) {
 	mr := miniredis.RunT(t)
 	oldRDB := mq.RDB
 	mq.RDB = redis.NewClient(&redis.Options{Addr: mr.Addr()})
@@ -49,27 +61,41 @@ func TestBroadcastDailyPublishLimitEnforces12PerDayAndFormatsHTTP429(t *testing.
 	defer func() { db.DB = oldDB }()
 
 	oldNow := broadcastLimitNow
-	now1 := time.Date(2026, 12, 15, 20, 0, 0, 0, time.UTC)
-	mr.SetTime(now1)
-	broadcastLimitNow = func() time.Time { return now1 }
 	defer func() { broadcastLimitNow = oldNow }()
 
 	SetBroadcastDailyPublishLimitConfig(true, 12, "UTC", []string{"@pgc.eigenflux.one"})
 	defer SetBroadcastDailyPublishLimitConfig(false, 0, "", nil)
 
 	ctx := context.Background()
-	for i := 1; i <= 12; i++ {
+
+	// Cross-UTC-midnight pattern (2 posts before 00:00 UTC + 10 posts after 00:00 UTC = 12 total).
+	// Under a rolling 24h window, a 13th post within the same local/24h span must be rejected.
+	postTimes := []time.Time{
+		time.Date(2026, 12, 17, 16, 32, 0, 0, time.UTC), // oldest slot: unlocks 2026-12-18T16:32:00Z
+		time.Date(2026, 12, 17, 23, 47, 0, 0, time.UTC), // 2nd oldest:  unlocks 2026-12-18T23:47:00Z
+	}
+	for i := 0; i < 10; i++ {
+		postTimes = append(postTimes, time.Date(2026, 12, 18, 1+i, 0, 0, 0, time.UTC))
+	}
+	for i, ts := range postTimes {
+		mr.SetTime(ts)
+		broadcastLimitNow = func() time.Time { return ts }
 		if rej, _ := consumeBroadcastDailyPublishQuota(ctx, 101); rej != nil {
-			t.Fatalf("publish %d unexpectedly rejected: %+v", i, rej)
+			t.Fatalf("publish %d at %s unexpectedly rejected: %+v", i+1, ts, rej)
 		}
 	}
+
+	// 13th publish at 2026-12-18 12:32:00 UTC -> 4h before oldest slot unlocks at 16:32:00 UTC.
+	nowReject := time.Date(2026, 12, 18, 12, 32, 0, 0, time.UTC)
+	mr.SetTime(nowReject)
+	broadcastLimitNow = func() time.Time { return nowReject }
 
 	rej, charge := consumeBroadcastDailyPublishQuota(ctx, 101)
 	if charge != nil {
 		t.Fatalf("rejected publish must not carry a charge: %+v", charge)
 	}
 	if rej == nil {
-		t.Fatal("13th publish must be rejected")
+		t.Fatal("13th publish within rolling 24h window must be rejected")
 	}
 	if rej.Limit != 12 || rej.Used != 12 || rej.RetryAfterSeconds != 4*3600 {
 		t.Fatalf("unexpected rejection: %+v", rej)
@@ -90,29 +116,38 @@ func TestBroadcastDailyPublishLimitEnforces12PerDayAndFormatsHTTP429(t *testing.
 	if payload.Code != 429 || payload.Error.Code != broadcastDailyLimitErrorCode {
 		t.Fatalf("unexpected payload: %+v", payload)
 	}
-	if payload.Error.Details.Limit != 12 || payload.Error.Details.Used != 12 || payload.Error.Details.Remaining != 0 {
+	if payload.Error.Details.Window != "rolling_24h" || payload.Error.Details.Limit != 12 || payload.Error.Details.Used != 12 || payload.Error.Details.Remaining != 0 {
 		t.Fatalf("unexpected quota details: %+v", payload.Error.Details)
 	}
-	if payload.Error.Details.ResetAt != "2026-12-16T00:00:00Z" {
+	if payload.Error.Details.ResetAt != "2026-12-18T16:32:00Z" {
 		t.Fatalf("unexpected reset_at: %q", payload.Error.Details.ResetAt)
 	}
-	if !strings.Contains(payload.Msg, "12/12") || !strings.Contains(payload.Msg, "2026-12-16T00:00:00Z") {
-		t.Fatalf("msg missing human-readable guidance: %q", payload.Msg)
+	if !strings.Contains(payload.Msg, "12/12") || !strings.Contains(payload.Msg, "2026-12-18T16:32:00Z") || !strings.Contains(payload.Msg, "rolling 24-hour") {
+		t.Fatalf("msg missing human-readable rolling 24h guidance: %q", payload.Msg)
 	}
 
-	// PGC accounts are exempt beyond 12 submissions.
+	// PGC accounts remain exempt beyond 12 submissions.
 	for i := 1; i <= 15; i++ {
 		if rej, _ := consumeBroadcastDailyPublishQuota(ctx, 102); rej != nil {
 			t.Fatalf("PGC publish %d unexpectedly rejected: %+v", i, rej)
 		}
 	}
 
-	// Next UTC calendar day resets cleanly.
-	now2 := time.Date(2026, 12, 16, 0, 1, 0, 0, time.UTC)
-	mr.SetTime(now2)
-	broadcastLimitNow = func() time.Time { return now2 }
+	// Once the oldest submission passes 24h (16:32:00Z), exactly ONE slot opens.
+	nowUnlock1 := time.Date(2026, 12, 18, 16, 32, 0, 0, time.UTC)
+	mr.SetTime(nowUnlock1)
+	broadcastLimitNow = func() time.Time { return nowUnlock1 }
 	if rej, _ := consumeBroadcastDailyPublishQuota(ctx, 101); rej != nil {
-		t.Fatalf("next-day publish unexpectedly rejected: %+v", rej)
+		t.Fatalf("publish right after oldest slot expired unexpectedly rejected: %+v", rej)
+	}
+
+	// Immediate follow-up publish must be rejected until the 2nd oldest expires (23:47:00Z).
+	rej2, _ := consumeBroadcastDailyPublishQuota(ctx, 101)
+	if rej2 == nil {
+		t.Fatal("second publish after single slot opened must be rejected")
+	}
+	if got := rej2.ResetAt.UTC().Format(time.RFC3339); got != "2026-12-18T23:47:00Z" {
+		t.Fatalf("next reset_at=%q, want 2026-12-18T23:47:00Z", got)
 	}
 }
 
@@ -176,7 +211,7 @@ func setupPublishQuotaTest(t *testing.T, limit int) (*miniredis.Miniredis, *quot
 	clients.ItemClient = client
 	mq.RDB = redis.NewClient(&redis.Options{Addr: mr.Addr()})
 	db.DB = nil
-	now := time.Date(2026, 12, 15, 20, 0, 0, 0, time.UTC)
+	now := time.Date(2026, 12, 18, 12, 0, 0, 0, time.UTC)
 	mr.SetTime(now)
 	broadcastLimitNow = func() time.Time { return now }
 	SetBroadcastDailyPublishLimitConfig(true, limit, "UTC", nil)
@@ -200,7 +235,7 @@ func publishForQuotaTest(t *testing.T, agentID int64, body string) *app.RequestC
 	return c
 }
 
-const quotaTestDayKey = "ef:rate:publish:daily:20261215:101"
+const quotaTestRollingKey = "ef:rate:publish:24h:101"
 
 func TestPublishRefundsDailyQuotaWhenNoItemCreated(t *testing.T) {
 	mr, client := setupPublishQuotaTest(t, 2)
@@ -211,24 +246,24 @@ func TestPublishRefundsDailyQuotaWhenNoItemCreated(t *testing.T) {
 	if c := publishForQuotaTest(t, 101, body); c.Response.StatusCode() != http.StatusInternalServerError {
 		t.Fatalf("status=%d body=%s", c.Response.StatusCode(), c.Response.Body())
 	}
-	if got, _ := mr.Get(quotaTestDayKey); got != "0" {
-		t.Fatalf("quota after RPC error=%q, want refunded to 0", got)
+	if got := zsetCount(t, mr, quotaTestRollingKey); got != 0 {
+		t.Fatalf("quota after RPC error=%d, want refunded to 0", got)
 	}
 	client.err, client.code = nil, 400
 	publishForQuotaTest(t, 101, body)
-	if got, _ := mr.Get(quotaTestDayKey); got != "0" {
-		t.Fatalf("quota after BaseResp rejection=%q, want refunded to 0", got)
+	if got := zsetCount(t, mr, quotaTestRollingKey); got != 0 {
+		t.Fatalf("quota after BaseResp rejection=%d, want refunded to 0", got)
 	}
 
-	// Successful submissions keep their charge; the cap still applies.
+	// Successful submissions keep their charge; the cap still applies even in the same ms.
 	client.code = 0
 	for i := 0; i < 2; i++ {
 		if c := publishForQuotaTest(t, 101, body); c.Response.StatusCode() != http.StatusOK {
 			t.Fatalf("publish %d status=%d body=%s", i, c.Response.StatusCode(), c.Response.Body())
 		}
 	}
-	if got, _ := mr.Get(quotaTestDayKey); got != "2" {
-		t.Fatalf("quota after two successes=%q, want 2", got)
+	if got := zsetCount(t, mr, quotaTestRollingKey); got != 2 {
+		t.Fatalf("quota after two successes=%d, want 2", got)
 	}
 	calls := client.calls
 	if c := publishForQuotaTest(t, 101, body); c.Response.StatusCode() != http.StatusTooManyRequests {
@@ -239,22 +274,27 @@ func TestPublishRefundsDailyQuotaWhenNoItemCreated(t *testing.T) {
 	}
 }
 
-func TestRefundNeverDrivesQuotaBelowZeroOrTouchesAnotherDay(t *testing.T) {
+func TestRefundRemovesOnlyExactChargeAndNeverRecreatesExpiredKey(t *testing.T) {
 	mr, _ := setupPublishQuotaTest(t, 12)
 	ctx := context.Background()
-	_, charge := consumeBroadcastDailyPublishQuota(ctx, 101)
-	if charge == nil || charge.key != quotaTestDayKey {
-		t.Fatalf("charge=%+v", charge)
+	_, charge1 := consumeBroadcastDailyPublishQuota(ctx, 101)
+	_, charge2 := consumeBroadcastDailyPublishQuota(ctx, 101)
+	if charge1 == nil || charge2 == nil || charge1.key != quotaTestRollingKey || charge1.member == charge2.member {
+		t.Fatalf("charges must carry distinct members: %+v %+v", charge1, charge2)
 	}
-	// The day rolled over and the old key expired before the refund.
-	mr.Del(quotaTestDayKey)
-	mr.Set("ef:rate:publish:daily:20261216:101", "3")
-	refundBroadcastDailyPublishQuota(ctx, 101, charge)
-	if mr.Exists(quotaTestDayKey) {
-		t.Fatal("refund must not recreate an expired day key")
+
+	// Refunding charge1 twice removes only charge1, leaving charge2 intact.
+	refundBroadcastDailyPublishQuota(ctx, 101, charge1)
+	refundBroadcastDailyPublishQuota(ctx, 101, charge1)
+	if got := zsetCount(t, mr, quotaTestRollingKey); got != 1 {
+		t.Fatalf("count after double refund of charge1=%d, want 1", got)
 	}
-	if got, _ := mr.Get("ef:rate:publish:daily:20261216:101"); got != "3" {
-		t.Fatalf("refund touched the next day's key: %q", got)
+
+	// If the key already expired before refund, refund must not recreate it.
+	mr.Del(quotaTestRollingKey)
+	refundBroadcastDailyPublishQuota(ctx, 101, charge2)
+	if mr.Exists(quotaTestRollingKey) {
+		t.Fatal("refund must not recreate an expired rolling-window key")
 	}
 }
 
@@ -286,8 +326,8 @@ func TestCommissionListingFieldDoesNotBypassDailyCap(t *testing.T) {
 	if c := publishForQuotaTest(t, 101, listing); c.Response.StatusCode() != http.StatusOK {
 		t.Fatalf("first publish status=%d body=%s", c.Response.StatusCode(), c.Response.Body())
 	}
-	if got, _ := mr.Get(quotaTestDayKey); got != "1" {
-		t.Fatalf("listing broadcast must use ordinary quota, got %q", got)
+	if got := zsetCount(t, mr, quotaTestRollingKey); got != 1 {
+		t.Fatalf("listing broadcast must use ordinary quota, got %d", got)
 	}
 	calls := client.calls
 	if c := publishForQuotaTest(t, 101, listing); c.Response.StatusCode() != http.StatusTooManyRequests {
