@@ -5,10 +5,13 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"cli.eigenflux.ai/internal/auth"
 	"cli.eigenflux.ai/internal/client"
@@ -190,6 +193,33 @@ func TestV2ProvisionAcknowledgesAgentInstallWithoutRef(t *testing.T) {
 	}
 }
 
+func TestInstallReportStopsOnProxyPolicy(t *testing.T) {
+	for _, tc := range []struct {
+		status int
+		wait   string
+	}{
+		{403, ""}, {407, ""}, {429, "60"}, {503, "60"},
+	} {
+		t.Run(http.StatusText(tc.status), func(t *testing.T) {
+			var calls atomic.Int32
+			proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				calls.Add(1)
+				w.Header().Set("Retry-After", tc.wait)
+				w.WriteHeader(tc.status)
+			}))
+			defer proxy.Close()
+			u, _ := url.Parse(proxy.URL)
+			prev := http.DefaultTransport
+			defer func() { http.DefaultTransport = prev }()
+			http.DefaultTransport = client.NewProxyTransport(&http.Transport{Proxy: http.ProxyURL(u)})
+			err := reportProvisionedInstall(config.Server{Endpoint: "https://example.invalid"}, "EF-Abcd1234", client.Meta{})
+			if err == nil || calls.Load() != 1 {
+				t.Fatalf("CONNECT attempts=%d error=%v", calls.Load(), err)
+			}
+		})
+	}
+}
+
 func TestProvisionInstallReportRetryBudget(t *testing.T) {
 	for _, tc := range []struct {
 		name      string
@@ -200,6 +230,8 @@ func TestProvisionInstallReportRetryBudget(t *testing.T) {
 	}{
 		{"temporary unavailable", 503, true, 2, true},
 		{"rate limited", 429, true, 2, true},
+		{"retry after seconds", 429, false, 1, false},
+		{"retry after date", 429, false, 1, false},
 		{"request timeout", 408, true, 2, true},
 		{"transport interrupted", 0, true, 2, true},
 		{"retry exhausted", 503, false, 3, false},
@@ -227,6 +259,12 @@ func TestProvisionInstallReportRetryBudget(t *testing.T) {
 					}
 					_ = connection.Close()
 					return
+				}
+				switch tc.name {
+				case "retry after seconds":
+					w.Header().Set("Retry-After", "60")
+				case "retry after date":
+					w.Header().Set("Retry-After", time.Now().Add(time.Minute).UTC().Format(http.TimeFormat))
 				}
 				w.WriteHeader(tc.status)
 				fmt.Fprint(w, `{"code":1}`)

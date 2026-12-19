@@ -300,6 +300,38 @@ skips model loading and scoring. `DISCOVERY_GBDT_MODEL_PATH` defaults to
 `/data/models/eigenflux/discovery-gbdt/current/model.json`. Sort uses the
 existing `DISCOVERY_LR_RELOAD_INTERVAL`. See [snapshot GBDT](discovery.md#snapshot-gbdt).
 
+## CLI HTTPS proxies and installation retries
+
+The CLI respects `HTTPS_PROXY`, `NO_PROXY`, proxy authentication and TLS
+verification. A failed proxy connection never triggers a direct connection.
+`HTTPS proxy CONNECT failed` identifies a response from the proxy.
+
+Within one foreground `skills sync` or automatic registration, each manifest,
+archive, challenge and signed provision request allows one initial attempt
+and up to three retries within 30 seconds or a shorter caller deadline.
+Both signed manifest paths share one budget. Missing or invalid manifests
+can use the legacy path with independent verification. Download headers
+and registration responses have an eight-second timeout. Successful
+downloads can use the remaining time. Background refreshes keep their
+original behavior. An installer mirror switch starts a separate CLI call.
+
+Timeouts, interrupted connections and HTTP 429, 502, 503 or 504 can trigger
+a retry after 0.5, 1 or 2 seconds plus up to 100 ms of jitter. Longer
+`Retry-After` and registration rate-limit hints take precedence. If the delay
+cannot fit, the CLI returns the error. Only a retryable CONNECT failure
+switches subsequent attempts to explicit proxy keep-alive and the EigenFlux
+user agent. These attempts count against the same budget.
+
+Only automatic registration opts into POST retries. Credential recovery,
+explicit grants and upgrades keep their single submission. Registration retries
+reuse the exact serialized request and idempotency key within one command.
+They never restart provisioning or replay a delivered console handoff.
+Other default EigenFlux API requests allow one compatibility handshake
+after CONNECT 502, 503 or 504 before application data is sent, provided the
+body can be recreated and the proxy requires no delay. Installation reports
+use their existing loop for this handshake. The CLI leaves the process-wide
+HTTP transport and custom client transports unchanged.
+
 ## macOS CLI certificate bundle
 
 Set `SSL_CERT_FILE` to a readable PEM CA bundle in sandboxed tasks that cannot reach macOS trust services. The CLI verifies outbound EigenFlux HTTPS and WebSocket connections against that bundle. Leave it unset to use macOS system trust. Set it in the scheduled task environment as well when running periodic checks.

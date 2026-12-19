@@ -12,7 +12,10 @@
 // and first-install preservation of unrelated/third-party skill folders.
 package skills
 
-import "net/http"
+import (
+	"context"
+	"net/http"
+)
 
 const (
 	// ManagedByValue marks a local manifest as written by this tool. reconcile
@@ -106,6 +109,10 @@ type SyncOptions struct {
 	ForceManaged bool         // replace edited managed skills; local development installs only
 	Allowlist    []string     // explicit local/test allowlist; remote sync trusts the verified manifest
 	HTTPClient   *http.Client // injectable for tests
+
+	RetryDownloads bool              // foreground skills sync only
+	Context        context.Context   // optional cancellation for manifest and archive downloads
+	OnRetry        func(attempt int) // optional progress callback for each download
 }
 
 func (o SyncOptions) allowlist() []string { return o.Allowlist }

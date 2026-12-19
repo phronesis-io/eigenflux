@@ -1,19 +1,21 @@
 package skills
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"net/http"
 	"regexp"
 	"strings"
 	"time"
+
+	"cli.eigenflux.ai/internal/client"
 )
 
-// errNoNetwork signals the fetch chain exhausted both cli/<ver> and cli/latest.
+// errNoNetwork signals that no trusted manifest could be fetched.
 var errNoNetwork = errors.New("skills sync: remote unavailable")
 
 const fetchTimeout = 30 * time.Second
@@ -27,6 +29,13 @@ func httpClient(opts SyncOptions) *http.Client {
 	return &http.Client{Timeout: fetchTimeout}
 }
 
+func (opts SyncOptions) downloadBudget() *client.RetryBudget {
+	if !opts.RetryDownloads {
+		return nil
+	}
+	return &client.RetryBudget{OnRetry: opts.OnRetry}
+}
+
 // fetchManifest pulls ONLY the small manifest.json (the cheap freshness check),
 // trying the CLI-independent skills/latest path first and falling back to
 // cli/latest for back-compat. Skills are published under their own path so a
@@ -35,7 +44,7 @@ func httpClient(opts SyncOptions) *http.Client {
 // Empty/garbage manifests are rejected so a truncated CDN response can never
 // drive a swap that wipes the user's skills.
 func fetchManifest(opts SyncOptions) (m *Manifest, dirURL, source string, err error) {
-	hc := httpClient(opts)
+	budget := opts.downloadBudget()
 	base := strings.TrimRight(opts.cdnBase(), "/")
 	candidates := []struct{ path, source string }{
 		{base + "/skills/latest", "skills/latest"},
@@ -43,10 +52,18 @@ func fetchManifest(opts SyncOptions) (m *Manifest, dirURL, source string, err er
 	}
 	var lastErr error
 	for _, c := range candidates {
-		manBytes, e := httpGet(hc, c.path+"/"+RemoteManifest, opts.CLIVersion)
+		if budget != nil && budget.Exhausted() {
+			break
+		}
+		manBytes, status, e := opts.httpGet(budget, c.path+"/"+RemoteManifest)
 		if e != nil {
 			lastErr = e
-			continue
+			// Keep the original background fallback. Foreground retries share
+			// one budget and must not bypass a denial or a rate limit.
+			if budget == nil || status == http.StatusNotFound || status == http.StatusGone {
+				continue
+			}
+			break
 		}
 		var man Manifest
 		if e := json.Unmarshal(manBytes, &man); e != nil {
@@ -66,7 +83,7 @@ func fetchManifest(opts SyncOptions) (m *Manifest, dirURL, source string, err er
 	if lastErr == nil {
 		lastErr = errNoNetwork
 	}
-	return nil, "", "", fmt.Errorf("%w: %v", errNoNetwork, lastErr)
+	return nil, "", "", fmt.Errorf("%w: %w", errNoNetwork, lastErr)
 }
 
 // fetchTarball downloads the bundle from the same directory the manifest came
@@ -83,7 +100,8 @@ func fetchTarball(opts SyncOptions, dirURL, revision string) ([]byte, error) {
 	if revision != "" {
 		url += "?rev=" + revision
 	}
-	tarGz, err := httpGet(httpClient(opts), url, opts.CLIVersion)
+	budget := opts.downloadBudget()
+	tarGz, _, err := opts.httpGet(budget, url)
 	if err != nil {
 		return nil, err
 	}
@@ -136,24 +154,26 @@ func validSHA256(value string) bool {
 	return err == nil && len(decoded) == sha256.Size && value == strings.ToLower(value)
 }
 
-func httpGet(hc *http.Client, url, cliVersion string) ([]byte, error) {
-	req, err := http.NewRequest(http.MethodGet, url, nil)
+func (opts SyncOptions) httpGet(budget *client.RetryBudget, url string) ([]byte, int, error) {
+	ctx := opts.Context
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
-	if cliVersion != "" {
-		req.Header.Set("X-Client-CLI-Version", cliVersion)
+	if opts.CLIVersion != "" {
+		req.Header.Set("X-Client-CLI-Version", opts.CLIVersion)
 	}
-	resp, err := hc.Do(req)
+	resp, data, err := budget.Get(httpClient(opts), req, 32<<20)
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
-	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("GET %s: status %d", url, resp.StatusCode)
+		return nil, resp.StatusCode, fmt.Errorf("GET %s: status %d", url, resp.StatusCode)
 	}
-	// Bound the read to a sane size (skills bundle is small).
-	return io.ReadAll(io.LimitReader(resp.Body, 32<<20))
+	return data, resp.StatusCode, nil
 }
 
 // verifyTarSHA checks the whole-archive checksum against the manifest's

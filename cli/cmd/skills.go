@@ -56,14 +56,20 @@ reconciled away when they leave the manifest.`,
 				return nil
 			}
 		} else {
-			res, err = skills.Sync(skills.SyncOptions{
+			opts := skills.SyncOptions{
+				Context:    cmd.Context(),
 				Into:       into,
 				Host:       host,
 				IfStale:    ifStale,
 				Quiet:      quiet,
 				CLIVersion: version,
 				CDNBase:    cdnBase(),
-			})
+			}
+			opts.RetryDownloads = !ifStale
+			if !quiet {
+				opts.OnRetry = retryProgress(cmd, "Skills download")
+			}
+			res, err = skills.Sync(opts)
 		}
 		if res != nil && !quiet {
 			printSkillsDiagnostics(res.Diagnostics)

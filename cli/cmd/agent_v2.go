@@ -434,7 +434,7 @@ rerun the command with the same Agent Home and server.`,
 		if err != nil {
 			return err
 		}
-		v2 := client.New(strings.TrimRight(server.Endpoint, "/")+"/api/v2", "", version, meta)
+		v2 := client.New(strings.TrimRight(server.Endpoint, "/")+"/api/v2", "", version, meta).WithContext(cmd.Context())
 		v2.Meta.InstallReceipt = true
 		expectedAgentID := ""
 		preserveExistingIdentity := false
@@ -499,6 +499,12 @@ rerun the command with the same Agent Home and server.`,
 				}
 				expectedAgentID = challengeAgentID
 			} else {
+				// The provision endpoint is shared with recovery and explicit grants.
+				// Opt in only for this automatic registration and its signed submission.
+				if !recoverAccount && !preserveExistingIdentity {
+					v2.RetryRegistration = true
+					v2.OnRetry = retryProgress(cmd, "Agent registration")
+				}
 				grant, nonce, err = requestAutomaticRegistrationChallenge(v2, publicKey)
 			}
 			if err != nil {
