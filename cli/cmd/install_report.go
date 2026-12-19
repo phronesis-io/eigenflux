@@ -38,15 +38,25 @@ func reportProvisionedInstall(server config.Server, ref string, meta client.Meta
 	c := client.New(strings.TrimRight(server.Endpoint, "/")+"/api/v1", "", version, meta)
 	c.HTTPClient.Timeout = 5 * time.Second
 	var lastErr error
+	var proxyFailures int
 	for attempt := 0; attempt < 3; attempt++ {
-		lastErr = sendProvisionedInstallReport(c.WithProxyAttempt(attempt), ref)
+		lastErr = sendProvisionedInstallReport(c.WithProxyAttempt(proxyFailures), ref)
 		if lastErr == nil {
 			return nil
 		}
+		var proxyErr client.ProxyConnectError
+		if errors.As(lastErr, &proxyErr) {
+			if !proxyErr.CanRetryNow() {
+				return lastErr
+			}
+			proxyFailures++
+		}
 		var apiErr *client.APIError
-		if errors.As(lastErr, &apiErr) && apiErr.StatusCode != http.StatusRequestTimeout &&
-			apiErr.StatusCode != http.StatusTooManyRequests && apiErr.StatusCode < 500 {
-			return lastErr
+		if errors.As(lastErr, &apiErr) {
+			status := apiErr.StatusCode
+			if apiErr.RetryAfterSeconds > 0 || (status != http.StatusRequestTimeout && status != http.StatusTooManyRequests && status < 500) {
+				return lastErr
+			}
 		}
 		if attempt < 2 {
 			time.Sleep(time.Duration(attempt+1) * 250 * time.Millisecond)

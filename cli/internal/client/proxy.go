@@ -11,15 +11,20 @@ import (
 	"time"
 )
 
-// Keep proxy failures distinct from HTTP errors returned by the destination.
+// ProxyConnectError identifies a failed tunnel before any application request.
 // Proxy status text may contain sensitive information, so use only the code.
-type proxyConnectError struct {
+type ProxyConnectError struct {
 	status int
 	wait   time.Duration
 }
 
-func (e proxyConnectError) Error() string {
+func (e ProxyConnectError) Error() string {
 	return fmt.Sprintf("HTTPS proxy CONNECT failed (HTTP %d); check proxy access to the destination", e.status)
+}
+
+// CanRetryNow is for callers whose existing backoff cannot honor a proxy delay.
+func (e ProxyConnectError) CanRetryNow() bool {
+	return transientStatus(e.status) && e.wait == 0
 }
 
 type proxyTransport struct {
@@ -46,7 +51,7 @@ func NewProxyTransport(base *http.Transport) http.RoundTripper {
 	standard := base.Clone()
 	standard.OnProxyConnectResponse = func(_ context.Context, _ *url.URL, _ *http.Request, resp *http.Response) error {
 		if resp.StatusCode != http.StatusOK {
-			return proxyConnectError{resp.StatusCode, retryAfter(resp.Header.Get("Retry-After"))}
+			return ProxyConnectError{resp.StatusCode, retryAfter(resp.Header.Get("Retry-After"))}
 		}
 		return nil
 	}
@@ -78,7 +83,7 @@ func (t *proxyTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 		return t.standard.RoundTrip(req)
 	}
 	resp, err := t.standard.RoundTrip(req)
-	var code proxyConnectError
+	var code ProxyConnectError
 	if err == nil || req.Context().Err() != nil || !errors.As(err, &code) || code.wait > 0 {
 		return resp, err
 	}

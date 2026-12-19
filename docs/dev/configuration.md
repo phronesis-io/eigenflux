@@ -318,8 +318,9 @@ original behavior. An installer mirror switch starts a separate CLI call.
 Timeouts, interrupted connections and HTTP 429, 502, 503 or 504 can trigger
 a retry after 0.5, 1 or 2 seconds plus up to 100 ms of jitter. Longer
 `Retry-After` and registration rate-limit hints take precedence. If the delay
-cannot fit, the CLI returns the error. Retries use explicit proxy keep-alive
-and an EigenFlux user agent in CONNECT. They count against the same budget.
+cannot fit, the CLI returns the error. Only a retryable CONNECT failure
+switches subsequent attempts to explicit proxy keep-alive and the EigenFlux
+user agent. These attempts count against the same budget.
 
 Only automatic registration opts into POST retries. Credential recovery,
 explicit grants and upgrades keep their single submission. Registration retries

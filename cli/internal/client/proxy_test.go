@@ -215,6 +215,30 @@ func TestProxyAndOriginShareRegistrationAttempts(t *testing.T) {
 	}
 }
 
+func TestOriginFailureKeepsAcceptedProxyHandshake(t *testing.T) {
+	var hits atomic.Int32
+	origin := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Connection", "close")
+		if hits.Add(1) == 1 {
+			w.WriteHeader(http.StatusServiceUnavailable)
+		}
+	}))
+	defer origin.Close()
+	c := proxyClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.UserAgent() == "EigenFlux-CLI" {
+			w.WriteHeader(http.StatusForbidden)
+			return
+		}
+		tunnel(t, w, origin.Listener.Addr().String())
+	}), origin)
+	req, _ := http.NewRequest(http.MethodGet, "https://example.com/skills/latest/manifest.json", nil)
+	var b RetryBudget
+	resp, _, err := b.Get(c, req, 1024)
+	if err != nil || resp.StatusCode != http.StatusOK || hits.Load() != 2 {
+		t.Fatalf("origin hits=%d error=%v", hits.Load(), err)
+	}
+}
+
 func TestCallerOwnedProxyAttempts(t *testing.T) {
 	var calls atomic.Int32
 	c := New("https://example.com/api/v1", "", "1", Meta{})

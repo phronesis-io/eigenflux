@@ -23,9 +23,10 @@ const (
 // RetryBudget is owned by one operation, including legacy download paths.
 // It is not shared between commands, goroutines, or distinct files.
 type RetryBudget struct {
-	OnRetry  func(int)
-	attempts int
-	deadline time.Time
+	OnRetry       func(int)
+	attempts      int
+	proxyFailures int // Origin responses must not change an accepted proxy handshake.
+	deadline      time.Time
 }
 
 func (b *RetryBudget) Exhausted() bool {
@@ -129,7 +130,7 @@ func (b *RetryBudget) read(hc *http.Client, req *http.Request, limit int64) (*ht
 		if b.attempts > 0 && b.OnRetry != nil {
 			b.OnRetry(b.attempts)
 		}
-		attemptCtx := context.WithValue(ctx, managedAttempt{}, b.attempts)
+		attemptCtx := context.WithValue(ctx, managedAttempt{}, b.proxyFailures)
 		next := req.Clone(attemptCtx)
 		if b.attempts > 0 && req.Body != nil {
 			body, err := req.GetBody()
@@ -147,6 +148,10 @@ func (b *RetryBudget) read(hc *http.Client, req *http.Request, limit int64) (*ht
 		if !ok {
 			return resp, data, err
 		}
+		var proxyErr ProxyConnectError
+		if errors.As(err, &proxyErr) {
+			b.proxyFailures++
+		}
 		delay := max(minimum, 500*time.Millisecond<<(b.attempts-1)) + rand.N(100*time.Millisecond)
 		if delay >= time.Until(deadline) {
 			return resp, data, err
@@ -160,7 +165,7 @@ func (b *RetryBudget) read(hc *http.Client, req *http.Request, limit int64) (*ht
 }
 
 func retryDelay(resp *http.Response, data []byte, err error) (time.Duration, bool) {
-	var proxyErr proxyConnectError
+	var proxyErr ProxyConnectError
 	if errors.As(err, &proxyErr) {
 		return proxyErr.wait, transientStatus(proxyErr.status)
 	}
