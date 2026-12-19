@@ -2,9 +2,12 @@ package client
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"io"
 	"net/http"
+	"net/http/httptrace"
+	"net/url"
 	"slices"
 	"strings"
 	"syscall"
@@ -224,4 +227,116 @@ func TestDownloadTimeoutCoversHeadersWithoutTruncatingTransfer(t *testing.T) {
 			t.Fatalf("data=%q attempts=%d wait=%v err=%v", data, attempts, elapsed, err)
 		}
 	})
+}
+
+func TestRegistrationTLSFallbackSharesBudget(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		c := New("https://www.eigenflux.ai/api/v2", "", "1", Meta{})
+		c.RetryRegistration = true
+		var hosts []string
+		var body string
+		c.HTTPClient.Transport = retryTransport(func(r *http.Request) (*http.Response, error) {
+			raw, err := io.ReadAll(r.Body)
+			r.Body.Close()
+			if err != nil || r.URL.Scheme != "https" || r.Host != r.URL.Host || r.URL.Path != "/api/v2"+provisionPath {
+				t.Errorf("bad request %v, Host=%s", r.URL, r.Host)
+			}
+			hosts = append(hosts, r.Host)
+			if len(hosts) == 1 {
+				body = string(raw)
+				return nil, io.ErrUnexpectedEOF // the server may have committed
+			}
+			if body == "" || string(raw) != body {
+				t.Error("signed bytes changed")
+			}
+			if len(hosts) == 2 {
+				if tr := httptrace.ContextClientTrace(r.Context()); tr != nil && tr.TLSHandshakeStart != nil {
+					tr.TLSHandshakeStart()
+				}
+				<-r.Context().Done()
+				return nil, r.Context().Err()
+			}
+			return retryResponse(503, ""), nil
+		})
+		_, err := c.Post(provisionPath, testPayload)
+		if err == nil || !slices.Equal(hosts, []string{"www.eigenflux.ai", "www.eigenflux.ai", "www.eigenflux.net", "www.eigenflux.net"}) {
+			t.Fatalf("hosts=%v err=%v", hosts, err)
+		}
+	})
+}
+
+func TestRegistrationTLSFallbackScope(t *testing.T) {
+	for _, tc := range []struct {
+		name, base, want string
+	}{
+		{"handshake", "https://www.eigenflux.ai", "www.eigenflux.net"},
+		{"connect", "https://www.eigenflux.ai", "www.eigenflux.ai"},
+		{"response", "https://www.eigenflux.ai", "www.eigenflux.ai"},
+		{"custom", "https://example.com", "example.com"},
+		{"authenticated", "https://www.eigenflux.ai", "www.eigenflux.ai"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				c := New(tc.base+"/api/v2", "", "1", Meta{})
+				if tc.name == "authenticated" {
+					c.Token = "test"
+				}
+				c.RetryRegistration = true
+				calls := 0
+				c.HTTPClient.Transport = retryTransport(func(r *http.Request) (*http.Response, error) {
+					r.Body.Close()
+					calls++
+					if calls == 1 {
+						if tr := httptrace.ContextClientTrace(r.Context()); tr != nil && tr.TLSHandshakeStart != nil && tc.name != "connect" {
+							tr.TLSHandshakeStart()
+							if tc.name == "response" {
+								tr.TLSHandshakeDone(tls.ConnectionState{}, nil)
+								tr.GotConn(httptrace.GotConnInfo{})
+							}
+						}
+						return nil, context.DeadlineExceeded
+					}
+					if r.URL.Host != tc.want || r.Host != tc.want {
+						t.Errorf("attempt %d: host=%s want=%s", calls, r.URL.Host, tc.want)
+					}
+					return retryResponse(200, `{"code":0}`), nil
+				})
+				for _, path := range []string{registrationPath, provisionPath} {
+					if _, err := c.Post(path, testPayload); err != nil {
+						t.Fatal(err)
+					}
+				}
+				if calls != 3 {
+					t.Fatalf("got %d requests", calls)
+				}
+			})
+		})
+	}
+}
+
+func TestRegistrationTLSProxyBoundary(t *testing.T) {
+	req, _ := http.NewRequest("POST", "https://www.eigenflux.ai/api/v2"+registrationPath, nil)
+	proxy := &url.URL{Scheme: "https", Host: "proxy.invalid"}
+	rt := NewProxyTransport(&http.Transport{Proxy: http.ProxyURL(proxy)})
+	traced, inTLS := traceRegistrationTLS(rt, req)
+	tr := httptrace.ContextClientTrace(traced.Context())
+	tr.TLSHandshakeStart()
+	if inTLS() {
+		t.Fatal("counted proxy TLS as destination TLS")
+	}
+	tr.TLSHandshakeDone(tls.ConnectionState{}, nil)
+	tr.TLSHandshakeStart()
+	if !inTLS() {
+		t.Fatal("missed destination TLS after CONNECT")
+	}
+
+	rt = &http.Transport{Proxy: func(r *http.Request) (*url.URL, error) {
+		if r.URL.Host == "www.eigenflux.net" {
+			return nil, nil // NO_PROXY
+		}
+		return proxy, nil
+	}}
+	if _, check := traceRegistrationTLS(rt, req); check != nil {
+		t.Fatal("allowed fallback to bypass proxy")
+	}
 }

@@ -326,6 +326,12 @@ Only automatic registration opts into POST retries. Credential recovery,
 explicit grants and upgrades keep their single submission. Registration retries
 reuse the exact serialized request and idempotency key within one command.
 They never restart provisioning or replay a delivered console handoff.
+If the destination TLS handshake with `www.eigenflux.ai` times out, the next
+registration retry uses `https://www.eigenflux.net` within the same budget,
+unless that would bypass the proxy. The successful route applies only to
+this registration, its installation receipt, referral report and handoff.
+The saved server stays unchanged.
+
 Other default EigenFlux API requests allow one compatibility handshake
 after CONNECT 502, 503 or 504 before application data is sent, provided the
 body can be recreated and the proxy requires no delay. Installation reports
