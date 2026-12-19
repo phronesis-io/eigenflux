@@ -47,7 +47,10 @@ type Client struct {
 	Meta       Meta
 	HTTPClient *http.Client
 	OnSuccess  func()
-	OnRetry    func(int)
+	// Provisioning is shared with credential recovery. Only a new registration
+	// may opt into replaying its two idempotent POSTs.
+	RetryRegistration bool
+	OnRetry           func(int)
 	// OnUnauthorized can rotate Agent V2 credentials once and return the new
 	// access token. It is intentionally unset for legacy/email clients.
 	OnUnauthorized func() (string, error)
@@ -121,7 +124,7 @@ func (c *Client) doWithHeaders(method, path string, body interface{}, headers ma
 		}
 		var resp *http.Response
 		var respBody []byte
-		if c.OnUnauthorized == nil && canReplayRegistration(method, path, bodyBytes) {
+		if c.RetryRegistration && c.OnUnauthorized == nil && canReplayRegistration(method, path, bodyBytes) {
 			// A redirect must never forward a signed payload to a new destination.
 			hc := *c.HTTPClient
 			hc.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }

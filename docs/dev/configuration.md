@@ -319,9 +319,11 @@ a retry after 0.5, 1 or 2 seconds plus up to 100 ms of jitter. Longer
 cannot fit, the CLI returns the error. Retries use explicit proxy keep-alive
 and an EigenFlux user agent in CONNECT. They count against the same budget.
 
-Registration retries reuse the exact serialized request and idempotency key
-within one command. They never restart provisioning or replay a delivered
-console handoff. Other operations retain a single compatibility retry only
+Only new registrations opt into POST retries. Existing Agent credential
+recovery and upgrades keep their single submission. Registration retries
+reuse the exact serialized request and idempotency key within one command.
+They never restart provisioning or replay a delivered console handoff.
+Other operations retain a single compatibility retry only
 for proxy CONNECT 502, 503 or 504 before sending application data, when the
 body can be recreated and the proxy does not require a delay.
 

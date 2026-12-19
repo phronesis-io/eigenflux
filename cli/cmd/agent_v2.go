@@ -435,7 +435,6 @@ rerun the command with the same Agent Home and server.`,
 			return err
 		}
 		v2 := client.New(strings.TrimRight(server.Endpoint, "/")+"/api/v2", "", version, meta).WithContext(cmd.Context())
-		v2.OnRetry = retryProgress(cmd, "Agent registration")
 		v2.Meta.InstallReceipt = true
 		expectedAgentID := ""
 		preserveExistingIdentity := false
@@ -487,6 +486,10 @@ rerun the command with the same Agent Home and server.`,
 		ref = ""
 		if installRef != nil {
 			ref = installRef.Ref
+		}
+		if !preserveExistingIdentity && !recoverAccount && !requireExistingAgent {
+			v2.RetryRegistration = true
+			v2.OnRetry = retryProgress(cmd, "Agent registration")
 		}
 		if grant == "" {
 			if hasV2 {

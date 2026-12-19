@@ -32,6 +32,7 @@ func TestRegistrationReplaysIdenticalBytes(t *testing.T) {
 		t.Run(path, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				c := New("https://example.com/api/v2", "", "1", Meta{})
+				c.RetryRegistration = true
 				var times []time.Time
 				var retries []int
 				c.OnRetry = func(n int) { retries = append(retries, n) }
@@ -91,6 +92,8 @@ func TestRegistrationStopsAtPolicyBoundary(t *testing.T) {
 		{"handoff", "/console/handoffs", 502, "", "", 1},
 		{"other write", "/items", 503, "", "", 1},
 		{"missing key", provisionPath, 503, "", "", 1},
+		{"implicit recovery", provisionPath, 503, "", "", 1},
+		{"bound identity", provisionPath, 503, "", "", 1},
 		{"redirect", provisionPath, 307, "", "", 1},
 		{"rate limit", registrationPath, 429, "", `{"error":{"details":{"retry_after_ms":31000}}}`, 1},
 		{"seconds", registrationPath, 429, "60", "", 1},
@@ -101,6 +104,7 @@ func TestRegistrationStopsAtPolicyBoundary(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				tries := 0
 				c := New("https://example.com/api/v2", "", "1", Meta{})
+				c.RetryRegistration = true
 				c.HTTPClient.Transport = retryTransport(func(r *http.Request) (*http.Response, error) {
 					tries++
 					r.Body.Close()
@@ -110,8 +114,13 @@ func TestRegistrationStopsAtPolicyBoundary(t *testing.T) {
 					return resp, nil
 				})
 				p := testPayload
-				if tc.name == "missing key" {
+				switch tc.name {
+				case "missing key":
 					p = map[string]string{}
+				case "implicit recovery":
+					c.RetryRegistration = false
+				case "bound identity":
+					p = map[string]string{"idempotency_key": "provision-existing-1234", "expected_agent_id": "42"}
 				}
 				_, err := c.Post(tc.path, p)
 				if err == nil || tries != tc.attempts {
@@ -134,6 +143,7 @@ func TestRegistrationRateLimitAndCancellation(t *testing.T) {
 				ctx, cancel := context.WithCancel(context.Background())
 				defer cancel()
 				c := New("https://example.com/api/v2", "", "1", Meta{}).WithContext(ctx)
+				c.RetryRegistration = true
 				c.HTTPClient.Transport = retryTransport(func(r *http.Request) (*http.Response, error) {
 					tries++
 					r.Body.Close()

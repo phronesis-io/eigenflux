@@ -47,9 +47,10 @@ func canReplayRegistration(method, path string, body []byte) bool {
 		return false
 	}
 	var payload struct {
-		Key string `json:"idempotency_key"`
+		Key             string `json:"idempotency_key"`
+		ExpectedAgentID string `json:"expected_agent_id"`
 	}
-	return json.Unmarshal(body, &payload) == nil && len(payload.Key) >= 16 && len(payload.Key) <= 128
+	return json.Unmarshal(body, &payload) == nil && payload.ExpectedAgentID == "" && len(payload.Key) >= 16 && len(payload.Key) <= 128
 }
 
 func readOnce(hc *http.Client, req *http.Request, limit int64) (*http.Response, []byte, error) {

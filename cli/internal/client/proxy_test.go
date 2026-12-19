@@ -191,6 +191,7 @@ func TestProxyAndOriginShareRegistrationAttempts(t *testing.T) {
 	}))
 	t.Cleanup(origin.Close)
 	c := New("https://example.com/api/v2", "", "1", Meta{})
+	c.RetryRegistration = true
 	c.HTTPClient = proxyClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		n := connects.Add(1)
 		if n == 1 {
