@@ -507,11 +507,11 @@ rerun the command with the same Agent Home and server.`,
 				expectedAgentID = challengeAgentID
 			} else {
 				if automatic {
+					route.Configure(v2)
 					v2.RetryRegistration = true
 					v2.OnRetry = retryProgress(cmd, "Agent registration")
 				}
 				grant, nonce, err = requestAutomaticRegistrationChallenge(v2, publicKey)
-				route.ObserveError(err)
 			}
 			if err != nil {
 				return err
@@ -529,7 +529,6 @@ rerun the command with the same Agent Home and server.`,
 		}
 		provisioned, err := requestV2Provision(v2, request, privateKey)
 		if err != nil {
-			route.ObserveError(err)
 			return err
 		}
 		if expectedAgentID != "" && provisioned.AgentID != expectedAgentID {
@@ -541,7 +540,7 @@ rerun the command with the same Agent Home and server.`,
 		// Keep follow-up requests on the successful route without changing the saved server.
 		registered := *server
 		registered.Endpoint = strings.TrimSuffix(v2.BaseURL, "/api/v2")
-		route.FollowRegistration(registered.Endpoint)
+		route.Endpoint = registered.Endpoint
 		if err := auth.SaveV2Credentials(server.Name, &auth.V2Credentials{
 			AccessToken: provisioned.AccessToken, RefreshToken: provisioned.RefreshToken,
 			AgentID: provisioned.AgentID, PrincipalID: provisioned.PrincipalID,

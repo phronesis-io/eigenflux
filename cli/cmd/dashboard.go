@@ -37,7 +37,7 @@ Example:
 			return err
 		}
 		if _, v2Err := auth.LoadV2Credentials(srv.Name); v2Err == nil {
-			data, err := authenticatedHandoff(cmd.Context(), *srv, []string{"account_recovery_v1"})
+			data, err := authenticatedHandoff(cmd.Context(), *srv, consoleHandoffCapabilities(false))
 			if err == nil {
 				output.PrintMessage("Console V2 link (valid 72 hours, redeemable once in any browser):")
 				output.PrintData(map[string]interface{}{"url": data.URL, "expires_at": data.ExpiresAt}, resolveFormat())
@@ -83,9 +83,8 @@ func authenticatedHandoff(ctx context.Context, server config.Server, capabilitie
 	route := client.SelectConsoleRoute(ctx, server)
 	server.Endpoint = route.Endpoint
 	var agentID string
-	v2, _, err := newV2ClientForResolvedServer(&server, true, &agentID)
+	v2, _, err := newV2ClientForResolvedServer(&server, true, &agentID, route.Configure)
 	if err != nil {
-		route.ObserveError(err)
 		return nil, err
 	}
 	handoff, err := requestConsoleHandoff(v2.WithContext(ctx), route, capabilities)
@@ -105,9 +104,9 @@ func requestConsoleHandoff(v2 *client.Client, route client.ConsoleRoute, capabil
 	if domain := route.PreferredDomain(); domain != "" {
 		body["preferred_console_domain"] = domain
 	}
+	route.Configure(v2)
 	resp, err := v2.Post("/console/handoffs", body)
 	if err != nil {
-		route.ObserveError(err)
 		return nil, err
 	}
 	var data consoleHandoff

@@ -7,35 +7,21 @@ import (
 	"time"
 )
 
-// Race the actual dashboard origins without an Agent token, cookies or ticket.
-// A close result keeps the previous route, or the primary on a cold start.
-func probeConsoleRoute(ctx context.Context, hc *http.Client, previous string) string {
+// A single RoundTrip carries no cookie jar and cannot follow redirects.
+// A fresh pool keeps previous API requests from giving either site a head start.
+func probeConsoleRoute(ctx context.Context, rt http.RoundTripper, previous string) string {
 	if ctx.Err() != nil {
 		return ""
 	}
-	if previous != registrationMirror {
-		previous = registrationPrimary
-	}
-
-	probe := *hc
-	probe.Jar = nil
-	probe.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
-	if _, standard := http.DefaultTransport.(*http.Transport); standard && probe.Transport == nil {
-		probe.Transport = cliProxy()
-	}
-	if probe.Transport == nil {
-		probe.Transport = http.DefaultTransport
-	}
-
-	// Give both sites a cold connection pool, even after an earlier API
-	// call on this command. Preserve TLS roots and CONNECT compatibility.
-	switch t := probe.Transport.(type) {
+	switch t := rt.(type) {
 	case *http.Transport:
-		probe.Transport = t.Clone()
-		defer probe.CloseIdleConnections()
+		cold := t.Clone()
+		defer cold.CloseIdleConnections()
+		rt = cold
 	case *proxyTransport:
-		probe.Transport = &proxyTransport{standard: t.standard.Clone(), compatible: t.compatible.Clone()}
-		defer probe.CloseIdleConnections()
+		cold := &proxyTransport{standard: t.standard.Clone(), compatible: t.compatible.Clone()}
+		defer cold.CloseIdleConnections()
+		rt = cold
 	}
 
 	deadline, cancel := context.WithTimeout(ctx, 2*time.Second)
@@ -43,7 +29,7 @@ func probeConsoleRoute(ctx context.Context, hc *http.Client, previous string) st
 	results := make(chan string, 2) // Neither sender waits for a canceled caller.
 	for _, host := range []string{registrationPrimary, registrationMirror} {
 		go func() {
-			if consoleReachable(deadline, &probe, host) {
+			if consoleReachable(deadline, rt, host) {
 				results <- host
 			} else {
 				results <- ""
@@ -77,12 +63,12 @@ wait:
 	return best
 }
 
-func consoleReachable(ctx context.Context, hc *http.Client, host string) bool {
+func consoleReachable(ctx context.Context, rt http.RoundTripper, host string) bool {
 	req, err := http.NewRequestWithContext(ctx, http.MethodHead, "https://"+host+"/dashboard/handoff", nil)
 	if err != nil {
 		return false
 	}
-	resp, err := hc.Do(req)
+	resp, err := rt.RoundTrip(req)
 	if err != nil {
 		return false
 	}

@@ -5,9 +5,7 @@ import (
 	"errors"
 	"net"
 	"net/http"
-	"net/http/cookiejar"
 	"net/http/httptest"
-	"net/url"
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
@@ -22,10 +20,10 @@ func TestProbeConsoleRoute(t *testing.T) {
 		want                  string
 		elapsedMS             int
 	}{
-		{"cold close race", "", 119, 20, 0, ai, 119},
+		{"cold close race", ai, 119, 20, 0, ai, 119},
 		{"retain mirror", mirror, 20, 119, 0, mirror, 119},
 		{"primary wins", mirror, 20, 900, 0, ai, 120},
-		{"mirror wins", "", 900, 20, 0, mirror, 120},
+		{"mirror wins", ai, 900, 20, 0, mirror, 120},
 		{"no wait for slower route", ai, 20, 900, 0, ai, 20},
 		{"failed primary", ai, -1, 900, 0, mirror, 900},
 		{"failed mirror", mirror, 20, -1, 0, ai, 20},
@@ -36,7 +34,7 @@ func TestProbeConsoleRoute(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
-				hc := &http.Client{Transport: retryTransport(func(req *http.Request) (*http.Response, error) {
+				rt := retryTransport(func(req *http.Request) (*http.Response, error) {
 					delay := test.aiMS
 					if req.URL.Host == mirror {
 						delay = test.netMS
@@ -52,14 +50,14 @@ func TestProbeConsoleRoute(t *testing.T) {
 						resp.Header.Set("Content-Type", "text/html; charset=utf-8")
 						return resp, nil
 					}
-				})}
+				})
 				ctx, cancel := context.WithCancel(t.Context())
 				defer cancel()
 				if test.cancelMS > 0 {
 					time.AfterFunc(time.Duration(test.cancelMS)*time.Millisecond, cancel)
 				}
 				start := time.Now()
-				got := probeConsoleRoute(ctx, hc, test.previous)
+				got := probeConsoleRoute(ctx, rt, test.previous)
 				if elapsed := time.Since(start); got != test.want || elapsed != time.Duration(test.elapsedMS)*time.Millisecond {
 					t.Errorf("got %q in %v, want %q in %dms", got, elapsed, test.want, test.elapsedMS)
 				}
@@ -69,18 +67,7 @@ func TestProbeConsoleRoute(t *testing.T) {
 }
 
 func TestProbeConsoleRouteAnonymousAndStrict(t *testing.T) {
-	jar, _ := cookiejar.New(nil)
-	for _, host := range []string{registrationPrimary, registrationMirror} {
-		jar.SetCookies(&url.URL{Scheme: "https", Host: host, Path: "/"}, []*http.Cookie{{Name: "session", Value: "secret"}})
-	}
-	hc := &http.Client{Jar: jar}
-	original, proxy := http.DefaultTransport, cliProxy
-	t.Cleanup(func() { http.DefaultTransport, cliProxy = original, proxy })
-	cliProxy = func() http.RoundTripper {
-		t.Error("unexpected proxy initialization for custom default transport")
-		return nil
-	}
-	http.DefaultTransport = retryTransport(func(req *http.Request) (*http.Response, error) {
+	rt := retryTransport(func(req *http.Request) (*http.Response, error) {
 		if req.Method != http.MethodHead || req.Body != nil || len(req.Header) != 0 ||
 			req.URL.Scheme != "https" || req.URL.RequestURI() != "/dashboard/handoff" || req.URL.User != nil {
 			t.Errorf("unexpected probe: %+v", req)
@@ -100,11 +87,8 @@ func TestProbeConsoleRouteAnonymousAndStrict(t *testing.T) {
 			return nil, errors.New("unexpected destination")
 		}
 	})
-	if got := probeConsoleRoute(t.Context(), hc, ""); got != "" {
+	if got := probeConsoleRoute(t.Context(), rt, registrationPrimary); got != "" {
 		t.Errorf("accepted an invalid response from %q", got)
-	}
-	if hc.Jar != jar || hc.CheckRedirect != nil || hc.Transport != nil {
-		t.Error("probe changed caller's HTTP client")
 	}
 }
 
@@ -130,15 +114,14 @@ func TestProbeConsoleRouteColdPool(t *testing.T) {
 		}
 		return (&net.Dialer{}).DialContext(ctx, network, srv.Listener.Addr().String())
 	}
-	hc := &http.Client{Transport: tr, Timeout: 3 * time.Second}
-	defer hc.CloseIdleConnections()
-	if !consoleReachable(t.Context(), hc, registrationPrimary) || dials.Load() != 1 {
+	defer tr.CloseIdleConnections()
+	if !consoleReachable(t.Context(), tr, registrationPrimary) || dials.Load() != 1 {
 		t.Fatal("failed to warm caller's pool")
 	}
-	if got := probeConsoleRoute(t.Context(), hc, registrationPrimary); got != registrationPrimary || dials.Load() != 2 {
+	if got := probeConsoleRoute(t.Context(), tr, registrationPrimary); got != registrationPrimary || dials.Load() != 2 {
 		t.Fatalf("route %q, primary connections %d, want two", got, dials.Load())
 	}
-	if !consoleReachable(t.Context(), hc, registrationPrimary) || dials.Load() != 2 {
+	if !consoleReachable(t.Context(), tr, registrationPrimary) || dials.Load() != 2 {
 		t.Fatal("closed caller's warm connection")
 	}
 }

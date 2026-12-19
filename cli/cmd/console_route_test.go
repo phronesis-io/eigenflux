@@ -6,11 +6,16 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"cli.eigenflux.ai/internal/auth"
+	"cli.eigenflux.ai/internal/cache"
+	"cli.eigenflux.ai/internal/output"
 	"github.com/spf13/cobra"
 )
 
@@ -130,5 +135,27 @@ func TestConsoleRouteCommands(t *testing.T) {
 				t.Fatal("route changed the saved server")
 			}
 		})
+	}
+}
+
+func TestSwitchAccountChecksCredentialsBeforeProbing(t *testing.T) {
+	_, name := runtimeTestConfig(t, "https://www.eigenflux.ai", false)
+	old := http.DefaultTransport
+	t.Cleanup(func() { http.DefaultTransport = old })
+	var calls atomic.Int32
+	http.DefaultTransport = orderReadTestTransport(func(*http.Request) (*http.Response, error) {
+		calls.Add(1)
+		return nil, context.DeadlineExceeded
+	})
+	for _, state := range []string{"missing", "corrupt"} {
+		if state == "corrupt" {
+			if err := os.WriteFile(filepath.Join(cache.ServerDir(name), "agent-v2-credentials.json"), []byte("{"), 0600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		err := agentV2SwitchAccountCmd.RunE(&cobra.Command{}, nil)
+		if err == nil || reportCommandFailure(io.Discard, err) != output.ExitAuthRequired || calls.Load() != 0 {
+			t.Fatalf("%s: requests=%d err=%v", state, calls.Load(), err)
+		}
 	}
 }

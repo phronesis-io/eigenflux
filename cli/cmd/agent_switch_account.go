@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"cli.eigenflux.ai/internal/auth"
 	"cli.eigenflux.ai/internal/output"
 	"github.com/spf13/cobra"
 )
@@ -17,6 +18,9 @@ remains active until a new target account has completed onboarding.`,
 		server, err := loadServer(serverFlag)
 		if err != nil {
 			return err
+		}
+		if _, err := auth.LoadV2Credentials(server.Name); err != nil {
+			return unavailableV2Identity(err)
 		}
 		handoff, err := authenticatedHandoff(cmd.Context(), *server, cliAccountSwitchCapabilities())
 		if err != nil {

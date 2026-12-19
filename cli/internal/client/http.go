@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -55,6 +56,7 @@ type Client struct {
 	// access token. It is intentionally unset for legacy/email clients.
 	OnUnauthorized func() (string, error)
 	ctx            context.Context
+	route          *ConsoleRoute
 }
 
 const maxResponseBytes = 16 << 20
@@ -78,13 +80,8 @@ func (c *Client) WithContext(ctx context.Context) *Client {
 	return &bound
 }
 
-func identityPost(path string) bool {
-	switch path {
-	case "/console/handoffs", "/agent-sessions/refresh-challenges", "/agent-sessions/refresh",
-		"/agent-identities/registration-challenges", "/agent-identities/recovery-challenges", "/agent-identities/provision":
-		return true
-	}
-	return false
+func (c *Client) officialV2() bool {
+	return c.BaseURL == "https://"+registrationPrimary+"/api/v2" || c.BaseURL == "https://"+registrationMirror+"/api/v2"
 }
 
 func (c *Client) do(method, path string, body interface{}) (*APIResponse, error) {
@@ -133,32 +130,36 @@ func (c *Client) doWithHeaders(method, path string, body interface{}, headers ma
 		}
 		var resp *http.Response
 		var respBody []byte
-		official := c.BaseURL == "https://"+registrationPrimary+"/api/v2" || c.BaseURL == "https://"+registrationMirror+"/api/v2"
 		registration := c.RetryRegistration && c.OnUnauthorized == nil && canReplayRegistration(method, path, bodyBytes)
 		hc := c.HTTPClient
 		// Never redirect a signed registration or forward the selected site's
 		// handoff and credential payloads to another destination.
-		blockRedirect := registration || (official && method == http.MethodPost && identityPost(path))
+		blockRedirect := registration || c.route != nil
 		if blockRedirect {
 			local := *hc
 			local.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 			hc = &local
 		}
+		switched := false
 		if registration {
 			budget := RetryBudget{OnRetry: c.OnRetry}
-			if official && req.Header.Get("Authorization") == "" {
+			if c.officialV2() && req.Header.Get("Authorization") == "" {
 				budget.registrationHost = req.URL.Host
 			}
 			resp, respBody, err = budget.read(hc, req, maxResponseBytes)
-			if err == nil && resp.StatusCode/100 == 2 && budget.registrationHost != "" {
-				// This client belongs to one registration, including its signed submission.
+			switched = budget.registrationHost != "" && budget.registrationHost != req.URL.Host
+			if switched && err == nil && resp.StatusCode/100 == 2 {
 				c.BaseURL = "https://" + budget.registrationHost + "/api/v2"
 			}
 		} else {
 			resp, respBody, err = readOnce(hc, req, maxResponseBytes, false)
 		}
 		if err == nil && blockRedirect && resp.StatusCode/100 == 3 {
-			return nil, fmt.Errorf("unexpected identity redirect (HTTP %d)", resp.StatusCode)
+			err = fmt.Errorf("unexpected identity redirect (HTTP %d)", resp.StatusCode)
+		}
+		// The original site failed TLS even if the alternate returned a 4xx.
+		if c.route != nil && (switched || (err != nil && !errors.Is(err, context.Canceled)) || (resp != nil && resp.StatusCode >= 500)) {
+			clearRouteCache(c.route.cacheDir)
 		}
 		if err != nil {
 			return nil, err
@@ -185,6 +186,9 @@ func (c *Client) doWithHeaders(method, path string, body interface{}, headers ma
 		}
 		var apiResp APIResponse
 		if err := json.Unmarshal(respBody, &apiResp); err != nil {
+			if c.route != nil {
+				clearRouteCache(c.route.cacheDir)
+			}
 			return nil, fmt.Errorf("parse response: %w", err)
 		}
 		apiResp.HTTPStatus = resp.StatusCode

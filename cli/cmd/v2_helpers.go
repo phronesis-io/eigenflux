@@ -40,15 +40,15 @@ func newV2ClientForServer(serverName string, requireAuth bool) (*client.Client, 
 	if err != nil {
 		return nil, nil, err
 	}
-	return newV2ClientForResolvedServer(server, requireAuth, nil)
+	return newV2ClientForResolvedServer(server, requireAuth, nil, nil)
 }
 
 // A handoff may need the identity that accompanied the final access token,
 // including after a 401 refresh. Keep other clients free of this extra state.
-func newV2ClientForResolvedServer(server *config.Server, requireAuth bool, agentID *string) (*client.Client, *config.Server, error) {
+func newV2ClientForResolvedServer(server *config.Server, requireAuth bool, agentID *string, configure func(*client.Client)) (*client.Client, *config.Server, error) {
 	token := ""
 	if requireAuth {
-		credentials, err := ensureV2Credentials(server.Name, server.Endpoint)
+		credentials, err := refreshV2CredentialsForToken(server.Name, server.Endpoint, false, "", configure)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -61,7 +61,7 @@ func newV2ClientForResolvedServer(server *config.Server, requireAuth bool, agent
 	if requireAuth {
 		result.OnSuccess = sync.OnceFunc(func() { clearFeedAuthBlock(server.Name) })
 		result.OnUnauthorized = func() (string, error) {
-			refreshed, refreshErr := refreshV2CredentialsAfterUnauthorized(server.Name, server.Endpoint, result.Token)
+			refreshed, refreshErr := refreshV2CredentialsForToken(server.Name, server.Endpoint, true, result.Token, configure)
 			if refreshErr != nil {
 				return "", refreshErr
 			}
@@ -79,14 +79,14 @@ func ensureV2Credentials(serverName, endpoint string) (*auth.V2Credentials, erro
 }
 
 func refreshV2Credentials(serverName, endpoint string, force bool) (*auth.V2Credentials, error) {
-	return refreshV2CredentialsForToken(serverName, endpoint, force, "")
+	return refreshV2CredentialsForToken(serverName, endpoint, force, "", nil)
 }
 
 func refreshV2CredentialsAfterUnauthorized(serverName, endpoint, rejectedAccessToken string) (*auth.V2Credentials, error) {
-	return refreshV2CredentialsForToken(serverName, endpoint, true, rejectedAccessToken)
+	return refreshV2CredentialsForToken(serverName, endpoint, true, rejectedAccessToken, nil)
 }
 
-func refreshV2CredentialsForToken(serverName, endpoint string, force bool, rejectedAccessToken string) (*auth.V2Credentials, error) {
+func refreshV2CredentialsForToken(serverName, endpoint string, force bool, rejectedAccessToken string, configure func(*client.Client)) (*auth.V2Credentials, error) {
 	// Valid credentials need no cross-process coordination or lock-file access.
 	if !force {
 		credentials, err := auth.LoadV2Credentials(serverName)
@@ -100,14 +100,10 @@ func refreshV2CredentialsForToken(serverName, endpoint string, force bool, rejec
 	var credentials *auth.V2Credentials
 	err := auth.WithV2CredentialsLock(serverName, 35*time.Second, func() error {
 		var refreshErr error
-		credentials, refreshErr = ensureV2CredentialsUnlocked(serverName, endpoint, force, rejectedAccessToken)
+		credentials, refreshErr = ensureV2CredentialsUnlockedWithGuardForToken(serverName, endpoint, force, rejectedAccessToken, nil, configure)
 		return refreshErr
 	})
 	return credentials, wrapV2CredentialError(err)
-}
-
-func ensureV2CredentialsUnlocked(serverName, endpoint string, force bool, rejectedAccessToken string) (*auth.V2Credentials, error) {
-	return ensureV2CredentialsUnlockedWithGuardForToken(serverName, endpoint, force, rejectedAccessToken, nil, nil)
 }
 
 // A pinned background consumer validates identity both under the refresh lock

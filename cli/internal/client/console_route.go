@@ -2,12 +2,11 @@ package client
 
 import (
 	"context"
-	"errors"
 	"net/http"
-	"path/filepath"
 	"strings"
 	"time"
 
+	"cli.eigenflux.ai/internal/cache"
 	"cli.eigenflux.ai/internal/config"
 )
 
@@ -28,17 +27,23 @@ func SelectConsoleRoute(ctx context.Context, server config.Server) ConsoleRoute 
 		return route
 	}
 	req, _ := http.NewRequestWithContext(ctx, http.MethodHead, origin+"/dashboard/handoff", nil)
-	if _, ok := registrationProxy(http.DefaultTransport, req); !ok {
+	rt := http.DefaultTransport
+	if _, standard := rt.(*http.Transport); standard {
+		if proxy := cliProxy(); proxy != nil {
+			rt = proxy
+		}
+	}
+	if _, ok := registrationProxy(rt, req); !ok {
 		return route
 	}
-	dir := filepath.Join(config.HomeDir(), "servers", server.Name)
+	dir := cache.ServerDir(server.Name)
 	key := routeNetworkKey()
 	host, fresh := readRouteCache(dir, key, time.Now())
 	if !fresh {
 		if host == "" {
 			host = req.URL.Host
 		}
-		host = probeConsoleRoute(ctx, &http.Client{}, host)
+		host = probeConsoleRoute(ctx, rt, host)
 		if host == "" {
 			return route
 		}
@@ -50,32 +55,22 @@ func SelectConsoleRoute(ctx context.Context, server config.Server) ConsoleRoute 
 // A missing preference leaves the choice to the server, including for old
 // clients, inconclusive probes and installations with custom origins.
 func (r ConsoleRoute) PreferredDomain() string {
-	if r.cacheDir != "" {
-		switch r.Endpoint {
-		case "https://" + registrationPrimary:
-			return "ai"
-		case "https://" + registrationMirror:
-			return "net"
-		}
+	if r.cacheDir == "" {
+		return ""
+	}
+	switch r.Endpoint {
+	case "https://" + registrationPrimary:
+		return "ai"
+	case "https://" + registrationMirror:
+		return "net"
 	}
 	return ""
 }
 
-// Forget a failed route for the next command. Never replay a handoff to
-// compensate for a lost response, or change routes on an auth rejection.
-func (r ConsoleRoute) ObserveError(err error) {
-	var api *APIError
-	if err == nil || errors.Is(err, context.Canceled) || (errors.As(err, &api) && api.StatusCode < 500) {
-		return
-	}
-	clearRouteCache(r.cacheDir)
-}
-
-// Registration may have switched origins on a destination TLS timeout.
-// Follow the working origin for the rest of the command and remeasure next time.
-func (r *ConsoleRoute) FollowRegistration(endpoint string) {
-	if r.Endpoint != endpoint {
-		clearRouteCache(r.cacheDir)
-		r.Endpoint = endpoint
+// Configure only the clients used for this registration, handoff or its
+// credential refresh. Other commands and custom endpoints keep their policy.
+func (r ConsoleRoute) Configure(c *Client) {
+	if c.officialV2() {
+		c.route = &r
 	}
 }
