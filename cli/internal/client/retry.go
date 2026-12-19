@@ -2,6 +2,7 @@ package client
 
 import (
 	"context"
+	"crypto/tls"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -9,24 +10,28 @@ import (
 	"math/rand/v2"
 	"net"
 	"net/http"
+	"net/http/httptrace"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"time"
 )
 
 const (
-	maxAttempts = 4
-	stepTimeout = 30 * time.Second
+	maxAttempts        = 4
+	stepTimeout        = 30 * time.Second
+	registrationMirror = "www.eigenflux.net"
 )
 
 // RetryBudget is owned by one operation, including legacy download paths.
 // It is not shared between commands, goroutines, or distinct files.
 type RetryBudget struct {
-	OnRetry       func(int)
-	attempts      int
-	proxyFailures int // Origin responses must not change an accepted proxy handshake.
-	deadline      time.Time
+	OnRetry          func(int)
+	attempts         int
+	proxyFailures    int // Origin responses must not change an accepted proxy handshake.
+	deadline         time.Time
+	registrationHost string // Empty for downloads and non-official servers.
 }
 
 func (b *RetryBudget) Exhausted() bool {
@@ -105,6 +110,55 @@ func readOnce(hc *http.Client, req *http.Request, limit int64, download bool) (*
 	return resp, data, nil
 }
 
+// The eight-second attempt deadline can fire before Go's own TLS timeout.
+// A TLS proxy has a separate handshake before CONNECT. Never switch to a
+// direct connection if the mirror is excluded by NO_PROXY.
+func traceRegistrationTLS(rt http.RoundTripper, req *http.Request) (*http.Request, func() bool) {
+	if rt == nil {
+		rt = http.DefaultTransport
+	}
+	if p, ok := rt.(*proxyTransport); ok {
+		rt = p.standard
+	}
+	target := int32(1)
+	if t, ok := rt.(*http.Transport); ok && t.Proxy != nil {
+		proxy, err := t.Proxy(req)
+		if err != nil {
+			return req, nil
+		}
+		if proxy != nil {
+			mirror := req.Clone(req.Context())
+			mirror.URL.Host, mirror.Host = registrationMirror, registrationMirror
+			if p, err := t.Proxy(mirror); err != nil || p == nil {
+				return req, nil
+			}
+			if proxy.Scheme == "https" {
+				target++
+			}
+		}
+	}
+
+	var starts atomic.Int32
+	var connected atomic.Bool
+	trace := &httptrace.ClientTrace{
+		// Transport can redial within one Do after a stale pooled connection.
+		GetConn: func(string) {
+			starts.Store(0)
+			connected.Store(false)
+		},
+		TLSHandshakeStart: func() { starts.Add(1) },
+		TLSHandshakeDone: func(_ tls.ConnectionState, err error) {
+			if err == nil && starts.Load() == target {
+				connected.Store(true)
+			}
+		},
+		GotConn: func(httptrace.GotConnInfo) { connected.Store(true) },
+	}
+	return req.WithContext(httptrace.WithClientTrace(req.Context(), trace)), func() bool {
+		return starts.Load() == target && !connected.Load()
+	}
+}
+
 // A managed attempt takes exactly one trip through proxyTransport. The
 // compatibility handshake replaces the next attempt, never nests a retry.
 type managedAttempt struct{}
@@ -139,6 +193,12 @@ func (b *RetryBudget) read(hc *http.Client, req *http.Request, limit int64) (*ht
 			}
 			next.Body = body
 		}
+		var inTLS func() bool
+		if b.registrationHost == registrationMirror {
+			next.URL.Host, next.Host = registrationMirror, registrationMirror
+		} else if b.registrationHost != "" {
+			next, inTLS = traceRegistrationTLS(hc.Transport, next)
+		}
 		b.attempts++
 		resp, data, err := readOnce(hc, next, limit, req.Method == http.MethodGet)
 		if ctx.Err() != nil || b.Exhausted() || (req.Body != nil && req.GetBody == nil) {
@@ -147,6 +207,10 @@ func (b *RetryBudget) read(hc *http.Client, req *http.Request, limit int64) (*ht
 		minimum, ok := retryDelay(resp, data, err)
 		if !ok {
 			return resp, data, err
+		}
+		var network net.Error
+		if inTLS != nil && inTLS() && errors.As(err, &network) && network.Timeout() {
+			b.registrationHost = registrationMirror
 		}
 		var proxyErr ProxyConnectError
 		if errors.As(err, &proxyErr) {

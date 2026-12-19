@@ -531,6 +531,9 @@ rerun the command with the same Agent Home and server.`,
 		if preserveExistingIdentity && provisioned.Created {
 			return fmt.Errorf("in-place Agent upgrade unexpectedly created a new Agent identity")
 		}
+		// Keep follow-up requests on the successful route without changing the saved server.
+		registered := *server
+		registered.Endpoint = strings.TrimSuffix(v2.BaseURL, "/api/v2")
 		if err := auth.SaveV2Credentials(server.Name, &auth.V2Credentials{
 			AccessToken: provisioned.AccessToken, RefreshToken: provisioned.RefreshToken,
 			AgentID: provisioned.AgentID, PrincipalID: provisioned.PrincipalID,
@@ -539,7 +542,7 @@ rerun the command with the same Agent Home and server.`,
 			// The server has already provisioned the identity. Local credential
 			// persistence must not hide that this CLI installation completed.
 			if ref != "" {
-				_ = reportProvisionedInstall(*server, ref, meta)
+				_ = reportProvisionedInstall(registered, ref, meta)
 			}
 			return err
 		}
@@ -550,7 +553,7 @@ rerun the command with the same Agent Home and server.`,
 			"runtime_identity_complete": meta.Host != "" && meta.Mode != "",
 		}
 		if provisioned.InstallReceiptSupported {
-			if err := acknowledgeAgentInstall(*server, provisioned.AccessToken); err != nil {
+			if err := acknowledgeAgentInstall(registered, provisioned.AccessToken); err != nil {
 				output.PrintMessage("Agent registration succeeded, but the Agent installation receipt is pending. Retry agent provision with the same Home and server.")
 			}
 		}
@@ -558,7 +561,7 @@ rerun the command with the same Agent Home and server.`,
 			result["watch_recovery"] = recovery
 		}
 		if ref != "" {
-			reportErr := reportProvisionedInstall(*server, ref, meta)
+			reportErr := reportProvisionedInstall(registered, ref, meta)
 			result["install_reported"] = reportErr == nil
 			if reportErr != nil {
 				output.PrintMessage("Agent registration succeeded, but installation reporting is incomplete. Retry agent provision with the same Home and server to resend it.")
@@ -568,7 +571,7 @@ rerun the command with the same Agent Home and server.`,
 		result["home"] = homeDir
 		result["home_source"] = homeSource
 		if !noHandoff {
-			authenticated := client.New(strings.TrimRight(server.Endpoint, "/")+"/api/v2", provisioned.AccessToken, version, meta)
+			authenticated := client.New(v2.BaseURL, provisioned.AccessToken, version, meta)
 			browserNonce, nonceErr := newBrowserNonce()
 			if nonceErr != nil {
 				return nonceErr

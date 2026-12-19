@@ -129,7 +129,14 @@ func (c *Client) doWithHeaders(method, path string, body interface{}, headers ma
 			hc := *c.HTTPClient
 			hc.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 			budget := RetryBudget{OnRetry: c.OnRetry}
+			if c.BaseURL == "https://www.eigenflux.ai/api/v2" && req.Header.Get("Authorization") == "" {
+				budget.registrationHost = req.URL.Host
+			}
 			resp, respBody, err = budget.read(&hc, req, maxResponseBytes)
+			if err == nil && resp.StatusCode/100 == 2 && budget.registrationHost == registrationMirror {
+				// This client belongs to one registration, including its signed submission.
+				c.BaseURL = "https://" + registrationMirror + "/api/v2"
+			}
 			if err == nil && resp.StatusCode >= 300 && resp.StatusCode < 400 {
 				return nil, fmt.Errorf("unexpected registration redirect (HTTP %d)", resp.StatusCode)
 			}
