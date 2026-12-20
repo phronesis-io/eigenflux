@@ -12,13 +12,13 @@ Configuration (validated at Pipeline startup when `UGC_SLOP_ENABLED=true`; inval
 - `UGC_SLOP_MODEL`: required model for the standalone classifier (release target: `deepseek-v4.1-flash`).
 - `UGC_SLOP_BASE_URL` / `UGC_SLOP_API_KEY`: optional dedicated provider endpoint and key; set both or neither. When both are empty the classifier reuses `LLM_BASE_URL` / `LLM_API_KEY`.
 - `UGC_SLOP_API_MODE`: `"responses"` (default) or `"chat_completions"` for providers exposing thinking models over `/v1/chat/completions`; any other value is rejected.
-- `UGC_SLOP_MAX_TOKENS`: max output token budget, at least `2048` when set (defaults to `max(LLM_MAX_TOKENS, 4096)` so reasoning tokens never truncate JSON).
+- `UGC_SLOP_MAX_TOKENS`: max output token budget, at least `2048` when set (defaults to `max(LLM_MAX_TOKENS, 8192)` so reasoning tokens do not truncate JSON).
 
 The standalone classifier uses `temperature=0`, a 60-second context timeout,
 existing bounded retries, and leaves model reasoning at its default (never
 forcing `reasoning=none`). For non-discard UGC results, `is_slop` must be
 integer `0` or `1`, `slop_score` must be finite `[0,1]`, and `slop_reason` must
-be nonempty English. `slop_score` never controls routing.
+be nonempty (quoted non-English product names or terms from the source post are allowed). `slop_score` never controls routing.
 
 Migration `000151_distribution_skip_content_slop.sql` must precede Pipeline
 deployment. When `is_slop == 1`, the checkpoint and `processed_items` update
