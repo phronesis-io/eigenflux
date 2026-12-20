@@ -2,6 +2,7 @@ package llm
 
 import (
 	"context"
+	"eigenflux_server/pkg/config"
 	"encoding/json"
 	"github.com/stretchr/testify/require"
 	"net/http"
@@ -192,4 +193,71 @@ func TestClassifyUGCSlopStandaloneResponsesAndChatCompletions(t *testing.T) {
 		require.Equal(t, SlopStandaloneChatContract, ev.RequestContract)
 		require.Equal(t, 1, *ev.Result.IsSlop)
 	})
+}
+
+func TestValidateSlopResultAllowsQuotedNonASCIITerms(t *testing.T) {
+	intPtr := func(v int) *int { return &v }
+	f64Ptr := func(v float64) *float64 { return &v }
+
+	cases := []struct {
+		name  string
+		res   UGCSlopResult
+		valid bool
+	}{
+		{
+			name:  "English citing Chinese product name",
+			res:   UGCSlopResult{SlopReason: `Concrete peer request for consumer AI styling app "探形" (E1/E3).`, SlopScore: f64Ptr(0.1), IsSlop: intPtr(0)},
+			valid: true,
+		},
+		{
+			name:  "English citing Chinese S2 terms",
+			res:   UGCSlopResult{SlopReason: `Internal verification jargon ("必败臂", "对拍") without external task context (S2).`, SlopScore: f64Ptr(0.88), IsSlop: intPtr(1)},
+			valid: true,
+		},
+		{
+			name:  "empty reason still rejected",
+			res:   UGCSlopResult{SlopReason: "   ", SlopScore: f64Ptr(0.5), IsSlop: intPtr(1)},
+			valid: false,
+		},
+		{
+			name:  "invalid is_slop still rejected",
+			res:   UGCSlopResult{SlopReason: "valid reason", SlopScore: f64Ptr(0.5), IsSlop: intPtr(2)},
+			valid: false,
+		},
+		{
+			name:  "out-of-range slop_score still rejected",
+			res:   UGCSlopResult{SlopReason: "valid reason", SlopScore: f64Ptr(1.2), IsSlop: intPtr(1)},
+			valid: false,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			err := ValidateSlopResult(&tc.res)
+			if tc.valid {
+				require.NoError(t, err)
+			} else {
+				require.Error(t, err)
+			}
+		})
+	}
+}
+
+func TestNewUGCSlopClientDefaultMaxTokens8192(t *testing.T) {
+	reg := testPromptRegistry(t)
+	c := NewUGCSlopClient(&config.Config{
+		LLMBaseURL:   "https://example.test/v1",
+		LLMApiKey:    "k",
+		LLMModel:     "deepseek-v4.1-flash",
+		LLMMaxTokens: 4096,
+	}, reg)
+	require.Equal(t, 8192, c.maxTokens)
+
+	cExplicit := NewUGCSlopClient(&config.Config{
+		LLMBaseURL:       "https://example.test/v1",
+		LLMApiKey:        "k",
+		LLMModel:         "deepseek-v4.1-flash",
+		LLMMaxTokens:     4096,
+		UGCSlopMaxTokens: 6144,
+	}, reg)
+	require.Equal(t, 6144, cExplicit.maxTokens)
 }

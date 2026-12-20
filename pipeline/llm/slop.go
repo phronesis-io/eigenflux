@@ -89,11 +89,6 @@ func ValidateSlopResult(r *UGCSlopResult) error {
 	if strings.TrimSpace(r.SlopReason) == "" {
 		return fmt.Errorf("missing slop_reason")
 	}
-	for _, ch := range r.SlopReason {
-		if unicode.Is(unicode.Han, ch) || unicode.Is(unicode.Hiragana, ch) || unicode.Is(unicode.Katakana, ch) || unicode.Is(unicode.Hangul, ch) {
-			return fmt.Errorf("slop_reason must be English")
-		}
-	}
 	return nil
 }
 

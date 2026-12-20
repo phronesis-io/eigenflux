@@ -75,7 +75,7 @@ func NewSafetyClient(cfg *config.Config, prompts *PromptRegistry) *Client {
 // NewUGCSlopClient builds a dedicated client for the standalone V0.3 UGC Slop
 // classifier. Provider URL, API key, and model fall back to the main LLM config
 // when their UGCSlop* env vars are empty. Reasoning is left at the provider's
-// default (never forced off) and maxTokens defaults to at least 4096 so
+// default (never forced off) and maxTokens defaults to at least 8192 so
 // thinking tokens do not truncate the JSON output.
 func NewUGCSlopClient(cfg *config.Config, prompts *PromptRegistry) *Client {
 	apiKey := strings.TrimSpace(cfg.UGCSlopApiKey)
@@ -93,8 +93,8 @@ func NewUGCSlopClient(cfg *config.Config, prompts *PromptRegistry) *Client {
 	maxTokens := cfg.UGCSlopMaxTokens
 	if maxTokens <= 0 {
 		maxTokens = cfg.LLMMaxTokens
-		if maxTokens < 4096 {
-			maxTokens = 4096
+		if maxTokens < 8192 {
+			maxTokens = 8192
 		}
 	}
 	apiMode := strings.ToLower(strings.TrimSpace(cfg.UGCSlopAPIMode))

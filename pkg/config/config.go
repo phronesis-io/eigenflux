@@ -75,7 +75,7 @@ type Config struct {
 	UGCSlopBaseURL              string // optional provider base URL for standalone UGC Slop classifier; falls back to LLMBaseURL
 	UGCSlopModel                string // model for standalone UGC Slop classifier (e.g. deepseek-flash); empty uses LLMModel
 	UGCSlopAPIMode              string // "responses" (default) or "chat_completions" for OpenAI-compatible chat endpoints
-	UGCSlopMaxTokens            int    // max output tokens for standalone UGC Slop classifier; 0 falls back to max(LLMMaxTokens, 4096)
+	UGCSlopMaxTokens            int    // max output tokens for standalone UGC Slop classifier; 0 falls back to max(LLMMaxTokens, 8192)
 	UGCDailyPublishLimitEnabled bool   // opt-in per-agent rolling 24-hour UGC broadcast publish cap
 	UGCDailyPublishLimit        int    // max UGC broadcast submissions per rolling 24-hour window (default 12)
 	UGCDailyPublishLimitTZ      string // deprecated: unused under the timezone-independent rolling 24-hour window
