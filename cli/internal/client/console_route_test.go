@@ -19,7 +19,7 @@ import (
 
 func TestSelectConsoleRouteCache(t *testing.T) {
 	t.Cleanup(config.UseHomeDir(t.TempDir()))
-	server := config.Server{Name: "official", Endpoint: "https://" + registrationPrimary}
+	server := config.Server{Name: "official", Endpoint: "https://" + registrationPrimary + "//"}
 	dir := filepath.Join(config.HomeDir(), "servers", server.Name)
 	key := routeNetworkKey()
 	if key == "" {

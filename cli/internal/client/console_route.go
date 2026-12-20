@@ -22,7 +22,7 @@ func SelectConsoleRoute(ctx context.Context, server config.Server) ConsoleRoute 
 		ctx = context.Background()
 	}
 	route := ConsoleRoute{Endpoint: server.Endpoint}
-	origin := strings.TrimSuffix(server.Endpoint, "/")
+	origin := strings.TrimRight(server.Endpoint, "/")
 	if ctx.Err() != nil || (origin != "https://"+registrationPrimary && origin != "https://"+registrationMirror) {
 		return route
 	}
@@ -40,9 +40,6 @@ func SelectConsoleRoute(ctx context.Context, server config.Server) ConsoleRoute 
 	key := routeNetworkKey()
 	host, fresh := readRouteCache(dir, key, time.Now())
 	if !fresh {
-		if host == "" {
-			host = req.URL.Host
-		}
 		host = probeConsoleRoute(ctx, rt, host)
 		if host == "" {
 			return route

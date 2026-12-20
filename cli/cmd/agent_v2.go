@@ -560,7 +560,11 @@ rerun the command with the same Agent Home and server.`,
 			"runtime_identity_complete": meta.Host != "" && meta.Mode != "",
 		}
 		if provisioned.InstallReceiptSupported {
-			if err := acknowledgeAgentInstall(registered, provisioned.AccessToken); err != nil {
+			receipt := client.New(v2.BaseURL, provisioned.AccessToken, version, client.Meta{})
+			if automatic {
+				route.Configure(receipt)
+			}
+			if err := acknowledgeAgentInstall(receipt); err != nil {
 				output.PrintMessage("Agent registration succeeded, but the Agent installation receipt is pending. Retry agent provision with the same Home and server.")
 			}
 		}

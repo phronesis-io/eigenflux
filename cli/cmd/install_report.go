@@ -12,8 +12,7 @@ import (
 	"cli.eigenflux.ai/internal/config"
 )
 
-func acknowledgeAgentInstall(server config.Server, accessToken string) error {
-	c := client.New(strings.TrimRight(server.Endpoint, "/")+"/api/v2", accessToken, version, client.Meta{})
+func acknowledgeAgentInstall(c *client.Client) error {
 	c.HTTPClient.Timeout = 5 * time.Second
 	response, err := c.Post("/agents/me/install-receipt", nil)
 	if err != nil {

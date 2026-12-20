@@ -73,13 +73,22 @@ func TestConsoleRouteCommands(t *testing.T) {
 				if req.Method != http.MethodPost || req.Host != tc.target {
 					t.Fatalf("unexpected request %s %s", req.Method, req.URL)
 				}
-				defer req.Body.Close()
+				if req.Body != nil {
+					defer req.Body.Close()
+				}
 				posts = append(posts, req.URL.Path)
 				switch req.URL.Path {
 				case "/api/v2/agent-identities/registration-challenges":
 					return reply(200, `{"data":{"bootstrap_grant":"grant","nonce":"nonce"}}`)
 				case "/api/v2/agent-identities/provision":
-					return reply(200, `{"data":{"agent_id":"agent-1","access_token":"test-v2","refresh_token":"refresh","expires_at":4102444800000,"created":true}}`)
+					return reply(200, `{"data":{"agent_id":"agent-1","access_token":"test-v2","refresh_token":"refresh","expires_at":4102444800000,"created":true,"install_receipt_supported":true}}`)
+				case "/api/v2/agents/me/install-receipt":
+					if req.Header.Get("Authorization") != "Bearer test-v2" {
+						t.Fatal("wrong receipt credential")
+					}
+					resp, _ := reply(http.StatusTemporaryRedirect, "")
+					resp.Header.Set("Location", "/unexpected-redirect")
+					return resp, nil
 				case "/api/v2/agent-sessions/refresh-challenges":
 					return reply(200, `{"data":{"nonce":"refresh-nonce","issued_at":1234567890}}`)
 				case "/api/v2/agent-sessions/refresh":
@@ -118,7 +127,7 @@ func TestConsoleRouteCommands(t *testing.T) {
 			}
 			var want []string
 			if register {
-				want = append(want, "/api/v2/agent-identities/registration-challenges", "/api/v2/agent-identities/provision")
+				want = append(want, "/api/v2/agent-identities/registration-challenges", "/api/v2/agent-identities/provision", "/api/v2/agents/me/install-receipt")
 			}
 			if tc.reject {
 				want = append(want, "/api/v2/console/handoffs")

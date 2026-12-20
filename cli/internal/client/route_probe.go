@@ -51,7 +51,7 @@ wait:
 				continue
 			}
 			best = host
-			if best == previous {
+			if previous == "" || best == previous {
 				break wait
 			}
 			grace = time.After(100 * time.Millisecond)

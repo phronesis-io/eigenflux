@@ -20,7 +20,8 @@ func TestProbeConsoleRoute(t *testing.T) {
 		want                  string
 		elapsedMS             int
 	}{
-		{"cold close race", ai, 119, 20, 0, ai, 119},
+		{"cold close race", "", 119, 20, 0, mirror, 20},
+		{"retain primary", ai, 119, 20, 0, ai, 119},
 		{"retain mirror", mirror, 20, 119, 0, mirror, 119},
 		{"primary wins", mirror, 20, 900, 0, ai, 120},
 		{"mirror wins", ai, 900, 20, 0, mirror, 120},
@@ -29,8 +30,8 @@ func TestProbeConsoleRoute(t *testing.T) {
 		{"failed mirror", mirror, 20, -1, 0, ai, 20},
 		{"both failed", "", -1, -1, 0, "", 0},
 		{"both slow", "", 3000, 3000, 0, "", 2000},
-		{"deadline during grace", "", 3000, 1990, 0, mirror, 2000},
-		{"caller canceled", "", 3000, 20, 40, "", 40},
+		{"deadline during grace", ai, 3000, 1990, 0, mirror, 2000},
+		{"caller canceled", ai, 3000, 20, 40, "", 40},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {

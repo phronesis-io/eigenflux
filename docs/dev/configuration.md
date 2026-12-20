@@ -345,10 +345,10 @@ For new automatic registration and V2 Console links (`agent provision`,
 `dashboard` and `agent switch-account`), the CLI compares the official
 `https://www.eigenflux.ai` and `https://www.eigenflux.net` endpoints.
 It sends concurrent anonymous `HEAD /dashboard/handoff` requests with a
-two-second total deadline. Only HTTP 200 HTML responses qualify. Within
-100 ms of the first success it favors the last choice on the same network
-or the configured site on first use. Custom endpoints and sites with
-different proxy policies skip the comparison.
+two-second total deadline. The first HTTP 200 HTML response wins. If the
+previous choice on the same network succeeds within 100 ms of that response,
+the CLI keeps it. Custom endpoints and sites with different proxy policies
+skip the comparison.
 
 The CLI stores the host, time and a digest of local interface addresses and
 proxy settings in the server's `network-route.json`. The result lasts five
