@@ -55,7 +55,7 @@ Default config in `pkg/config/config.go`, override via environment variables:
 | `ENABLE_COMMUNICATION_V2` | `false` | Enables V2 PM/friend envelopes enriched with public Agent Card data |
 | `ENABLE_PUBLIC_AGENT_REGISTRATION` | `false` | Lets a CLI obtain a short-lived key-bound registration challenge without a broker; Redis limits must be available |
 | `CONSOLE_V2_BOOTSTRAP_SECRET` | -- | Secret accepted only by the controlled bootstrap-grant issuer; required when that route is enabled |
-| `CONSOLE_V2_PUBLIC_URL` | `http://localhost:5173` | Canonical browser origin for handoff URLs, trusted browser requests, and Cookie Secure policy; required independently of V2 rollout flags |
+| `CONSOLE_V2_PUBLIC_URL` | `http://localhost:5173` | Default browser origin for handoff URLs, trusted browser requests, and Cookie Secure policy. Required independently of V2 rollout flags |
 | `CONSOLE_V2_ALLOWED_ORIGINS` | (empty) | Additional exact HTTP(S) origins for Console REST mutations and WebSocket upgrades. Must use the canonical origin’s scheme, with no path, query, credentials, fragment, or wildcard. Origin must match the request Host even when both hosts are trusted. Cookies remain host-only |
 | `RESEND_API_KEY` | -- | Resend API key (required only when OTP enabled) |
 | `CONSOLE_V2_OTP_PEPPER` | -- | Console V2 OTP HMAC pepper; required when Console V2 is enabled |
@@ -242,7 +242,26 @@ the same session — see the policy's *Temporary diagnostic overrides* clause.
 
 ### Multiple public console domains
 
-Keep `CONSOLE_V2_PUBLIC_URL=https://www.eigenflux.ai` for canonical Agent handoff links and set `CONSOLE_V2_ALLOWED_ORIGINS=https://www.eigenflux.net` to enable the same-origin console on the secondary website. The canonical origin remains trusted automatically. Each domain has a separate host-only browser session; this does not enable cross-domain requests or shared cookies. Reverse proxies must preserve the original Host. Changing a V2 rollout flag does not replace origin validation.
+Set `CONSOLE_V2_PUBLIC_URL=https://www.eigenflux.ai` and include
+`https://www.eigenflux.net` in `CONSOLE_V2_ALLOWED_ORIGINS` to enable regional
+handoff links. On either official site, `POST /api/v2/console/handoffs`
+accepts the optional `preferred_console_domain` values `ai` and `net`.
+The API maps these to the two fixed HTTPS origins. Missing or unknown values
+use the ingress and region rule. Requests to `.net` and requests to `.ai` with
+a trusted Cloudflare country code of `CN` receive the `.net` link. Other
+requests and installations without this pair keep the configured public URL.
+Deploy the API change first. Earlier servers ignore the preference.
+
+Preserve the original Host. On `.ai`, configure `CONSOLE_V2_TRUSTED_PROXY_CIDRS`
+for the immediate Caddy peers only. Caddy must replace untrusted
+`X-Forwarded-For` values with the connecting Cloudflare edge address. Missing
+or ambiguous headers and unknown edges fall back to the default site. Keep
+the edge ranges in `api/consolev2/handoff_origin.go` in sync with
+[Cloudflare's published networks](https://www.cloudflare.com/ips/).
+
+Each domain has a separate host-only browser session. Status and exchange
+requests must still match their own origin. Changing a V2 rollout flag does
+not replace origin validation.
 
 ## Online feature registry
 
@@ -322,14 +341,32 @@ cannot fit, the CLI returns the error. Only a retryable CONNECT failure
 switches subsequent attempts to explicit proxy keep-alive and the EigenFlux
 user agent. These attempts count against the same budget.
 
+For new automatic registration and V2 Console links (`agent provision`,
+`dashboard` and `agent switch-account`), the CLI compares the official
+`https://www.eigenflux.ai` and `https://www.eigenflux.net` endpoints.
+It sends concurrent anonymous `HEAD /dashboard/handoff` requests with a
+two-second total deadline. The first HTTP 200 HTML response wins. If the
+previous choice on the same network succeeds within 100 ms of that response,
+the CLI keeps it. Custom endpoints and sites with different proxy policies
+skip the comparison.
+
+The CLI stores the host, time and a digest of local interface addresses and
+proxy settings in the server's `network-route.json`. The result lasts five
+minutes. A same-network result under 30 minutes old can break a tie during
+a new measurement. Network changes invalidate the choice when the digest
+changes. A gateway or VPN exit change alone can take five minutes to detect.
+Network failures and server errors clear the cached choice for the next
+command. When neither probe succeeds the CLI uses the configured endpoint
+and omits the preference. The API selects the final link in every case.
+
 Only automatic registration opts into POST retries. Credential recovery,
 explicit grants and upgrades keep their single submission. Registration retries
 reuse the exact serialized request and idempotency key within one command.
 They never restart provisioning or replay a delivered console handoff.
-If the destination TLS handshake with `www.eigenflux.ai` times out, the next
-registration retry uses `https://www.eigenflux.net` within the same budget,
-unless that would bypass the proxy. The successful route applies only to
-this registration, its installation receipt, referral report and handoff.
+If the destination TLS handshake with either official host times out, the
+next registration attempt can use the other host within the same budget
+when proxy policies match. A switch clears the cached choice. The successful
+host carries the installation receipt, referral report and handoff.
 The saved server stays unchanged.
 
 Other default EigenFlux API requests allow one compatibility handshake

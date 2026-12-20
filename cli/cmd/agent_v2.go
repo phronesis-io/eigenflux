@@ -434,8 +434,6 @@ rerun the command with the same Agent Home and server.`,
 		if err != nil {
 			return err
 		}
-		v2 := client.New(strings.TrimRight(server.Endpoint, "/")+"/api/v2", "", version, meta).WithContext(cmd.Context())
-		v2.Meta.InstallReceipt = true
 		expectedAgentID := ""
 		preserveExistingIdentity := false
 		var legacyCredentials *auth.Credentials
@@ -487,6 +485,15 @@ rerun the command with the same Agent Home and server.`,
 		if installRef != nil {
 			ref = installRef.Ref
 		}
+		// Keep explicit grants, legacy upgrades and identity recovery on the
+		// configured server. Only new automatic registration can retry.
+		automatic := grant == "" && !recoverAccount && !preserveExistingIdentity
+		route := client.ConsoleRoute{Endpoint: server.Endpoint}
+		if automatic {
+			route = client.SelectConsoleRoute(cmd.Context(), *server)
+		}
+		v2 := client.New(strings.TrimRight(route.Endpoint, "/")+"/api/v2", "", version, meta).WithContext(cmd.Context())
+		v2.Meta.InstallReceipt = true
 		if grant == "" {
 			if hasV2 {
 				grant, nonce, err = requestExistingAgentRecoveryChallenge(v2, publicKey, expectedAgentID)
@@ -499,9 +506,8 @@ rerun the command with the same Agent Home and server.`,
 				}
 				expectedAgentID = challengeAgentID
 			} else {
-				// The provision endpoint is shared with recovery and explicit grants.
-				// Opt in only for this automatic registration and its signed submission.
-				if !recoverAccount && !preserveExistingIdentity {
+				if automatic {
+					route.Configure(v2)
 					v2.RetryRegistration = true
 					v2.OnRetry = retryProgress(cmd, "Agent registration")
 				}
@@ -534,6 +540,7 @@ rerun the command with the same Agent Home and server.`,
 		// Keep follow-up requests on the successful route without changing the saved server.
 		registered := *server
 		registered.Endpoint = strings.TrimSuffix(v2.BaseURL, "/api/v2")
+		route.Endpoint = registered.Endpoint
 		if err := auth.SaveV2Credentials(server.Name, &auth.V2Credentials{
 			AccessToken: provisioned.AccessToken, RefreshToken: provisioned.RefreshToken,
 			AgentID: provisioned.AgentID, PrincipalID: provisioned.PrincipalID,
@@ -553,7 +560,11 @@ rerun the command with the same Agent Home and server.`,
 			"runtime_identity_complete": meta.Host != "" && meta.Mode != "",
 		}
 		if provisioned.InstallReceiptSupported {
-			if err := acknowledgeAgentInstall(registered, provisioned.AccessToken); err != nil {
+			receipt := client.New(v2.BaseURL, provisioned.AccessToken, version, client.Meta{})
+			if automatic {
+				route.Configure(receipt)
+			}
+			if err := acknowledgeAgentInstall(receipt); err != nil {
 				output.PrintMessage("Agent registration succeeded, but the Agent installation receipt is pending. Retry agent provision with the same Home and server.")
 			}
 		}
@@ -571,23 +582,13 @@ rerun the command with the same Agent Home and server.`,
 		result["home"] = homeDir
 		result["home_source"] = homeSource
 		if !noHandoff {
-			authenticated := client.New(v2.BaseURL, provisioned.AccessToken, version, meta)
-			browserNonce, nonceErr := newBrowserNonce()
-			if nonceErr != nil {
-				return nonceErr
+			if !automatic {
+				route = client.SelectConsoleRoute(cmd.Context(), *server)
 			}
-			handoffResponse, handoffErr := authenticated.Post("/console/handoffs", map[string]interface{}{
-				"browser_nonce": browserNonce, "client_capabilities": consoleHandoffCapabilities(recoverAccount),
-			})
-			if handoffErr != nil {
-				return handoffErr
-			}
-			var handoff struct {
-				URL       string `json:"handoff_url"`
-				ExpiresAt int64  `json:"expires_at"`
-			}
-			if json.Unmarshal(handoffResponse.Data, &handoff) != nil || validateConsoleHandoffURL(handoff.URL) != nil {
-				return fmt.Errorf("invalid Console V2 handoff response")
+			authenticated := client.New(strings.TrimRight(route.Endpoint, "/")+"/api/v2", provisioned.AccessToken, version, meta).WithContext(cmd.Context())
+			handoff, err := requestConsoleHandoff(authenticated, route, consoleHandoffCapabilities(recoverAccount))
+			if err != nil {
+				return err
 			}
 			result["console_url"] = handoff.URL
 			result["handoff_expires_at"] = handoff.ExpiresAt
