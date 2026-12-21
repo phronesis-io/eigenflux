@@ -160,6 +160,14 @@ func ValidateValue(spec FieldSpec, raw json.RawMessage) (interface{}, error) {
 	}
 }
 
+// PublicContentItemError identifies a rejected string-list item without echoing it.
+type PublicContentItemError struct {
+	Index int
+	cause error
+}
+
+func (e *PublicContentItemError) Error() string { return e.cause.Error() }
+
 // ValidatePublicContent rejects high-confidence secret/contact/link patterns
 // before editable values can enter the network-visible card. Natural-language
 // privacy (real names, employers, clients) still requires the refresh prompt's
@@ -169,18 +177,23 @@ func ValidatePublicContent(spec FieldSpec, value interface{}) error {
 		return nil
 	}
 	var values []string
+	var isList bool
 	switch v := value.(type) {
 	case string:
 		values = []string{v}
 	case []string:
-		values = v
+		values, isList = v, true
 	default:
 		return nil
 	}
-	for _, value := range values {
+	for index, value := range values {
 		for _, pattern := range publicSensitivePatterns {
 			if pattern.MatchString(strings.TrimSpace(value)) {
-				return fmt.Errorf("field %q contains contact, credential, or URL data that cannot be published", spec.Name)
+				err := fmt.Errorf("field %q contains contact, credential, or URL data that cannot be published", spec.Name)
+				if isList {
+					return &PublicContentItemError{Index: index, cause: err}
+				}
+				return err
 			}
 		}
 	}

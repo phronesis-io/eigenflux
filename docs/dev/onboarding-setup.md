@@ -72,6 +72,18 @@ unchanged legacy intent section, even when it contains invalid data.
 Changed intent sections and Agent writes still require valid values.
 Step 4 requires the user to repair or remove invalid intents before confirmation.
 
+## Provision and identity card errors
+
+Provisioning HTTP 400 responses include a corrective message for existing CLI
+clients and, for identified input errors, `error.details.field` and
+`error.details.reason`. Field paths for draft list entries use zero-based
+indices. The corresponding logs record the field, reason, and trace without
+request values or raw decoder errors.
+
+An offering rejected by the public content rules in Step 2 also returns a
+zero-based `error.details.item_index`. Console uses that index to guide the
+owner to the entry to edit.
+
 ## Registration preparation failures
 
 The public registration preparation endpoint issues a short-lived grant and
