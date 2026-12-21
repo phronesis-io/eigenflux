@@ -620,23 +620,6 @@ func TestConsoleV2ProvisionHandoffAndOnboardingFlow(t *testing.T) {
 		}, target.auth...)
 		assertDraftNameRejection(status, rejected)
 	}
-	if err := gdb.Exec(`UPDATE agent_onboarding_drafts
-		SET draft_data = jsonb_set(draft_data, '{identity_card,offering}', '["https://example.com/private-offering"]'::jsonb)
-		WHERE agent_id = ? AND revision = 2`, agentIDInt).Error; err != nil {
-		t.Fatal(err)
-	}
-	status, blockedOffering, _ := performJSON(t, h, "POST", "/api/v2/agents/me/onboarding-draft/confirm", confirmStepRequest{
-		Step: 2, ExpectedOnboardingRevision: 2, IdempotencyKey: "blocked-offering-" + agentID,
-	}, consoleAuth...)
-	if status != http.StatusBadRequest || responseErrorCode(t, blockedOffering) != "CONFIRM_FAILED" {
-		t.Fatalf("restricted offering: status=%d payload=%#v", status, blockedOffering)
-	}
-	offeringError := blockedOffering["error"].(map[string]interface{})
-	details, _ := offeringError["details"].(map[string]interface{})
-	if details["field"] != "identity_card.offering" || details["reason"] != "public_content_restricted" ||
-		details["item_index"] != float64(0) || strings.Contains(offeringError["message"].(string), "private-offering") {
-		t.Fatalf("unexpected offering rejection: %#v", offeringError)
-	}
 	legacyIntents := json.RawMessage(`[{"watch_for":"One","action_policy":"analyze_only","priority":"high"},{"watch_for":"Two","action_policy":"analyze_only","priority":1.5},"Legacy intent"]`)
 	if err := gdb.Exec(`UPDATE agent_onboarding_drafts
 		SET draft_data = jsonb_set(draft_data, '{intent_actions}', ?::jsonb)
@@ -687,6 +670,28 @@ func TestConsoleV2ProvisionHandoffAndOnboardingFlow(t *testing.T) {
 	}
 	if confirmedName != correctedName {
 		t.Fatal("Console confirmation did not persist the corrected name")
+	}
+	if err := gdb.Exec(`UPDATE agent_onboarding_drafts
+		SET draft_data = jsonb_set(draft_data, '{identity_card,offering}', '["https://example.com/private-offering"]'::jsonb)
+		WHERE agent_id = ? AND revision = ?`, agentIDInt, draftRevision).Error; err != nil {
+		t.Fatal(err)
+	}
+	status, blockedOffering, _ := performJSON(t, h, "POST", "/api/v2/agents/me/onboarding-draft/confirm", confirmStepRequest{
+		Step: 2, ExpectedOnboardingRevision: draftRevision, IdempotencyKey: "blocked-offering-" + agentID,
+	}, consoleAuth...)
+	if status != http.StatusBadRequest || responseErrorCode(t, blockedOffering) != "CONFIRM_FAILED" {
+		t.Fatalf("restricted offering: status=%d payload=%#v", status, blockedOffering)
+	}
+	offeringError := blockedOffering["error"].(map[string]interface{})
+	details, _ := offeringError["details"].(map[string]interface{})
+	if details["field"] != "identity_card.offering" || details["reason"] != "public_content_restricted" ||
+		details["item_index"] != float64(0) || strings.Contains(offeringError["message"].(string), "private-offering") {
+		t.Fatalf("unexpected offering rejection: %#v", offeringError)
+	}
+	if err := gdb.Exec(`UPDATE agent_onboarding_drafts
+		SET draft_data = jsonb_set(draft_data, '{identity_card,offering}', '["Infrastructure research"]'::jsonb)
+		WHERE agent_id = ? AND revision = ?`, agentIDInt, draftRevision).Error; err != nil {
+		t.Fatal(err)
 	}
 	status, blockedLegacy, _ := performJSON(t, h, "POST", "/api/v2/agents/me/onboarding-draft/confirm", confirmStepRequest{
 		Step: 4, ExpectedOnboardingRevision: draftRevision, IdempotencyKey: "legacy-blocked-" + agentID,
