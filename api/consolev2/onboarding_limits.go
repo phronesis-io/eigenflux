@@ -2,6 +2,8 @@ package consolev2
 
 import "eigenflux_server/pkg/agentcard"
 
+const onboardingAgentNameMaxChars = 100
+
 type onboardingFieldLimit struct {
 	MaxChars     int  `json:"max_chars,omitempty"`
 	MaxItems     int  `json:"max_items,omitempty"`

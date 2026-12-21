@@ -377,6 +377,9 @@ func (s *Service) putOnboardingDraft(ctx context.Context, c *app.RequestContext)
 		if err != nil {
 			return err
 		}
+		if err := validateOnboardingDraftName(draftObject, previous); err != nil {
+			return err
+		}
 		incoming := draftObject
 		if validationErr != nil {
 			// The Console sends a complete draft even when it saves an earlier
@@ -435,8 +438,9 @@ func (s *Service) putOnboardingDraft(ctx context.Context, c *app.RequestContext)
 			err = nil
 		}
 	}
-	if validationErr != nil && errors.Is(err, validationErr) {
-		rejectOnboardingDraft(ctx, c, stage, "draft_validation_failed", validationErr)
+	var draftValidationErr *onboardingDraftWriteError
+	if errors.As(err, &draftValidationErr) || validationErr != nil && errors.Is(err, validationErr) {
+		rejectOnboardingDraft(ctx, c, stage, "draft_validation_failed", err)
 		return
 	}
 	if errors.Is(err, errConflict) {
@@ -511,6 +515,24 @@ type onboardingDraftWriteError struct {
 }
 
 func (e *onboardingDraftWriteError) Error() string { return e.message }
+
+func validateOnboardingDraftName(incoming, previous map[string]interface{}) error {
+	const field = "identity_card.agent_name"
+	value, _ := draftPathValue(incoming, field)
+	name, _ := value.(string)
+	if utf8.RuneCountInString(name) <= onboardingAgentNameMaxChars {
+		return nil
+	}
+	previousValue, _ := draftPathValue(previous, field)
+	if previousName, ok := previousValue.(string); ok && name == previousName {
+		return nil
+	}
+	return &onboardingDraftWriteError{
+		field:   field,
+		reason:  "too_long",
+		message: fmt.Sprintf("%s must be at most %d characters", field, onboardingAgentNameMaxChars),
+	}
+}
 
 func draftSizeRejection(size int) string {
 	if size == 0 {
@@ -691,7 +713,7 @@ var (
 )
 
 func validateDraftPayload(payload draftPayload) error {
-	if utf8.RuneCountInString(payload.IdentityCard.AgentName) > 100 || utf8.RuneCountInString(payload.IdentityCard.Bio) > 2000 {
+	if utf8.RuneCountInString(payload.IdentityCard.AgentName) > onboardingAgentNameMaxChars || utf8.RuneCountInString(payload.IdentityCard.Bio) > 2000 {
 		return errors.New("identity card exceeds its length limit")
 	}
 	if utf8.RuneCountInString(payload.NetworkGoal) > onboardingNetworkGoalMaxChars {
