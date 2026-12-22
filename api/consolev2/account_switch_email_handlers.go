@@ -25,7 +25,7 @@ func (s *Service) pendingEmailSwitch(tx *gorm.DB, c *app.RequestContext, now int
 	if record.Status != "pending_target" || record.ExpiresAt < now {
 		return record, errUnauthorized
 	}
-	if err := validateNoopPrincipalBinding(tx, record); err != nil {
+	if err := requireIndependentPrincipal(tx, record.SourceAgentID, record.PrincipalID, record.SourceAgentID); err != nil {
 		return record, err
 	}
 	// A switch-specific handoff session must still be held by this browser.
@@ -93,20 +93,28 @@ func (s *Service) emailSwitchFailure(ctx context.Context, c *app.RequestContext,
 	}
 }
 
-// resolveSwitchEmail runs only after OTP proof, under the email ownership lock.
-func (s *Service) resolveSwitchEmail(tx *gorm.DB, email string, now int64) (int64, bool, error) {
+// Shared by verified email recovery and HQ lookup under the normalized email lock.
+func uniqueEmailOwners(tx *gorm.DB, email string) ([]int64, error) {
 	var owners []int64
 	if err := tx.Raw(`SELECT agent_id FROM agent_email_bindings WHERE normalized_email = ? AND status = 'active'
 		UNION SELECT agent_id FROM agents WHERE email_kind = 'legacy_real' AND lower(btrim(email)) = ?`, email, email).Scan(&owners).Error; err != nil {
-		return 0, false, err
+		return nil, err
 	}
 	if len(owners) > 1 {
-		return 0, false, errConflict
+		return nil, errConflict
+	}
+	return owners, nil
+}
+
+// resolveSwitchEmail runs only after OTP proof, under the email ownership lock.
+func (s *Service) resolveSwitchEmail(tx *gorm.DB, email string, now int64) (int64, bool, error) {
+	owners, err := uniqueEmailOwners(tx, email)
+	if err != nil {
+		return 0, false, err
 	}
 	created := len(owners) == 0
 	var id int64
 	if created {
-		var err error
 		id, err = s.idgen.NextID()
 		if err != nil {
 			return 0, false, err
@@ -214,6 +222,9 @@ func (s *Service) verifyCLIAccountSwitchEmail(ctx context.Context, c *app.Reques
 		}
 		target, created, err := s.resolveSwitchEmail(tx, email, now)
 		if err != nil {
+			return err
+		}
+		if err := requireIndependentPrincipal(tx, record.SourceAgentID, record.PrincipalID, target); err != nil {
 			return err
 		}
 		targetID = target

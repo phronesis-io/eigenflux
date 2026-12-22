@@ -143,7 +143,7 @@ func newRefreshPostgresFixture(t *testing.T) *refreshPostgresFixture {
 	t.Cleanup(func() { sqlDB.Close() })
 	for _, statement := range []string{
 		`CREATE TEMP TABLE agents (agent_id BIGINT PRIMARY KEY, identity_state TEXT)`,
-		`CREATE TEMP TABLE agent_principals (principal_id BIGINT PRIMARY KEY, agent_id BIGINT, key_fingerprint TEXT, status TEXT, revoked_at BIGINT)`,
+		`CREATE TEMP TABLE agent_principals (principal_id BIGINT PRIMARY KEY, agent_id BIGINT, key_fingerprint TEXT, status TEXT, revoked_at BIGINT, hq_session_id UUID)`,
 		`CREATE TEMP TABLE agent_onboarding_v2 (agent_id BIGINT PRIMARY KEY, state TEXT)`,
 		`CREATE TEMP TABLE agent_credential_sessions (session_id BIGSERIAL PRIMARY KEY, principal_id BIGINT, family_id TEXT, access_token_hash TEXT, refresh_token_hash TEXT, audience TEXT, scopes TEXT[], rotation_counter BIGINT DEFAULT 0, issued_at BIGINT, expires_at BIGINT, absolute_expires_at BIGINT, last_seen_at BIGINT, revoked_at BIGINT, replaced_by_session_id BIGINT, rotation_request_id TEXT, rotation_request_hash TEXT, access_refresh_required BOOLEAN DEFAULT FALSE)`,
 		`CREATE TEMP TABLE agent_signature_nonces (nonce_hash TEXT PRIMARY KEY, key_fingerprint TEXT, domain TEXT, expires_at BIGINT, created_at BIGINT, consumed_at BIGINT)`,

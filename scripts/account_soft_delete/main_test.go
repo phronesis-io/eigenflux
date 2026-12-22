@@ -94,6 +94,23 @@ func TestPostgresAccountSoftDelete(t *testing.T) {
 		t.Fatal("retry accepted wrong email")
 	}
 
+	// A managed child is never a disposable placeholder. Both identities
+	// and the audit transaction must survive a rejected deletion.
+	parent, child := seed+3, seed+4
+	mainEmail := fmt.Sprintf("hq-%d@fixture.example", seed)
+	childEmail := fmt.Sprintf("child-%d@identity.invalid", seed)
+	add(parent, mainEmail, "legacy_real")
+	add(child, childEmail, "internal_alias")
+	exec(`INSERT INTO agent_ownerships(agent_id,issuer,hq_user_id,identity_key,created_at,updated_at)
+        VALUES ($1,$3,'10000000-0000-0000-0000-000000000001','main',1,1),
+               ($2,$3,'10000000-0000-0000-0000-000000000001','10000000-0000-0000-0000-000000000002',1,1)`, parent, child, fmt.Sprint(seed))
+	for id, email := range map[int64]string{parent: mainEmail, child: childEmail} {
+		_, err := deactivate(ctx, db, request{agentID: id, email: email, apply: true, ticket: "managed"})
+		if err == nil || !stillActive(id) || number("SELECT count(*) FROM account_soft_delete_audit WHERE agent_id=$1", id) != 0 {
+			t.Fatal("managed identity deleted or partial audit persisted")
+		}
+	}
+
 	// A failure in the final account update must roll back session changes and audit.
 	add(seed+2, fmt.Sprintf("deleted-%d@identity.invalid", other), "internal_alias")
 	if _, err = deactivate(ctx, db, request{agentID: other, email: otherEmail, apply: true, ticket: "collision"}); err == nil {

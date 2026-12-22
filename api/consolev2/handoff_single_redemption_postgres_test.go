@@ -50,7 +50,7 @@ func TestHandoffSingleRedemptionPostgres(t *testing.T) {
 	for _, query := range []string{
 		`CREATE TEMP TABLE agents (agent_id BIGINT PRIMARY KEY, identity_state TEXT, agent_name TEXT, agent_name_en TEXT, short_id TEXT) ON COMMIT DROP`,
 		`CREATE TEMP TABLE agent_email_bindings (agent_id BIGINT, normalized_email TEXT, status TEXT, verification_state TEXT, updated_at BIGINT, binding_id BIGINT) ON COMMIT DROP`,
-		`CREATE TEMP TABLE agent_principals (principal_id BIGINT PRIMARY KEY, agent_id BIGINT, status TEXT, revoked_at BIGINT) ON COMMIT DROP`,
+		`CREATE TEMP TABLE agent_principals (principal_id BIGINT PRIMARY KEY, agent_id BIGINT, status TEXT, revoked_at BIGINT, hq_session_id UUID) ON COMMIT DROP`,
 		`CREATE TEMP TABLE console_v2_sessions (session_id VARCHAR(128) PRIMARY KEY, agent_id BIGINT, principal_id BIGINT, session_secret_hash TEXT, csrf_secret_hash TEXT, status TEXT, scopes TEXT[], client_capabilities TEXT[], issued_at BIGINT, idle_expires_at BIGINT, absolute_expires_at BIGINT, last_seen_at BIGINT, auth_method TEXT, recent_auth_at BIGINT, revoked_at BIGINT) ON COMMIT DROP`,
 		`CREATE TEMP TABLE console_v2_handoffs (ticket_hash TEXT PRIMARY KEY, agent_id BIGINT, principal_id BIGINT, console_scope TEXT[], client_capabilities TEXT[], browser_nonce_hash TEXT, expires_at BIGINT, consumed_at BIGINT, revoked_at BIGINT) ON COMMIT DROP`,
 		`CREATE TEMP TABLE agent_cli_account_switches (switch_id_hash TEXT, source_agent_id BIGINT, target_agent_id BIGINT, principal_id BIGINT, source_console_session_id TEXT, target_console_session_id TEXT, status TEXT, ownership_verified_at BIGINT, expires_at BIGINT, completed_at BIGINT, created_at BIGINT) ON COMMIT DROP`,

@@ -157,9 +157,7 @@ func (s *Service) getConsoleSession(_ context.Context, c *app.RequestContext) {
 	if identity.IsOfficial {
 		verificationLevel = "official"
 	}
-	// Agent-key possession authenticates the local runtime, but it does not
-	// prove which human owns the Console account. Only a verified email binding
-	// completes the claim step.
+	// Ownership of this browser session is distinct from public email verification.
 	legacyIdentityTrusted := identity.LegacyIdentityTrusted
 	emailBound := identity.EmailVerified
 	runtime, runtimeName, runtimeVersion := consoleSessionRuntime(
@@ -179,6 +177,7 @@ func (s *Service) getConsoleSession(_ context.Context, c *app.RequestContext) {
 		"created_at":              identity.CreatedAt,
 		"email":                   identity.BoundEmail,
 		"email_bound":             emailBound,
+		"owner_verified":          hqConsoleOwner(c) != "",
 		"legacy_identity_trusted": legacyIdentityTrusted,
 		"verification_level":      verificationLevel,
 		"runtime":                 runtime,
@@ -281,10 +280,48 @@ type putDraftResponse struct {
 	BlockedPaths    []string                   `json:"blocked_paths"`
 }
 
+// A tab may retain A's draft while another tab changes the active cookie to B.
+// Require the same HQ target on both sides, including after session fallback.
+func matchesOnboardingTarget(c *app.RequestContext, id int64) bool {
+	expected := ""
+	if hqConsoleOwner(c) != "" {
+		expected = strconv.FormatInt(id, 10)
+	}
+	if string(c.GetHeader("X-HQ-Agent-ID")) != expected {
+		fail(c, http.StatusConflict, "HANDOFF_SESSION_MISMATCH", "Console session does not match the target Agent", nil)
+		return false
+	}
+	return true
+}
+
+// Recheck before idempotency replay or a write, after acquiring the session lock.
+func (s *Service) checkHQOnboarding(ctx context.Context, tx *gorm.DB, c *app.RequestContext, id int64) error {
+	sid := hqConsoleOwner(c)
+	if sid == "" {
+		return nil
+	}
+	sessionID, _ := c.Get("console_session_id")
+	principalID, _ := c.Get("principal_id")
+	var principal int64
+	if err := tx.Raw(`SELECT principal_id FROM console_v2_sessions
+		WHERE session_id = ? AND agent_id = ? AND principal_id = ? AND status = 'active'
+		  AND ? = ANY(scopes) FOR UPDATE`, sessionID, id, principalID, "hq:owner:"+sid).Scan(&principal).Error; err != nil {
+		return err
+	}
+	if principal == 0 {
+		return errUnauthorized
+	}
+	_, err := s.hqRenew(ctx, tx, principal, id, time.Now().UnixMilli(), sid)
+	return err
+}
+
 func (s *Service) putOnboardingDraft(ctx context.Context, c *app.RequestContext) {
 	id, ok := agentID(c)
 	if !ok {
 		fail(c, http.StatusUnauthorized, "AGENT_AUTH_REQUIRED", "Agent V2 authentication is required", nil)
+		return
+	}
+	if !matchesOnboardingTarget(c, id) {
 		return
 	}
 	var req putDraftRequest
@@ -330,6 +367,9 @@ func (s *Service) putOnboardingDraft(ctx context.Context, c *app.RequestContext)
 	var currentRevision int64
 	conflictReason := "revision_update_conflict"
 	err := s.db.Transaction(func(tx *gorm.DB) error {
+		if err := s.checkHQOnboarding(ctx, tx, c, id); err != nil {
+			return err
+		}
 		var prior struct {
 			RequestHash string `gorm:"column:request_hash"`
 			Response    string `gorm:"column:response_snapshot"`
@@ -426,6 +466,10 @@ func (s *Service) putOnboardingDraft(ctx context.Context, c *app.RequestContext)
 			VALUES (?, 'onboarding_draft_put', ?, ?, ?::jsonb, ?, ?)`, id, req.IdempotencyKey,
 			requestHash, string(snapshot), now+int64(24*time.Hour/time.Millisecond), now).Error
 	})
+	if errors.Is(err, errUnauthorized) {
+		fail(c, http.StatusUnauthorized, "CONSOLE_SESSION_REQUIRED", "Console V2 session is required", nil)
+		return
+	}
 	if err != nil && (errors.Is(err, errConflict) || isUniqueViolation(err)) {
 		found, hashConflict, replayErr := s.loadIdempotentResponse(id, "onboarding_draft_put", req.IdempotencyKey, requestHash, &response)
 		switch {
@@ -475,6 +519,9 @@ func (s *Service) getOnboardingDraft(_ context.Context, c *app.RequestContext) {
 	id, ok := agentID(c)
 	if !ok {
 		fail(c, http.StatusUnauthorized, "CONSOLE_SESSION_REQUIRED", "Console V2 session is required", nil)
+		return
+	}
+	if !matchesOnboardingTarget(c, id) {
 		return
 	}
 	state, draft, err := s.loadOnboarding(id)
@@ -873,6 +920,9 @@ func (s *Service) confirmOnboardingStep(ctx context.Context, c *app.RequestConte
 		fail(c, http.StatusUnauthorized, "CONSOLE_SESSION_REQUIRED", "Console V2 session is required", nil)
 		return
 	}
+	if !matchesOnboardingTarget(c, id) {
+		return
+	}
 	sessionValue, hasSession := c.Get("console_session_id")
 	sessionID, sessionOK := sessionValue.(string)
 	if !hasSession || !sessionOK || sessionID == "" {
@@ -902,6 +952,9 @@ func (s *Service) confirmOnboardingStep(ctx context.Context, c *app.RequestConte
 	confirmedIntentCount := 0
 	now := time.Now().UnixMilli()
 	err := s.db.Transaction(func(tx *gorm.DB) error {
+		if err := s.checkHQOnboarding(ctx, tx, c, id); err != nil {
+			return err
+		}
 		stage = "idempotency"
 		var prior struct {
 			RequestHash string `gorm:"column:request_hash"`
@@ -953,7 +1006,7 @@ func (s *Service) confirmOnboardingStep(ctx context.Context, c *app.RequestConte
 		)`, sessionID, id, sessionID, id, sessionID, id, now).Scan(&emailVerifiedForSession).Error; err != nil {
 			return err
 		}
-		if !emailVerifiedForSession {
+		if !emailVerifiedForSession && hqConsoleOwner(c) == "" {
 			return errEmailBindingRequired
 		}
 		stage = "read_draft"
@@ -1065,6 +1118,10 @@ func (s *Service) confirmOnboardingStep(ctx context.Context, c *app.RequestConte
 			VALUES (?, 'onboarding_confirm', ?, ?, ?::jsonb, ?, ?)`, id, req.IdempotencyKey,
 			requestHash, string(snapshot), now+int64(24*time.Hour/time.Millisecond), now).Error
 	})
+	if errors.Is(err, errUnauthorized) {
+		fail(c, http.StatusUnauthorized, "CONSOLE_SESSION_REQUIRED", "Console V2 session is required", nil)
+		return
+	}
 	if err != nil && (errors.Is(err, errConflict) || isUniqueViolation(err)) {
 		found, hashConflict, replayErr := s.loadIdempotentResponse(id, "onboarding_confirm", req.IdempotencyKey, requestHash, &response)
 		switch {

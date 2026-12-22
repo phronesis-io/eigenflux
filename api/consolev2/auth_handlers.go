@@ -75,7 +75,7 @@ func (s *Service) issueBootstrapGrant(_ context.Context, c *app.RequestContext) 
 		fail(c, http.StatusBadRequest, "INVALID_REQUEST", "entitlement_id, idempotency_key, and a valid public_key are required", nil)
 		return
 	}
-	if len([]rune(req.Channel)) > 64 || len([]rune(req.Policy)) > 64 {
+	if req.Channel == hqChannel || len([]rune(req.Channel)) > 64 || len([]rune(req.Policy)) > 64 {
 		fail(c, http.StatusBadRequest, "INVALID_REQUEST", "channel or policy exceeds its length limit", nil)
 		return
 	}
@@ -389,6 +389,7 @@ func (s *Service) provision(ctx context.Context, c *app.RequestContext) {
 	var agentID, principalID, expiresAt int64
 	created := false
 	var attribution install.ProvisionAttribution
+	var hq hqRequest
 	reason := "transaction_failed"
 	err = db.Transaction(func(tx *gorm.DB) error {
 		if err := tx.Exec(`SELECT pg_advisory_xact_lock(hashtextextended(?, 0))`, keyFingerprint).Error; err != nil {
@@ -401,6 +402,7 @@ func (s *Service) provision(ctx context.Context, c *app.RequestContext) {
 			return err
 		}
 		var receipt struct {
+			Managed             bool
 			AgentID             int64          `gorm:"column:agent_id"`
 			PrincipalID         int64          `gorm:"column:principal_id"`
 			ExpiresAt           int64          `gorm:"column:expires_at"`
@@ -414,7 +416,7 @@ func (s *Service) provision(ctx context.Context, c *app.RequestContext) {
 			OnboardingState     string         `gorm:"column:onboarding_state"`
 			CurrentStep         int16          `gorm:"column:current_step"`
 		}
-		if err := tx.Raw(`SELECT p.agent_id, cs.principal_id, cs.expires_at, cs.absolute_expires_at,
+		if err := tx.Raw(`SELECT p.agent_id, cs.principal_id, cs.expires_at, cs.absolute_expires_at, p.hq_session_id IS NOT NULL AS managed,
 			cs.revoked_at, cs.rotation_request_hash, cs.scopes, p.status AS principal_status,
 			p.revoked_at AS principal_revoked_at, a.identity_state,
 			COALESCE(o.state, 'in_progress') AS onboarding_state, COALESCE(o.current_step, 2) AS current_step
@@ -437,6 +439,11 @@ func (s *Service) provision(ctx context.Context, c *app.RequestContext) {
 				reason = "receipt_invalid"
 				return errUnauthorized
 			}
+			if receipt.Managed {
+				if _, err := s.hqRenew(ctx, tx, receipt.PrincipalID, receipt.AgentID, now, ""); err != nil {
+					return err
+				}
+			}
 			if expectedAgentID != 0 && receipt.AgentID != expectedAgentID {
 				reason = "agent_binding_mismatch"
 				return errUnauthorized
@@ -451,6 +458,15 @@ func (s *Service) provision(ctx context.Context, c *app.RequestContext) {
 			}
 			reason = "transaction_commit_failed"
 			return nil
+		}
+		// All HQ actions acquire the user lock before the grant row. A concurrent
+		// login or another Bot can finish without creating a false conflict.
+		if s.hq.secret != "" {
+			if err := tx.Exec(`SELECT pg_advisory_xact_lock(hashtextextended('hq:' || (hq_context->>'hq_user_id'),0))
+				FROM agent_bootstrap_grants WHERE jti_hash=? AND channel=? AND key_fingerprint=?`,
+				hashString(req.BootstrapGrant), hqChannel, keyFingerprint).Error; err != nil {
+				return err
+			}
 		}
 		var grant struct {
 			Fingerprint  string `gorm:"column:key_fingerprint"`
@@ -473,6 +489,21 @@ func (s *Service) provision(ctx context.Context, c *app.RequestContext) {
 			reason = "agent_binding_mismatch"
 			return errUnauthorized
 		}
+		if grant.Channel == hqChannel {
+			reason = "hq_owner_required"
+			verified, err := s.hqProvision(ctx, tx, req.BootstrapGrant, req.Nonce, grant.SubjectAgent, now)
+			if err != nil {
+				return err
+			}
+			hq = verified
+			if req.Ref != "" {
+				return errConflict
+			}
+			// A new Home sends a default draft even when attaching an existing Agent.
+			if grant.SubjectAgent != nil {
+				hasDraft = false
+			}
+		}
 		var nonceCount int64
 		if err := tx.Raw(`SELECT COUNT(*) FROM agent_signature_nonces
 			WHERE nonce_hash = ? AND key_fingerprint = ? AND domain = 'provision'
@@ -486,6 +517,7 @@ func (s *Service) provision(ctx context.Context, c *app.RequestContext) {
 		}
 
 		var existing struct {
+			Managed         bool
 			PrincipalID     int64  `gorm:"column:principal_id"`
 			AgentID         int64  `gorm:"column:agent_id"`
 			Status          string `gorm:"column:status"`
@@ -494,7 +526,7 @@ func (s *Service) provision(ctx context.Context, c *app.RequestContext) {
 			OnboardingState string `gorm:"column:onboarding_state"`
 			CurrentStep     int16  `gorm:"column:current_step"`
 		}
-		if err := tx.Raw(`SELECT p.principal_id, p.agent_id, p.status, p.revoked_at, a.identity_state,
+		if err := tx.Raw(`SELECT p.principal_id, p.agent_id, p.status, p.revoked_at, a.identity_state, p.hq_session_id IS NOT NULL AS managed,
 			COALESCE(o.state, 'in_progress') AS onboarding_state, COALESCE(o.current_step, 2) AS current_step
 			FROM agent_principals p JOIN agents a ON a.agent_id = p.agent_id
 			LEFT JOIN agent_onboarding_v2 o ON o.agent_id = p.agent_id
@@ -503,6 +535,10 @@ func (s *Service) provision(ctx context.Context, c *app.RequestContext) {
 			return err
 		}
 		if existing.PrincipalID != 0 {
+			if existing.Managed != (grant.Channel == hqChannel) || (existing.Managed && grant.SubjectAgent == nil) {
+				reason = "hq_device_mismatch"
+				return errUnauthorized
+			}
 			if existing.RevokedAt != nil || existing.IdentityState != "active" ||
 				(existing.Status != "active" && existing.Status != "limited") {
 				reason = "principal_inactive"
@@ -628,6 +664,12 @@ func (s *Service) provision(ctx context.Context, c *app.RequestContext) {
 			created = true
 		}
 
+		if grant.Channel == hqChannel {
+			reason = "hq_bind_failed"
+			if err := bindHQ(tx, hq, agentID, principalID, now, created); err != nil {
+				return err
+			}
+		}
 		grantUpdate := tx.Exec(`UPDATE agent_bootstrap_grants
 			SET status = 'consumed', consumed_at = ?, consumed_by_agent_id = ?
 			WHERE jti_hash = ? AND status = 'issued' AND consumed_at IS NULL AND expires_at >= ?
@@ -652,6 +694,9 @@ func (s *Service) provision(ctx context.Context, c *app.RequestContext) {
 			return errUnauthorized
 		}
 		expiresAt = now + int64(accessTTL/time.Millisecond)
+		if hq.Expires > 0 {
+			expiresAt = min(expiresAt, hq.Expires)
+		}
 		if err := tx.Exec(`INSERT INTO agent_credential_sessions
 			(principal_id, family_id, access_token_hash, refresh_token_hash, audience, scopes,
 			 rotation_counter, issued_at, expires_at, absolute_expires_at, last_seen_at,
@@ -684,11 +729,16 @@ func (s *Service) provision(ctx context.Context, c *app.RequestContext) {
 		failure.unavailable(reason, err)
 		return
 	}
+	if hq.Key != "" {
+		logger.Ctx(ctx).Info("hq_network", "action", "provision", "user_id", hq.User, "agent_id", agentID, "child", hq.Key != "main", "created", created)
+	}
 	// The callback claim requires a committed new-Agent provision for the ref.
 	// An authenticated receipt replay can retry delivery of that same signal.
 	install.SendProvisionedInstallConversions(req.Ref)
 	if created {
-		install.RecordGrowthProvision(db, req.Ref, agentID, observedRuntime.Name, wallNow)
+		if hq.Key == "" || hq.Key == "main" {
+			install.RecordGrowthProvision(db, req.Ref, agentID, observedRuntime.Name, wallNow)
+		}
 		if attribution.Channel != "" {
 			logger.Default().Info("install", "ev", "install_acq_channel", "ref", req.Ref,
 				"channel", attribution.Channel, "agent_id", agentID, "via", "v2_provision")
@@ -1025,6 +1075,7 @@ func (s *Service) refreshAgentSession(ctx context.Context, c *app.RequestContext
 	reason := "transaction_failed"
 	err = s.authenticationDB(ctx).Transaction(func(tx *gorm.DB) error {
 		var old struct {
+			Managed               bool
 			SessionID             int64          `gorm:"column:session_id"`
 			AgentID               int64          `gorm:"column:agent_id"`
 			PrincipalID           int64          `gorm:"column:principal_id"`
@@ -1044,7 +1095,7 @@ func (s *Service) refreshAgentSession(ctx context.Context, c *app.RequestContext
 		if err := tx.Raw(`SELECT cs.session_id, p.agent_id, cs.principal_id, cs.family_id, cs.scopes,
 			cs.rotation_counter, cs.absolute_expires_at, cs.revoked_at, cs.replaced_by_session_id,
 			p.key_fingerprint, p.status AS principal_status, p.revoked_at AS principal_revoked_at, COALESCE(o.state, '') AS onboarding_state,
-			a.identity_state, cs.access_refresh_required
+			a.identity_state, cs.access_refresh_required, p.hq_session_id IS NOT NULL AS managed
 			FROM agent_credential_sessions cs
 			JOIN agent_principals p ON p.principal_id = cs.principal_id
 			JOIN agents a ON a.agent_id = p.agent_id
@@ -1080,6 +1131,15 @@ func (s *Service) refreshAgentSession(ctx context.Context, c *app.RequestContext
 		if err := tx.Raw(`SELECT (extract(epoch FROM clock_timestamp())*1000)::bigint`).Scan(&now).Error; err != nil {
 			reason = "database_clock_failed"
 			return err
+		}
+		var hqExpiry int64
+		if old.Managed {
+			reason = "hq_session_check"
+			expiry, err := s.hqRenew(ctx, tx, old.PrincipalID, old.AgentID, now, "")
+			if err != nil {
+				return err
+			}
+			hqExpiry = expiry
 		}
 		if old.ReplacedBySessionID != nil {
 			var successor struct {
@@ -1162,6 +1222,9 @@ func (s *Service) refreshAgentSession(ctx context.Context, c *app.RequestContext
 			return errUnauthorized
 		}
 		expiresAt = now + int64(accessTTL/time.Millisecond)
+		if hqExpiry > 0 {
+			expiresAt = min(expiresAt, hqExpiry)
+		}
 		agentID, principalID, familyID, scopes = old.AgentID, old.PrincipalID, old.FamilyID, pq.StringArray(principalScopesForOnboarding(old.OnboardingState))
 		if err := tx.Raw(`INSERT INTO agent_credential_sessions
 			(principal_id, family_id, access_token_hash, refresh_token_hash, audience, scopes,
@@ -1252,9 +1315,19 @@ func (s *Service) createHandoff(ctx context.Context, c *app.RequestContext) {
 		return
 	}
 	clientCapabilities, validCapabilities := normalizeCapabilities(req.ClientCapabilities)
-	if !validCapabilities {
+	if !validCapabilities || hqConsoleSID(clientCapabilities) != "" {
 		fail(c, http.StatusBadRequest, "INVALID_CAPABILITIES", "client_capabilities are invalid", nil)
 		return
+	}
+	if containsScope(clientCapabilities, "account_switch_v1") {
+		if err := requireIndependentPrincipal(s.db.WithContext(ctx), agentID, principalID, agentID); err != nil {
+			if errors.Is(err, errConflict) {
+				fail(c, http.StatusConflict, "HANDOFF_IDENTITY_INVALID", handoffFailureMessage("HANDOFF_IDENTITY_INVALID"), nil)
+			} else {
+				fail(c, http.StatusInternalServerError, "HANDOFF_FAILED", "could not create handoff", nil)
+			}
+			return
+		}
 	}
 	observedRuntime, _ := runtimeidentity.Parse(string(c.GetHeader("X-Client-Host")))
 	deviceName, validDeviceName := normalizeDeviceName(string(c.GetHeader("X-Client-Device-Name")))
@@ -1303,7 +1376,7 @@ type exchangeRequest struct {
 	ReplaceAgentID string `json:"replace_agent_id,omitempty"`
 }
 
-func (s *Service) exchangeHandoff(_ context.Context, c *app.RequestContext) {
+func (s *Service) exchangeHandoff(ctx context.Context, c *app.RequestContext) {
 	var req exchangeRequest
 	if err := decodeBody(c, &req); err != nil || req.Ticket == "" || len(req.BrowserNonce) < 32 || len(req.BrowserNonce) > 256 {
 		fail(c, http.StatusBadRequest, "INVALID_REQUEST", "ticket and browser_nonce are required", nil)
@@ -1336,6 +1409,7 @@ func (s *Service) exchangeHandoff(_ context.Context, c *app.RequestContext) {
 			PrincipalStatus    string         `gorm:"column:principal_status"`
 			PrincipalRevokedAt *int64         `gorm:"column:principal_revoked_at"`
 			IdentityState      string         `gorm:"column:identity_state"`
+			HQSessionID        string         `gorm:"column:hq_session_id"`
 			Scopes             pq.StringArray `gorm:"column:console_scope;type:text[]"`
 			Capabilities       pq.StringArray `gorm:"column:client_capabilities;type:text[]"`
 			BrowserNonceHash   *string        `gorm:"column:browser_nonce_hash"`
@@ -1345,7 +1419,7 @@ func (s *Service) exchangeHandoff(_ context.Context, c *app.RequestContext) {
 		}
 		if err := tx.Raw(`SELECT h.agent_id, h.principal_id, p.agent_id AS principal_agent_id,
 			p.status AS principal_status, p.revoked_at AS principal_revoked_at, a.identity_state,
-			h.console_scope, h.client_capabilities,
+			p.hq_session_id, h.console_scope, h.client_capabilities,
 				h.browser_nonce_hash, h.expires_at, h.revoked_at, h.consumed_at
 				FROM console_v2_handoffs h
 				LEFT JOIN agent_principals p ON p.principal_id = h.principal_id
@@ -1388,6 +1462,19 @@ func (s *Service) exchangeHandoff(_ context.Context, c *app.RequestContext) {
 		if handoff.ConsumedAt != nil {
 			handoffErrorCode = "HANDOFF_CONSUMED"
 			return errUnauthorized
+		}
+		sid := hqConsoleSID(handoff.Scopes)
+		if handoff.HQSessionID != "" || sid != "" {
+			if sid == "" || sid != handoff.HQSessionID || containsScope(handoff.Capabilities, "account_switch_v1") {
+				handoffErrorCode = "HANDOFF_IDENTITY_INVALID"
+				return errUnauthorized
+			}
+			if _, err := s.hqRenew(ctx, tx, handoff.PrincipalID, handoff.AgentID, now, sid); err != nil {
+				handoffErrorCode = "HANDOFF_IDENTITY_INVALID"
+				return err
+			}
+			// An HQ session can confirm its pinned identity, never recover another one.
+			handoff.Capabilities = pq.StringArray{}
 		}
 		agentIDValue, principalID, scopes, clientCapabilities = handoff.AgentID, handoff.PrincipalID, handoff.Scopes, handoff.Capabilities
 		var slotErr error

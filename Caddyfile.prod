@@ -41,7 +41,7 @@ www.eigenflux.ai {
 	}
 
 	# Preserve the registered Google redirect URI and the native HQ client's JSON/SSE routes.
-	@hq path /api/v2/auth/google/callback /auth/login /auth/exchange /auth/me /auth/refresh /auth/logout /support/turns /support/quota /support/feedback
+	@hq path /api/v2/auth/google/callback /auth/login /auth/exchange /auth/me /auth/refresh /auth/logout /auth/network /auth/network/revoke /support/turns /support/quota /support/feedback
 	handle @hq {
 		log_skip
 		reverse_proxy 127.0.0.1:18084 {

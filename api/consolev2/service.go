@@ -79,6 +79,7 @@ type Service struct {
 	dashboardProfile         dashboardProfileClient
 	db                       *gorm.DB
 	idgen                    IDGenerator
+	hq                       hqNetwork
 	bootstrapSecret          string
 	otpPepper                string
 	testEmailPatterns        []string
@@ -191,7 +192,12 @@ func NewService(gdb *gorm.DB, idgen IDGenerator, cfg *config.Config) (*Service, 
 	if cfg.EnableAgentAttentionV1 && !cfg.EnableControlChannelV2 {
 		return nil, errors.New("ENABLE_AGENT_ATTENTION_V1 requires ENABLE_CONTROL_CHANNEL_V2")
 	}
+	hq := hqNetwork{secret: cfg.HQNetworkSecret, issuer: cfg.HQNetworkIssuer, sessionURL: cfg.HQSessionURL, childLimit: cfg.HQChildLimit, create: cfg.HQNetworkCreate}
+	if hq.secret != "" && (!hq.valid() || cfg.ConsoleV2BootstrapSecret == "" || hq.secret == cfg.ConsoleV2BootstrapSecret || hq.secret == cfg.ConsoleV2OTPPepper) {
+		return nil, errors.New("invalid HQ network configuration")
+	}
 	service := &Service{
+		hq:                       hq,
 		db:                       gdb,
 		idgen:                    idgen,
 		bootstrapSecret:          cfg.ConsoleV2BootstrapSecret,
@@ -358,6 +364,9 @@ func (s *Service) requireSameOrigin() app.HandlerFunc {
 // Register exposes only V2 routes. The caller controls registration with the
 // Console V2 feature flag, so disabled deployments retain the exact V1 surface.
 func (s *Service) Register(h *server.Hertz) {
+	if s.hq.secret != "" {
+		h.POST("/internal/hq/network", s.hqNetwork)
+	}
 	h.POST("/api/v2/bootstrap-grants", s.issueBootstrapGrant)
 	h.POST("/api/v2/agent-identities/recovery-challenges", s.issueExistingIdentityRecoveryChallenge)
 	if s.enablePublicRegistration {
@@ -783,6 +792,7 @@ func (s *Service) consoleSessionAuth(requireCSRF, page bool) app.HandlerFunc {
 		c.Set("console_session_id", session.SessionID)
 		c.Set("console_session_slot", slot)
 		c.Set("console_auth_method", session.AuthMethod)
+		c.Set("console_scopes", session.Scopes)
 		if session.RecentAuthAt != nil {
 			c.Set("console_recent_auth_at", *session.RecentAuthAt)
 		}
