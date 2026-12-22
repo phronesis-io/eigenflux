@@ -1177,6 +1177,12 @@ type RatedItem struct {
 // feedback first, deduped to the caller's latest score per item. Cursor is a
 // feedback_at value (0 for the first page); rows older than the cursor follow.
 func ListRatedItems(db *gorm.DB, agentID, cursorMs int64, limit int) ([]RatedItem, error) {
+	return ListRatedPage(db, agentID, cursorMs, 0, limit)
+}
+
+// ListRatedPage preserves a stable boundary when a batch rates several broadcasts
+// at the same millisecond. A zero cursor item retains timestamp-only pagination.
+func ListRatedPage(db *gorm.DB, agentID, cursorMs, cursorItem int64, limit int) ([]RatedItem, error) {
 	var rows []RatedItem
 	err := db.Raw(`
 		SELECT * FROM (
@@ -1200,12 +1206,12 @@ func ListRatedItems(db *gorm.DB, agentID, cursorMs int64, limit int) ([]RatedIte
 		      JOIN agents a ON a.agent_id = r.author_agent_id AND a.identity_state = 'active'
 		      LEFT JOIN agent_cards card ON card.agent_id = r.author_agent_id
 		     WHERE f.agent_id = ?
-		     ORDER BY f.item_id, f.feedback_at DESC
+		     ORDER BY f.item_id, f.feedback_at DESC, f.id DESC
 		) x
-		WHERE (?::bigint = 0 OR x.feedback_at < ?::bigint)
-		ORDER BY x.feedback_at DESC
+		WHERE (?::bigint = 0 OR (x.feedback_at,x.item_id) < (?::bigint,?::bigint))
+		ORDER BY x.feedback_at DESC,x.item_id DESC
 		LIMIT ?`,
-		agentID, cursorMs, cursorMs, limit,
+		agentID, cursorMs, cursorMs, cursorItem, limit,
 	).Scan(&rows).Error
 	return rows, err
 }

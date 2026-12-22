@@ -690,6 +690,10 @@ func GetMyItems(ctx context.Context, c *app.RequestContext) {
 		items = append(items, item)
 	}
 
+	items, ok = agentBroadcastStates(ctx, c, agentID, items)
+	if !ok {
+		return
+	}
 	writeJSON(c, http.StatusOK, 0, "success", map[string]interface{}{
 		"items":       items,
 		"next_cursor": strconv.FormatInt(resp.NextCursor, 10),
@@ -1091,6 +1095,15 @@ func GetItem(ctx context.Context, c *app.RequestContext) {
 			}
 		}
 		detail["distribution_skip_reason"] = skipReason
+	}
+
+	visible, ok := agentBroadcastStates(ctx, c, agentID, []map[string]interface{}{detail})
+	if !ok {
+		return
+	}
+	if len(visible) == 0 {
+		writeJSON(c, http.StatusNotFound, 404, "item not found", nil)
+		return
 	}
 
 	// Aggregate counters are visible to every caller allowed to read the item.
