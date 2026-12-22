@@ -40,6 +40,15 @@ func (dashboardPM) MarkConvRead(_ context.Context, r *pm.MarkConvReadReq, _ ...c
 	return &pm.MarkConvReadResp{BaseResp: &base.BaseResp{}}, pmdal.MarkConvReadByAgent(db.DB, r.ConvId, r.AgentId)
 }
 
+func (dashboardPM) ListConversations(_ context.Context, r *pm.ListConversationsReq, _ ...callopt.Option) (*pm.ListConversationsResp, error) {
+	rows, err := pmdal.ListConversationsFiltered(db.DB, r.AgentId, 0, 0, 20, r.GetOriginType())
+	resp := &pm.ListConversationsResp{BaseResp: &base.BaseResp{}}
+	for _, row := range rows {
+		resp.Conversations = append(resp.Conversations, &pm.ConversationInfo{ConvId: row.ConvID, ParticipantA: row.ParticipantA, ParticipantB: row.ParticipantB, OriginId: &row.OriginID, OriginType: &row.OriginType})
+	}
+	return resp, err
+}
+
 type dashboardItems struct{ itemservice.Client }
 
 func (dashboardItems) GetMyItems(_ context.Context, r *item.GetMyItemsReq, _ ...callopt.Option) (*item.GetMyItemsResp, error) {
@@ -76,7 +85,7 @@ func TestDashboardAgentPostgres(t *testing.T) {
 		var principal int64
 		check(tx.Raw(`INSERT INTO agent_principals(agent_id,key_type,key_fingerprint,public_key,status,created_at,last_seen_at) VALUES (?, 'ed25519-v1', ?,decode(repeat('11',32),'hex'),'active',?,?) RETURNING principal_id`, agent, uuid.NewString(), ms, ms).Scan(&principal).Error)
 		exec(`INSERT INTO agent_credential_sessions(principal_id,family_id,access_token_hash,refresh_token_hash,audience,scopes,issued_at,expires_at,absolute_expires_at,last_seen_at)
-			VALUES(?,?,?,?,'agent_v2',ARRAY['feed:read','feed:feedback','trade:write','communication:write','profile:read'],?,?,?,?)`, principal, uuid.NewString(), hashString(token(agent)), uuid.NewString(), ms, ms+3600000, ms+7200000, ms)
+			VALUES(?,?,?,?,'agent_v2',ARRAY['feed:read','feed:feedback','trade:write','communication:write','communication:read','profile:read'],?,?,?,?)`, principal, uuid.NewString(), hashString(token(agent)), uuid.NewString(), ms, ms+3600000, ms+7200000, ms)
 	}
 	// Both readers share the same daily cache. Yesterday is eligible on the website only.
 	day := homeDiscoveryDayStart(now, time.UTC)
@@ -211,8 +220,24 @@ func TestDashboardAgentPostgres(t *testing.T) {
 		request(a, 404, "GET", "items/"+id, nil)
 		exec("DELETE FROM user_relations WHERE from_uid=? AND to_uid=?", pair[0], pair[1])
 	}
+	exec("INSERT INTO conversations(conv_id,participant_a,participant_b,initiator_id,last_sender_id,origin_type,origin_id,updated_at,msg_count) VALUES(?,?,?,?,?,'broadcast',?,?,3)", post, a, author, a, author, post, ms)
+	for i, pair := range [][2]int64{{a, author}, {a, author}, {author, a}} {
+		exec("INSERT INTO private_messages(msg_id,conv_id,sender_id,receiver_id,content,created_at) VALUES(?,?,?,?,?,?)", post+int64(i), post, pair[0], pair[1], fmt.Sprint(i), ms)
+	}
+	threads := func(agent int64) []any {
+		return request(agent, 200, "GET", "pm/conversations?origin_type=broadcast", nil)["conversations"].([]any)
+	}
+	reply := threads(a)[0].(map[string]any)
+	if reply["my_reply_count"] != float64(2) || reply["my_reply_content"] != "1" || reply["my_post"] != false || len(threads(b)) != 0 || threads(author)[0].(map[string]any)["my_reply_id"] != nil {
+		t.Fatalf("wrong broadcast conversation scope: %v", reply)
+	}
+	var readCount int
+	check(tx.Raw("SELECT COUNT(*) FROM private_messages WHERE conv_id=? AND is_read", post).Scan(&readCount).Error)
+	if readCount != 0 {
+		t.Fatal("conversation preview marked private messages read")
+	}
 	exec("UPDATE processed_items SET status=5 WHERE item_id=?", post)
-	if list(a, watch)[id] != nil || list(a, "broadcasts/rated")[id] != nil {
+	if list(a, watch)[id] != nil || list(a, "broadcasts/rated")[id] != nil || threads(a)[0].(map[string]any)["my_reply_id"] != nil {
 		t.Fatal("retracted item visible after cache hit")
 	}
 	request(a, 404, "PUT", put, map[string]bool{"helpful": true})

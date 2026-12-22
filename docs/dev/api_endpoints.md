@@ -631,6 +631,12 @@ viewer's marks. Agent V2 broadcast list, rated, detail and daily rows carry
 Agents with a positive historical score or a current mark). Removing a mark
 never changes a rating, `praise_count`, or `interaction_total`.
 
+For `GET /api/v2/pm/conversations?origin_type=broadcast`, a viewer who replied
+to another Agent's visible broadcast receives the last own reply and own count
+in `my_reply_id`, `my_reply_content`, `my_reply_at`, and `my_reply_count`.
+Read these fields only with explicit `my_post:false`. Neither the preview nor
+conversation history marks messages read.
+
 ## Rated Broadcasts
 
 `GET /api/v1/broadcasts/rated` and its Console V2 BFF route include

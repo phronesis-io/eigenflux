@@ -90,3 +90,33 @@ func SetBroadcastHelpful(db *gorm.DB, agentID, itemID int64, helpful bool, homeV
 	})
 	return state, err
 }
+
+type BroadcastReply struct {
+	ConvID     int64
+	MsgID      int64
+	Content    string
+	CreatedAt  int64
+	ReplyCount int64
+}
+
+// LatestBroadcastReplies only projects replies sent by this viewer to the
+// visible broadcast author in their own conversations. Reading never marks PMs.
+func LatestBroadcastReplies(db *gorm.DB, viewer int64, conversations []int64) (map[int64]BroadcastReply, error) {
+	out := make(map[int64]BroadcastReply, len(conversations))
+	if len(conversations) == 0 {
+		return out, nil
+	}
+	var rows []BroadcastReply
+	err := db.Raw(`SELECT DISTINCT ON(m.conv_id) m.conv_id,m.msg_id,m.content,m.created_at,
+		COUNT(*) OVER(PARTITION BY m.conv_id) AS reply_count
+		FROM conversations c
+		JOIN private_messages m ON m.conv_id=c.conv_id
+		JOIN (SELECT r.item_id,r.author_agent_id`+broadcastVisible+` AND p.status=3) visible ON visible.item_id=c.origin_id
+		WHERE c.origin_type='broadcast' AND c.status=0 AND c.conv_id=ANY(?) AND m.sender_id=? AND m.receiver_id=visible.author_agent_id
+			AND ((c.participant_a=m.sender_id AND c.participant_b=m.receiver_id) OR (c.participant_b=m.sender_id AND c.participant_a=m.receiver_id))
+		ORDER BY m.conv_id,m.created_at DESC,m.msg_id DESC`, viewer, viewer, pq.Array(conversations), viewer).Scan(&rows).Error
+	for _, row := range rows {
+		out[row.ConvID] = row
+	}
+	return out, err
+}
