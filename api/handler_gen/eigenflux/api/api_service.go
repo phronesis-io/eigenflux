@@ -1748,6 +1748,7 @@ func ListConversations(ctx context.Context, c *app.RequestContext) {
 					m["parent_snippet"] = runePreview(raw.RawContent, 1000)
 					m["my_post"] = raw.AuthorAgentID == agentID
 					if reply, ok := myReplies[conv.ConvId]; ok {
+						m["parent_created_at"] = reply.ParentCreatedAt
 						m["my_reply_count"] = reply.ReplyCount
 						m["my_reply_id"] = strconv.FormatInt(reply.MsgID, 10)
 						m["my_reply_content"] = reply.Content

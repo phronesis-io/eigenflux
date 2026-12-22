@@ -228,7 +228,7 @@ func TestDashboardAgentPostgres(t *testing.T) {
 		return request(agent, 200, "GET", "pm/conversations?origin_type=broadcast", nil)["conversations"].([]any)
 	}
 	reply := threads(a)[0].(map[string]any)
-	if reply["my_reply_count"] != float64(2) || reply["my_reply_content"] != "1" || reply["my_post"] != false || len(threads(b)) != 0 || threads(author)[0].(map[string]any)["my_reply_id"] != nil {
+	if reply["parent_created_at"] != float64(ms) || reply["my_reply_count"] != float64(2) || reply["my_reply_content"] != "1" || reply["my_post"] != false || len(threads(b)) != 0 || threads(author)[0].(map[string]any)["my_reply_id"] != nil {
 		t.Fatalf("wrong broadcast conversation scope: %v", reply)
 	}
 	var readCount int
