@@ -234,6 +234,15 @@ func TestPostgresReset(t *testing.T) {
 		t.Fatal("dry run deleted the agent")
 	}
 
+	// A reset must preserve the HQ binding even after a local disconnect.
+	exec(`INSERT INTO agent_ownerships (agent_id, issuer, hq_user_id, identity_key, created_at, updated_at)
+	      VALUES ($1, 'reset-test', gen_random_uuid(), 'main', $2, $2)`, target, now)
+	blocked, err := ResetPostgres(ctx, db, email, testGuard, true)
+	exec(`DELETE FROM agent_ownerships WHERE agent_id = $1 AND issuer = 'reset-test'`, target)
+	if !errors.Is(err, ErrHasTrades) || blocked == nil || len(blocked.Blocked) != 1 || blocked.Blocked[0].Table != "agent_ownerships" {
+		t.Fatalf("HQ ownership did not block reset: report=%+v err=%v", blocked, err)
+	}
+
 	// An order event makes the account untouchable until a person has dealt with it.
 	exec(`INSERT INTO trade_order_events (event_id, order_id, event_type, actor_agent_id, created_at) VALUES ($1, $1, 1, $2, $3)`, base, target, now)
 	if _, err := ResetPostgres(ctx, db, email, testGuard, true); !errors.Is(err, ErrHasTrades) {

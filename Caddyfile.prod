@@ -41,7 +41,7 @@ www.eigenflux.ai {
 	}
 
 	# Match only registered HQ endpoints. Website email login stays on the gateway.
-	@hq path /api/v2/auth/google/callback /auth/account /auth/callback/apple /auth/callback/wechat /auth/notifications/apple /remote/devices /remote/state /remote/offers /remote/claim /remote/confirm /remote/revoke /remote/ws /remote/ws/v2 /remote/push/register /remote/push/notify /auth/login /auth/exchange /auth/me /auth/refresh /auth/logout /support/turns /support/quota /support/feedback
+	@hq path /api/v2/auth/google/callback /auth/account /auth/callback/apple /auth/callback/wechat /auth/notifications/apple /remote/devices /remote/state /remote/offers /remote/claim /remote/confirm /remote/revoke /remote/ws /remote/ws/v2 /remote/push/register /remote/push/notify /auth/login /auth/exchange /auth/me /auth/refresh /auth/logout /auth/network /auth/network/revoke /support/turns /support/quota /support/feedback
 	handle @hq {
 		log_skip
 		reverse_proxy 127.0.0.1:18084 {

@@ -111,18 +111,26 @@ func homeDiscoveryCountryCode(privateJSON string) string {
 	return todayCountryCode(cardString(privateCard, "geo"))
 }
 
+func (s *Service) homeLocation(ctx context.Context, id int64) (*time.Location, string, error) {
+	var privateCard string
+	if err := s.db.WithContext(ctx).Raw(`SELECT COALESCE(private_card, '{}'::jsonb)::text
+		FROM agent_cards WHERE agent_id = ?`, id).Scan(&privateCard).Error; err != nil {
+		return nil, "", err
+	}
+	location, timezone := todayLocationFromPrivateCard(privateCard)
+	return location, timezone, nil
+}
+
 func (s *Service) getHomeDiscovery(ctx context.Context, c *app.RequestContext) {
 	requestCtx, cancelRequest := context.WithTimeout(ctx, homeRefreshTimeout)
 	defer cancelRequest()
 	agentIDValue, _ := agentID(c)
 	now := time.Now()
-	var privateCard string
-	if err := s.db.WithContext(requestCtx).Raw(`SELECT COALESCE(private_card, '{}'::jsonb)::text
-		FROM agent_cards WHERE agent_id = ?`, agentIDValue).Scan(&privateCard).Error; err != nil {
+	location, timezone, err := s.homeLocation(requestCtx, agentIDValue)
+	if err != nil {
 		fail(c, http.StatusInternalServerError, "HOME_DISCOVERY_FAILED", "failed to load home discovery timezone", nil)
 		return
 	}
-	location, timezone := todayLocationFromPrivateCard(privateCard)
 	start := homeDiscoveryDayStart(now, location)
 	cacheKey, err := s.homeVisibilityCacheKey(requestCtx, homeDiscoveryCacheKey(timezone, start))
 	if err != nil {

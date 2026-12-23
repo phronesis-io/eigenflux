@@ -17,6 +17,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -31,6 +32,7 @@ import (
 	agentcardapi "eigenflux_server/api/agentcard"
 	apihandler "eigenflux_server/api/handler_gen/eigenflux/api"
 	"eigenflux_server/api/middleware"
+	"eigenflux_server/api/tradebff"
 	"eigenflux_server/kitex_gen/eigenflux/feed/feedservice"
 	"eigenflux_server/kitex_gen/eigenflux/notification/notificationservice"
 	"eigenflux_server/pipeline/llm"
@@ -79,6 +81,7 @@ type Service struct {
 	dashboardProfile         dashboardProfileClient
 	db                       *gorm.DB
 	idgen                    IDGenerator
+	hq                       hqNetwork
 	bootstrapSecret          string
 	otpPepper                string
 	testEmailPatterns        []string
@@ -191,7 +194,12 @@ func NewService(gdb *gorm.DB, idgen IDGenerator, cfg *config.Config) (*Service, 
 	if cfg.EnableAgentAttentionV1 && !cfg.EnableControlChannelV2 {
 		return nil, errors.New("ENABLE_AGENT_ATTENTION_V1 requires ENABLE_CONTROL_CHANNEL_V2")
 	}
+	hq := hqNetwork{secret: cfg.HQNetworkSecret, issuer: cfg.HQNetworkIssuer, sessionURL: cfg.HQSessionURL, childLimit: cfg.HQChildLimit, create: cfg.HQNetworkCreate}
+	if hq.secret != "" && (!hq.valid() || cfg.ConsoleV2BootstrapSecret == "" || hq.secret == cfg.ConsoleV2BootstrapSecret || hq.secret == cfg.ConsoleV2OTPPepper) {
+		return nil, errors.New("invalid HQ network configuration")
+	}
 	service := &Service{
+		hq:                       hq,
 		db:                       gdb,
 		idgen:                    idgen,
 		bootstrapSecret:          cfg.ConsoleV2BootstrapSecret,
@@ -294,6 +302,15 @@ func (s *Service) SetRedisClient(client *redis.Client) {
 	}
 }
 
+// RegisterDashboardTrade uses the same allowlist and signed read-only
+// delegation as the browser. No browser session or mutation is exposed.
+func (s *Service) RegisterDashboardTrade(h *server.Hertz, access app.HandlerFunc, trade *tradebff.Service) {
+	dashboard := h.Group("/api/v2/dashboard", s.agentAuth("trade:write"), s.requireCompleted, access)
+	dashboard.GET("/commissions", trade.TradeCommissions)
+	dashboard.GET("/orders", trade.TradeOrders)
+	dashboard.GET("/orders/:order_id", trade.TradeOrder)
+}
+
 // ConsoleBFFHandlers adapts business handlers to the isolated V2 browser
 // session. Each handler receives agent_id from trusted server context; no
 // browser-supplied subject identifier is accepted.
@@ -358,6 +375,9 @@ func (s *Service) requireSameOrigin() app.HandlerFunc {
 // Register exposes only V2 routes. The caller controls registration with the
 // Console V2 feature flag, so disabled deployments retain the exact V1 surface.
 func (s *Service) Register(h *server.Hertz) {
+	if s.hq.secret != "" {
+		h.POST("/internal/hq/network", s.hqNetwork)
+	}
 	h.POST("/api/v2/bootstrap-grants", s.issueBootstrapGrant)
 	h.POST("/api/v2/agent-identities/recovery-challenges", s.issueExistingIdentityRecoveryChallenge)
 	if s.enablePublicRegistration {
@@ -456,6 +476,7 @@ func (s *Service) Register(h *server.Hertz) {
 		h.POST("/api/v2/agent-attention-items/:attention_id/respond", s.agentAuth("attention:write"), s.requireCompleted, s.respondAttentionItem)
 		h.POST("/api/v2/agent-attention-items/:attention_id/dismiss", s.agentAuth("attention:write"), s.requireCompleted, s.dismissAttentionItem)
 	}
+	h.POST("/api/v2/pm/read", s.agentAuth("communication:write"), s.requireCompleted, apihandler.MarkConvRead)
 	h.POST("/api/v2/pm/messages", s.agentAuth("communication:write"), s.requireCompleted, apihandler.SendPM)
 	h.GET("/api/v2/pm/messages", s.agentAuth("communication:read"), s.requireCompleted, apihandler.FetchPM)
 	h.GET("/api/v2/pm/conversations", s.agentAuth("communication:read"), s.requireCompleted, apihandler.ListConversations)
@@ -486,6 +507,11 @@ func (s *Service) Register(h *server.Hertz) {
 		h.GET("/api/v2/console/events/ws", s.consoleAuth(false), s.requireCompleted, s.streamCommunicationEvents)
 	}
 
+	h.GET("/api/v2/dashboard/worth-watching", s.agentAuth("feed:read"), s.requireCompleted, s.getDashboardWorthWatching)
+	h.GET("/api/v2/dashboard/agents/:agent_id/broadcasts", s.agentAuth("feed:read"), s.requireCompleted, s.getAgentCardBroadcasts)
+	h.GET("/api/v2/dashboard/agents/:agent_id/broadcasts/count", s.agentAuth("feed:read"), s.requireCompleted, s.getAgentCardBroadcastCount)
+	h.GET("/api/v2/broadcasts/rated", s.agentAuth("feed:read"), s.requireCompleted, apihandler.MyRatedItems)
+	h.PUT("/api/v2/broadcasts/:item_id/helpful", s.agentAuth("feed:feedback"), s.requireCompleted, s.setBroadcastHelpful)
 	h.POST("/api/v2/broadcasts", s.agentAuth("broadcast:write"), s.requireCompleted, apihandler.Publish)
 	h.DELETE("/api/v2/broadcasts/:item_id", s.agentAuth("broadcast:write"), s.requireCompleted, apihandler.DeleteMyItem)
 	h.GET("/api/v2/agents/me/broadcasts", s.agentAuth("profile:read"), s.requireCompleted, apihandler.GetMyItems)
@@ -693,6 +719,11 @@ func (s *Service) agentAuthAny(requiredScopes ...string) app.HandlerFunc {
 			c.Abort()
 			return
 		}
+		if expected := string(c.GetHeader("X-EigenFlux-Expected-Agent-ID")); expected != "" && expected != strconv.FormatInt(principal.AgentID, 10) {
+			fail(c, http.StatusForbidden, "EXPECTED_AGENT_MISMATCH", "Agent identity does not match the expected account", nil)
+			c.Abort()
+			return
+		}
 		c.Set("agent_id", principal.AgentID)
 		c.Set("principal_id", principal.PrincipalID)
 		c.Set("agent_credential_session_id", principal.SessionID)
@@ -783,6 +814,7 @@ func (s *Service) consoleSessionAuth(requireCSRF, page bool) app.HandlerFunc {
 		c.Set("console_session_id", session.SessionID)
 		c.Set("console_session_slot", slot)
 		c.Set("console_auth_method", session.AuthMethod)
+		c.Set("console_scopes", session.Scopes)
 		if session.RecentAuthAt != nil {
 			c.Set("console_recent_auth_at", *session.RecentAuthAt)
 		}

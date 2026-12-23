@@ -85,7 +85,7 @@ func completeNoopCLIAccountSwitch(tx *gorm.DB, record cliAccountSwitchRecord, no
 		record.TargetAgentID != nil || record.Status != "pending_target" {
 		return errConflict
 	}
-	if err := validateNoopPrincipalBinding(tx, record); err != nil {
+	if err := requireIndependentPrincipal(tx, record.SourceAgentID, record.PrincipalID, record.SourceAgentID); err != nil {
 		return err
 	}
 	var activeCredentials int64
@@ -113,18 +113,20 @@ func completeNoopCLIAccountSwitch(tx *gorm.DB, record cliAccountSwitchRecord, no
 	return auditCLIAccountSwitch(tx, record, "completed_noop", now)
 }
 
-func validateNoopPrincipalBinding(tx *gorm.DB, record cliAccountSwitchRecord) error {
-	var principal struct {
-		AgentID int64  `gorm:"column:agent_id"`
-		KeyType string `gorm:"column:key_type"`
-		Status  string `gorm:"column:status"`
-	}
-	if err := tx.Raw(`SELECT agent_id, key_type, status FROM agent_principals
-		WHERE principal_id = ? AND revoked_at IS NULL FOR UPDATE`, record.PrincipalID).Scan(&principal).Error; err != nil {
+// HQ devices keep their original identity. A child cannot acquire an independent
+// login, or act as either side of a switch/recovery. A nonzero target denotes
+// a device transfer and retains the existing Ed25519 requirement.
+func requireIndependentPrincipal(tx *gorm.DB, sourceID, principalID, targetID int64) error {
+	var keyType string
+	if err := tx.Raw(`SELECT key_type FROM agent_principals
+		WHERE principal_id = ? AND agent_id = ? AND hq_session_id IS NULL
+		  AND status IN ('active', 'limited') AND revoked_at IS NULL
+		  AND NOT EXISTS (SELECT FROM agent_ownerships
+			WHERE agent_id IN (?, ?) AND identity_key <> 'main')
+		FOR UPDATE`, principalID, sourceID, sourceID, targetID).Scan(&keyType).Error; err != nil {
 		return err
 	}
-	if principal.AgentID != record.SourceAgentID || principal.KeyType != "ed25519-v1" ||
-		(principal.Status != "limited" && principal.Status != "active") {
+	if keyType == "" || (targetID != 0 && keyType != "ed25519-v1") {
 		return errConflict
 	}
 	return nil
@@ -137,18 +139,8 @@ func finalizeCLIAccountSwitch(tx *gorm.DB, record cliAccountSwitchRecord, now in
 		record.OwnershipVerifiedAt == nil || *record.OwnershipVerifiedAt <= 0 || *record.OwnershipVerifiedAt > now {
 		return errConflict
 	}
-	var principal struct {
-		AgentID int64  `gorm:"column:agent_id"`
-		KeyType string `gorm:"column:key_type"`
-		Status  string `gorm:"column:status"`
-	}
-	if err := tx.Raw(`SELECT agent_id, key_type, status FROM agent_principals
-		WHERE principal_id = ? FOR UPDATE`, record.PrincipalID).Scan(&principal).Error; err != nil {
+	if err := requireIndependentPrincipal(tx, record.SourceAgentID, record.PrincipalID, *record.TargetAgentID); err != nil {
 		return err
-	}
-	if principal.AgentID != record.SourceAgentID || principal.KeyType != "ed25519-v1" ||
-		(principal.Status != "limited" && principal.Status != "active") {
-		return errConflict
 	}
 	var target struct {
 		IdentityState   string `gorm:"column:identity_state"`
@@ -306,7 +298,7 @@ func (s *Service) confirmCLIAccountSwitch(_ context.Context, c *app.RequestConte
 			if record.SourceAgentID != targetAgentID {
 				return errConflict
 			}
-			if err := validateNoopPrincipalBinding(tx, record); err != nil {
+			if err := requireIndependentPrincipal(tx, record.SourceAgentID, record.PrincipalID, record.SourceAgentID); err != nil {
 				return err
 			}
 			resultAgentID = record.SourceAgentID
@@ -354,6 +346,9 @@ func (s *Service) confirmCLIAccountSwitch(_ context.Context, c *app.RequestConte
 			}
 			status = "completed"
 			return nil
+		}
+		if err := requireIndependentPrincipal(tx, record.SourceAgentID, record.PrincipalID, targetAgentID); err != nil {
+			return err
 		}
 		if record.Status == "pending_target" {
 			res := tx.Exec(`UPDATE agent_cli_account_switches SET target_agent_id = ?,

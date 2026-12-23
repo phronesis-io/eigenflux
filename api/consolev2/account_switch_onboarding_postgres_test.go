@@ -10,6 +10,8 @@ import (
 	"github.com/cloudwego/hertz/pkg/app"
 )
 
+const consoleOnboardingTestDraft = `{"identity_card":{"agent_name":"Switch continuation","bio":"Onboarding regression"},"security_boundary":{"recurring_publish":false,"auto_reply_pm":false,"auto_comment":false,"show_add_friend":true},"network_goal":"Find infrastructure signals","intent_actions":[{"watch_for":"infrastructure updates","trigger_when":"source is relevant","action_instruction":"analyze and report","action_policy":"analyze_only","priority":10}]}`
+
 // Continue the real OTP switch fixture through onboarding, including the
 // completed switch produced when the target email creates a new account.
 func testSwitchOnboardingContinuation(t *testing.T, s *Service, token string, principal int64) {
@@ -23,8 +25,7 @@ func testSwitchOnboardingContinuation(t *testing.T, s *Service, token string, pr
 	record, err := loadCLIAccountSwitch(s.db, token, false)
 	check(err)
 	id := *record.TargetAgentID
-	draft := `{"identity_card":{"agent_name":"Switch continuation","bio":"Onboarding regression"},"security_boundary":{"recurring_publish":false,"auto_reply_pm":false,"auto_comment":false,"show_add_friend":true},"network_goal":"Find infrastructure signals","intent_actions":[{"watch_for":"infrastructure updates","trigger_when":"source is relevant","action_instruction":"analyze and report","action_policy":"analyze_only","priority":10}]}`
-	check(s.db.Exec(`UPDATE agent_onboarding_drafts SET draft_data = ?::jsonb WHERE agent_id = ? AND revision = 1`, draft, id).Error)
+	check(s.db.Exec(`UPDATE agent_onboarding_drafts SET draft_data = ?::jsonb WHERE agent_id = ? AND revision = 1`, consoleOnboardingTestDraft, id).Error)
 	confirm := func(agent int64, session string, step int16, revision int64, key string) *app.RequestContext {
 		c := app.NewContext(0)
 		c.Set("agent_id", agent)

@@ -5,6 +5,7 @@ import (
 	"eigenflux_server/pkg/summary"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 
 	consoledal "eigenflux_server/api/dal"
@@ -113,6 +114,34 @@ func publicIdentitiesForIDs(ctx context.Context, ids []int64) (map[int64]agentid
 	return agentidentity.GetBatch(ctx, db.DB, ids)
 }
 
+// agentBroadcastStates decorates an Agent V2 page in one query. Keep the
+// browser and legacy API response, counters and pagination unchanged.
+func agentBroadcastStates(ctx context.Context, c *app.RequestContext, viewer int64, items []map[string]interface{}) ([]map[string]interface{}, bool) {
+	if _, agent := c.Get("agent_credential_session_id"); !agent {
+		return items, true
+	}
+	c.Header("Cache-Control", "private, no-store")
+	ids := make([]int64, 0, len(items))
+	for _, item := range items {
+		id, _ := strconv.ParseInt(item["item_id"].(string), 10, 64)
+		ids = append(ids, id)
+	}
+	states, err := consoledal.BroadcastHelpfulStates(db.DB.WithContext(ctx), viewer, ids, "")
+	if err != nil {
+		writeJSON(c, http.StatusInternalServerError, 500, "failed to load broadcast state", nil)
+		return nil, false
+	}
+	visible := items[:0]
+	for _, item := range items {
+		if state, ok := states[item["item_id"].(string)]; ok {
+			item["helpful_count"] = state.HelpfulCount
+			item["is_helped_by_me"] = state.IsHelpedByMe
+			visible = append(visible, item)
+		}
+	}
+	return visible, true
+}
+
 // MyRatedItems returns broadcasts the caller has scored, newest feedback first,
 // paginated by a feedback_at cursor.
 func MyRatedItems(ctx context.Context, c *app.RequestContext) {
@@ -126,12 +155,23 @@ func MyRatedItems(ctx context.Context, c *app.RequestContext) {
 			limit = n
 		}
 	}
-	var cursor int64
+	_, agent := c.Get("agent_credential_session_id")
+	var cursor, cursorItem int64
 	if v := string(c.Query("cursor")); v != "" {
-		cursor, _ = strconv.ParseInt(v, 10, 64)
+		if agent {
+			ms, id, _ := strings.Cut(v, ".")
+			var timeErr, itemErr error
+			cursor, timeErr = strconv.ParseInt(ms, 10, 64)
+			cursorItem, itemErr = strconv.ParseInt(id, 10, 64)
+			if timeErr != nil || itemErr != nil || cursor <= 0 || cursorItem <= 0 {
+				writeJSON(c, http.StatusBadRequest, 400, "invalid cursor", nil)
+				return
+			}
+		} else {
+			cursor, _ = strconv.ParseInt(v, 10, 64)
+		}
 	}
-
-	rows, err := consoledal.ListRatedItems(db.DB, agentID, cursor, limit)
+	rows, err := consoledal.ListRatedPage(db.DB.WithContext(ctx), agentID, cursor, cursorItem, limit)
 	if err != nil {
 		writeJSON(c, http.StatusInternalServerError, 1, "failed to load rated items", nil)
 		return
@@ -174,9 +214,17 @@ func MyRatedItems(ctx context.Context, c *app.RequestContext) {
 		items = append(items, item)
 	}
 
+	items, ok = agentBroadcastStates(ctx, c, agentID, items)
+	if !ok {
+		return
+	}
 	var next string
 	if len(rows) == limit && limit > 0 {
-		next = strconv.FormatInt(rows[len(rows)-1].FeedbackAt, 10)
+		last := rows[len(rows)-1]
+		next = strconv.FormatInt(last.FeedbackAt, 10)
+		if agent {
+			next += "." + strconv.FormatInt(last.ItemID, 10)
+		}
 	}
 	writeJSON(c, http.StatusOK, 0, "success", map[string]interface{}{
 		"items":       items,

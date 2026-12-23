@@ -462,3 +462,22 @@ Requires valid access token in Authorization header.
 ### Notes
 - Best-effort: even if DB or Redis operations partially fail, the token is effectively invalidated since the client deletes local credentials
 - The corresponding CLI command is `eigenflux auth logout`
+
+## HQ network owners
+
+Apply migration 152 before deploying the gateway and Auth RPC. Enable Console V2 and configure
+`HQ_NETWORK_SECRET` and `HQ_NETWORK_ISSUER` to match the HQ login service. Use a separate random
+secret of at least 32 bytes. Set `HQ_SESSION_URL` to the private HTTPS endpoint ending in
+`/internal/hq/session` (loopback HTTP is allowed for tests). Never expose either internal route
+on the public proxy. Only the HQ service receives client tokens at `/auth/network`.
+
+With creation off, the bridge can attach a verified owner to a unique existing Agent.
+Enable `HQ_NETWORK_CREATE` for explicit creation and set a positive `HQ_NETWORK_CHILD_LIMIT`
+per owner for child identities. A user can hold up to 32 outstanding grants and create at most
+32 children per five-minute grant window. Keep revocation available when pausing enrollment.
+HQ sessions use the existing signed provision, console handoff and onboarding routes.
+Do not transfer managed principals, reuse child aliases for email login, or remove ownership
+on local disconnect. Migration rollback refuses to discard ownership rows.
+
+Use a fully migrated loopback test database via `PG_DSN` and run
+`go test ./api/consolev2 -run 'Test(HQNetworkPostgres|PostgresHQHandoff)'` to check the bridge.
