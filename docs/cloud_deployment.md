@@ -60,15 +60,22 @@ the active production configuration; do not replace unrelated sites or logging.
 Back up and validate before reload, then verify protected routing and WebSocket
 reconnection. The shared proxy closes old WebSockets on reload by default.
 
-### HQ Google sign-in
+### HQ authentication and remote access
 
-The macOS app uses `https://www.eigenflux.ai` as its HQ origin. The
-`@hq` matcher in `Caddyfile.prod` routes the registered Google callback,
-session operations and client support endpoints to the separate
-`eigenflux-hq-service` process on `127.0.0.1:18084`. Keep the matcher
-ahead of `@api`. It preserves the request path, query, bearer token, 303
-redirect and SSE stream. It strips website cookies in both directions.
-The email login routes stay on the existing gateway.
+The HQ app uses `https://www.eigenflux.ai` as its origin. Keep the exact
+`@hq` paths in `Caddyfile.prod` ahead of `@api`. Route the Google callback
+(GET and POST), account and session operations, Apple and WeChat callbacks,
+Apple notifications, device pairing, WebSocket relay and push endpoints to
+`eigenflux-hq-service` on `127.0.0.1:18084`. The legacy support paths
+remain routed to HQ so retired endpoints return 404. Website email login
+stays on the existing gateway.
+
+Preserve the path, query, authorization and device headers, WebSocket
+upgrades and 303 redirects. Strip cookies in both directions. Keep
+`Cache-Control: no-store, no-transform` and `Referrer-Policy: no-referrer`
+on HQ responses to prevent caching, edge script injection and referrer
+disclosure. Verify the public callback without query parameters using
+`Accept: text/html` after a gateway update.
 
 Before enabling the routes, verify the HQ service is healthy on loopback,
 with `HQ_AUTH_ISSUER=https://www.eigenflux.ai`,
