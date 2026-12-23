@@ -82,6 +82,7 @@ func TestHomeHTTPContracts(t *testing.T) {
 	t.Cleanup(func() { _ = redisClient.Close() })
 	svc, err := NewService(db, &fixedIDGenerator{id: agentIDValue + 100}, &config.Config{
 		EnableCommunicationV2:    true,
+		HQDiscoveryProxyToken:    discoveryTestToken,
 		ConsoleV2BootstrapSecret: "home-contract-secret",
 		ConsoleV2OTPPepper:       "home-contract-pepper",
 		ConsoleV2PublicURL:       "https://console.example.test",
@@ -387,9 +388,32 @@ func TestHomeHTTPContracts(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		// A small first request must warm the complete pool for larger clients.
+		// A cold HQ read and Console requests must see the same ordered pool.
 		redisServer.Del(discoveryKey)
 		defer writeJSON(discoveryKey, discoveryCached)
+		readHQ := func() []any {
+			t.Helper()
+			c := hqDiscoveryRequest(h, "127.0.0.1", "/api/v2/console/home/discovery?limit=50&timezone=UTC&agent_id=1", discoveryTestUser, "v1 "+discoveryTestToken)
+			var payload map[string]any
+			if c.Response.StatusCode() != 200 || json.Unmarshal(c.Response.Body(), &payload) != nil {
+				t.Fatalf("HQ discovery: %d %s", c.Response.StatusCode(), c.Response.Body())
+			}
+			rows := responseData(t, payload)["items"].([]any)
+			if len(rows) != 50 {
+				t.Fatalf("HQ rows=%d", len(rows))
+			}
+			for _, row := range rows {
+				for _, flag := range []string{"is_friend", "is_self", "friend_request_pending", "show_add_friend"} {
+					if row.(map[string]any)[flag] != false {
+						t.Fatalf("HQ received %s", flag)
+					}
+				}
+			}
+			return rows
+		}
+		cold := readHQ()
+		// A small first Console request must also warm the complete pool.
+		redisServer.Del(discoveryKey)
 		for _, tc := range []struct {
 			query string
 			want  int
@@ -410,11 +434,12 @@ func TestHomeHTTPContracts(t *testing.T) {
 				t.Fatalf("cache has %d candidates", len(pool.Items))
 			}
 			for i, row := range rows {
-				if row.(map[string]any)["agent_id"] != pool.Items[i].AgentID {
+				if row.(map[string]any)["agent_id"] != pool.Items[i].AgentID || row.(map[string]any)["agent_id"] != cold[i].(map[string]any)["agent_id"] {
 					t.Fatalf("%s: rank %d changed", tc.query, i)
 				}
 			}
 		}
+		readHQ()
 	})
 
 	t.Run("activity limits after filtering with a shared tie breaker", func(t *testing.T) {

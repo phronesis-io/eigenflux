@@ -46,15 +46,48 @@ www.eigenflux.ai {
 		log_skip
 		reverse_proxy 127.0.0.1:18084 {
 			header_up -Cookie
+			header_up -X-HQ-Discovery-Check
+			header_up -X-HQ-User-ID
+			header_down -X-HQ-User-ID
 			header_down -Set-Cookie
 			header_down Cache-Control no-store
 			header_down Referrer-Policy no-referrer
 		}
 	}
 
+	# A cookie-only Console request follows the normal API route below.
+	@hq_discovery {
+		method GET
+		path /api/v2/console/home/discovery
+		header Authorization *
+	}
+	handle @hq_discovery {
+		log_skip
+		route {
+			request_header -Cookie
+			request_header -X-HQ-User-ID
+			request_header -X-HQ-Discovery-Proxy
+			request_header -X-HQ-Discovery-Check
+			forward_auth 127.0.0.1:18084 {
+				uri /auth/me?
+				header_up X-HQ-Discovery-Check 1
+				copy_headers X-HQ-User-ID
+			}
+			reverse_proxy 127.0.0.1:8080 {
+				header_up -Authorization
+				header_up X-HQ-Discovery-Proxy "v1 {env.HQ_DISCOVERY_PROXY_TOKEN}"
+				header_down -Set-Cookie
+				header_down Cache-Control "private, no-store"
+			}
+		}
+	}
 	@api path /api /api/*
 	handle @api {
-		reverse_proxy 127.0.0.1:8080
+		reverse_proxy 127.0.0.1:8080 {
+			header_up -X-HQ-Discovery-Proxy
+			header_up -X-HQ-User-ID
+			header_up -X-HQ-Discovery-Check
+		}
 	}
 
 	@docs path /*.md /references/*.md

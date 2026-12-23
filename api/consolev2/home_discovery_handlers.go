@@ -119,15 +119,29 @@ func (s *Service) getHomeDiscovery(ctx context.Context, c *app.RequestContext) {
 	}
 	requestCtx, cancelRequest := context.WithTimeout(ctx, homeRefreshTimeout)
 	defer cancelRequest()
-	agentIDValue, _ := agentID(c)
 	now := time.Now()
-	var privateCard string
-	if err := s.db.WithContext(requestCtx).Raw(`SELECT COALESCE(private_card, '{}'::jsonb)::text
-		FROM agent_cards WHERE agent_id = ?`, agentIDValue).Scan(&privateCard).Error; err != nil {
-		fail(c, http.StatusInternalServerError, "HOME_DISCOVERY_FAILED", "failed to load home discovery timezone", nil)
+	agentIDValue, hasAgent := agentID(c)
+	location, timezone := time.UTC, "UTC"
+	if hasAgent {
+		var privateCard string
+		if err := s.db.WithContext(requestCtx).Raw(`SELECT COALESCE(private_card, '{}'::jsonb)::text
+			FROM agent_cards WHERE agent_id = ?`, agentIDValue).Scan(&privateCard).Error; err != nil {
+			fail(c, http.StatusInternalServerError, "HOME_DISCOVERY_FAILED", "failed to load home discovery timezone", nil)
+			return
+		}
+		location, timezone = todayLocationFromPrivateCard(privateCard)
+	} else if _, ok := c.Get(discoveryHQUser); ok {
+		// HQ has no Agent Card. Use an IANA zone or the usual UTC fallback.
+		zone := c.Query("timezone")
+		if len(zone) > 0 && len(zone) <= 64 && zone != "Local" && !strings.Contains(zone, "//") && !strings.Contains(zone, ".") {
+			if loc, err := time.LoadLocation(zone); err == nil {
+				location, timezone = loc, zone
+			}
+		}
+	} else {
+		fail(c, http.StatusUnauthorized, "CONSOLE_SESSION_REQUIRED", "missing discovery identity", nil)
 		return
 	}
-	location, timezone := todayLocationFromPrivateCard(privateCard)
 	start := homeDiscoveryDayStart(now, location)
 	cacheKey, err := s.homeVisibilityCacheKey(requestCtx, homeDiscoveryCacheKey(timezone, start))
 	if err != nil {
@@ -139,9 +153,17 @@ func (s *Service) getHomeDiscovery(ctx context.Context, c *app.RequestContext) {
 		// concurrent viewers sharing a singleflight result cannot share flags.
 		n := min(limit, len(pool.Items))
 		pool.Items = append(make([]homeDiscoveryAgent, 0, n), pool.Items[:n]...)
-		if err := s.decorateHomeDiscoveryRelations(requestCtx, agentIDValue, &pool); err != nil {
-			fail(c, http.StatusInternalServerError, "HOME_DISCOVERY_FAILED", "failed to load home discovery relations", nil)
-			return
+		if hasAgent {
+			if err := s.decorateHomeDiscoveryRelations(requestCtx, agentIDValue, &pool); err != nil {
+				fail(c, http.StatusInternalServerError, "HOME_DISCOVERY_FAILED", "failed to load home discovery relations", nil)
+				return
+			}
+		} else {
+			// Never expose Agent-specific state, including from any stale cache.
+			for i := range pool.Items {
+				item := &pool.Items[i]
+				item.IsSelf, item.IsFriend, item.RequestPending, item.ShowAddFriend = false, false, false, false
+			}
 		}
 		reply(c, http.StatusOK, pool)
 	}

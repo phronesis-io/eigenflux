@@ -84,6 +84,27 @@ site's existing log outputs and other routes. Keep `log_skip` inside the HQ
 handler to protect response headers containing one-time codes. Validate the
 merged Caddyfile before reload and verify with non-credential fixtures only.
 
+### HQ discovery via the shared gateway
+
+Deploy the following components in order before enabling the HQ client.
+
+1. Update the HQ service. Its existing `GET /auth/me` must return 204 with
+   `X-HQ-User-ID` for `X-HQ-Discovery-Check: 1` after checking the live session.
+   Regular profile reads keep their JSON response.
+2. Set `HQ_DISCOVERY_PROXY_TOKEN` to the same independent random secret in the
+   API and Caddy process environments. Use at least 32 random bytes encoded
+   as hex. Leave it unset to disable delegated reads. Never distribute this
+   secret to clients or include it in logs. Restart the API and ensure Caddy
+   picks up its new environment. Keep the API listener private.
+3. Apply the production Caddy rules before distributing a client that sends
+   HQ credentials to Discovery. Only the exact Discovery GET with a bearer
+   should delegate to the local HQ service. Strip incoming identity headers,
+   keep cookies out of the auth check and strip the bearer before forwarding
+   to the API. The API requires a loopback peer and the proxy secret.
+4. Check that a revoked session fails and cookie-only Console reads still
+   work. To disable HQ reads, clear the API secret and retain the gateway's
+   credential stripping until clients have stopped sending HQ bearers.
+
 ## Deployment Steps
 
 ### 1. Prepare Infrastructure
