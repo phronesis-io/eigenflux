@@ -193,8 +193,8 @@ The public routing regression test runs a local Caddy process for both
 preparation creation/resume, upload authorization/confirmation, downloads and
 existing Order routes reach Commission, while discovery stays on the EigenFlux
 gateway. The production test also checks HQ callback and session routing,
-cookie isolation and redirect headers. The log filter test covers callback
-query redaction on upstream failures. Set `CADDY_BIN` to run both suites
+cookie isolation and redirect headers. The log filter test checks Alipay, Google and WeChat
+callback query redaction on successful requests and upstream failures. Set `CADDY_BIN` to run both suites
 against the same local Caddy binary.
 
 ```bash

@@ -17,6 +17,12 @@ from urllib.parse import urlencode
 
 CALLBACK = "/api/v2/console/alipay/authorization/callback"
 GOOGLE_CALLBACK = "/api/v2/auth/google/callback"
+WECHAT_CALLBACK = "/api/v2/auth/wechat/callback"
+PROVIDERS = (
+    ("alipay", CALLBACK, "auth_code"),
+    ("google", GOOGLE_CALLBACK, "code"),
+    ("wechat", WECHAT_CALLBACK, "code"),
+)
 REPO = Path(__file__).resolve().parents[2]
 
 
@@ -179,20 +185,23 @@ http://127.0.0.1:{cls.port} {{
                     self.assertNotIn(value, contents, sink)
 
     def test_callback_query_is_redacted_from_both_access_sinks_only(self):
-        query = urlencode({"state": "fictional-state-success", "auth_code": "fictional-code-success", "extra": "fictional-extra"})
-        target = f"{CALLBACK}?{query}"
-        status, body = self.request(target, "callback-success")
-        self.assertEqual(status, 200)
-        self.assertEqual(body, target)
-        self.assertEqual(self.upstream.request_paths["callback-success"], target)
-        for sink in ("access-file", "access-journal"):
-            self.assert_logged(sink, "callback-success", CALLBACK, 200)
-        self.assert_absent_from_all_logs(("fictional-state-success", "fictional-code-success", "fictional-extra"))
+        for provider, path, field in PROVIDERS:
+            with self.subTest(provider=provider):
+                query = urlencode({"state": "fictional-state-success", field: "fictional-code-success", "extra": "fictional-extra"})
+                target = f"{path}?{query}"
+                case = provider + "-success"
+                status, body = self.request(target, case)
+                self.assertEqual((status, body), (200, target))
+                self.assertEqual(self.upstream.request_paths[case], target)
+                for sink in ("access-file", "access-journal"):
+                    self.assert_logged(sink, case, path, 200)
+                self.assert_absent_from_all_logs(("fictional-state-success", "fictional-code-success", "fictional-extra"))
 
     def test_non_callback_and_queryless_callback_are_unchanged(self):
         targets = [
-            CALLBACK,
+            CALLBACK, GOOGLE_CALLBACK, WECHAT_CALLBACK,
             CALLBACK + "-extra?state=fixture-other&auth_code=fixture-other-code",
+            WECHAT_CALLBACK + "-extra?state=fixture-other&code=fixture-other-code",
             GOOGLE_CALLBACK + "-extra?state=fixture-other&code=fixture-other-code",
             "/api/v2/console/alipay/authorization/result?state=fixture-result",
             "/api/v1/website/stats?source=fixture-stats",
@@ -207,7 +216,7 @@ http://127.0.0.1:{cls.port} {{
                     self.assert_logged(sink, case, target, 200)
 
     def test_upstream_failure_redacts_default_and_both_access_sinks(self):
-        for provider, path, field in (("alipay", CALLBACK, "auth_code"), ("google", GOOGLE_CALLBACK, "code")):
+        for provider, path, field in PROVIDERS:
             with self.subTest(provider=provider):
                 target = f"{path}?state=fictional-state-error&{field}=fictional-code-error&extra=fictional-error-extra"
                 case = provider + "-upstream-error"

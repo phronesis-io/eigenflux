@@ -2,7 +2,7 @@
 	format filter {
 		wrap json
 		fields {
-			request>uri regexp ^(/api/v2/console/alipay/authorization/callback|/api/v2/auth/google/callback)[?].*$ $1
+			request>uri regexp ^(/api/v2/console/alipay/authorization/callback|/api/v2/auth/google/callback|/api/v2/auth/wechat/callback)[?].*$ $1
 		}
 	}
 }
