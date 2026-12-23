@@ -40,14 +40,14 @@ www.eigenflux.ai {
 		reverse_proxy 127.0.0.1:8090
 	}
 
-	# Preserve the registered Google redirect URI and the native HQ client's JSON/SSE routes.
-	@hq path /api/v2/auth/google/callback /auth/login /auth/exchange /auth/me /auth/refresh /auth/logout /support/turns /support/quota /support/feedback
+	# Match only registered HQ endpoints. Website email login stays on the gateway.
+	@hq path /api/v2/auth/google/callback /auth/account /auth/callback/apple /auth/callback/wechat /auth/notifications/apple /remote/devices /remote/state /remote/offers /remote/claim /remote/confirm /remote/revoke /remote/ws /remote/ws/v2 /remote/push/register /remote/push/notify /auth/login /auth/exchange /auth/me /auth/refresh /auth/logout /support/turns /support/quota /support/feedback
 	handle @hq {
 		log_skip
 		reverse_proxy 127.0.0.1:18084 {
 			header_up -Cookie
 			header_down -Set-Cookie
-			header_down Cache-Control no-store
+			header_down Cache-Control "no-store, no-transform"
 			header_down Referrer-Policy no-referrer
 		}
 	}
