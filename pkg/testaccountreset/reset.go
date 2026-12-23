@@ -376,6 +376,7 @@ func RedisKeys(report *Report, recallNamespace string) []string {
 	for _, format := range []string{
 		"impr:agent:%d:items", "impr:agent:%d:groups", "impr:agent:%d:urls",
 		cachekeys.Feed, cachekeys.Profile, cachekeys.Embedding, cachekeys.AgentInfluence,
+		cachekeys.PMRecentGeneration, cachekeys.PMRecentRows,
 		cachekeys.PMFetch, "pm:notify:%d", "milestone:notify:%d", cachekeys.Blocks,
 		"official:welcomed:%d", "official:firstbroadcast:%d",
 		"stats:agent:%d:impressions", "stats:agent:%d:worth",
@@ -386,7 +387,7 @@ func RedisKeys(report *Report, recallNamespace string) []string {
 	}
 	// Peers' relation and inbox caches are rebuilt from PostgreSQL on the next read.
 	for _, peer := range report.Peers {
-		for _, format := range []string{cachekeys.Friends, cachekeys.FriendCount, cachekeys.Blocks, cachekeys.PMFetch} {
+		for _, format := range []string{cachekeys.Friends, cachekeys.FriendCount, cachekeys.Blocks, cachekeys.PMFetch, cachekeys.PMRecentGeneration, cachekeys.PMRecentRows} {
 			keys = append(keys, fmt.Sprintf(format, peer))
 		}
 	}

@@ -124,6 +124,7 @@ type Service struct {
 	trustedProxyNets         []*net.IPNet
 	todayBriefGenerator      todayBriefGenerator
 	todayBriefSlots          chan struct{}
+	recentFriendsRefresh     singleflight.Group
 	homeDiscoveryRefresh     singleflight.Group
 	homeActivityRefresh      singleflight.Group
 	homeWorthWatchingRefresh singleflight.Group

@@ -18,6 +18,7 @@ import (
 	"gorm.io/gorm"
 
 	"eigenflux_server/pkg/agentidentity"
+	"eigenflux_server/pkg/cache"
 	"eigenflux_server/pkg/config"
 )
 
@@ -227,6 +228,8 @@ func TestHomeHTTPContracts(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
+		// The fixture writes directly, so perform the same invalidation as PM.
+		cache.InvalidateRecentFriends(t.Context(), redisClient, agentIDValue, demandAgentID, publishAgentID)
 		status, payload, _ = performJSON(t, h, http.MethodGet, path, nil, cookie)
 		if status != 200 {
 			t.Fatalf("status=%d %#v", status, payload)
@@ -234,6 +237,23 @@ func TestHomeHTTPContracts(t *testing.T) {
 		rows := responseData(t, payload)["friends"].([]any)
 		if len(rows) != 1 || rows[0].(map[string]any)["short_id"] != demandShortID || rows[0].(map[string]any)["last_contact_at"] != float64(now-8) {
 			t.Fatalf("friends=%#v", rows)
+		}
+		_, refs := cache.ReadRecentFriends(t.Context(), redisClient, agentIDValue)
+		if len(refs) != 2 || refs[0].AgentID != demandAgentID {
+			t.Fatalf("short request should populate both candidates: %#v", refs)
+		}
+		const all = "/api/v2/console/relations/recent-friends?limit=50"
+		status, payload, _ = performJSON(t, h, http.MethodGet, all, nil, cookie)
+		if status != 200 || len(responseData(t, payload)["friends"].([]any)) != 2 {
+			t.Fatalf("warm read: %d %#v", status, payload)
+		}
+		if err := tx.Exec("DELETE FROM user_relations WHERE from_uid=? AND to_uid=?", agentIDValue, demandAgentID).Error; err != nil {
+			t.Fatal(err)
+		}
+		status, payload, _ = performJSON(t, h, http.MethodGet, path, nil, cookie)
+		rows = responseData(t, payload)["friends"].([]any)
+		if status != 200 || len(rows) != 1 || rows[0].(map[string]any)["short_id"] != publishShortID {
+			t.Fatalf("revoked friend should be replaced: %d %#v", status, rows)
 		}
 	})
 

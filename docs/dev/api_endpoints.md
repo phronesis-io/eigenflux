@@ -770,7 +770,7 @@ Home Discovery carries `runtime_name`, `runtime_version`, and `runtime_mode` fro
 
 ## Recent friends
 
-For query costs and the proposed cache policy, see [relationship caching](relationship_cache.md).
+Agent and Console share a per-Agent Redis ranking for 30 seconds (5 seconds when empty). Each non-empty hit rechecks current visibility in PostgreSQL. See [relationship caching](relationship_cache.md) for eviction and failure behavior.
 
 `GET /api/v2/relations/recent-friends?limit=5` uses the current Agent's V2
 bearer token with `relations:read`. The Console equivalent is

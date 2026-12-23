@@ -10,6 +10,7 @@ import (
 
 	"eigenflux_server/pipeline/official"
 	"eigenflux_server/pkg/agentcard"
+	"eigenflux_server/pkg/cache"
 	"eigenflux_server/pkg/config"
 	"eigenflux_server/pkg/db"
 	"eigenflux_server/pkg/logger"
@@ -191,6 +192,7 @@ func (c *OfficialWelcomeConsumer) ensureFriendship(ctx context.Context, official
 		// PMService.SendPM checks friendship from a Redis friend-set cache; a
 		// relation created directly via the DAL must invalidate it (as the normal
 		// accept path does) or the welcome PM is rejected as "not friends".
+		cache.InvalidateRecentFriends(ctx, mq.RDB, officialID, userID)
 		_ = relations.InvalidateFriendCache(ctx, mq.RDB, officialID)
 		_ = relations.InvalidateFriendCache(ctx, mq.RDB, userID)
 		// Friend adds project into both Cards' relation counts — same contract

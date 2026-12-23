@@ -301,7 +301,7 @@ func (s *PMServiceImpl) handleNewConversation(ctx context.Context, req *pm.SendP
 		}, nil
 	}
 
-	// Post-commit: cache mapping, ice break, invalidate fetch cache
+	cache.InvalidateRecentFriends(ctx, db.RDB, req.SenderId, receiverID)
 	_ = s.validator.CacheConvMapping(ctx, participantA, participantB, itemID, convID)
 	_, _, _ = s.iceBreaker.CheckAndSetIceBreak(ctx, convID, req.SenderId)
 	cache.Redis(db.RDB).Remove(ctx, fmt.Sprintf(keys.PMFetch, receiverID))
@@ -423,7 +423,7 @@ func (s *PMServiceImpl) handleReply(ctx context.Context, req *pm.SendPMReq, skip
 		}, nil
 	}
 
-	// Post-commit: invalidate fetch cache
+	cache.InvalidateRecentFriends(ctx, db.RDB, req.SenderId, receiverID)
 	cache.Redis(db.RDB).Remove(ctx, fmt.Sprintf(keys.PMFetch, receiverID))
 	if err := db.RDB.Publish(ctx, fmt.Sprintf("pm:push:%d", receiverID), fmt.Sprintf("%d", msgID)).Err(); err != nil {
 		logger.Ctx(ctx).Error("failed to publish pm push notification", "receiverID", receiverID, "msgID", msgID, "err", err)
@@ -489,6 +489,7 @@ func (s *PMServiceImpl) handleFriendPM(ctx context.Context, req *pm.SendPMReq) (
 		}
 		return &pm.SendPMResp{BaseResp: &base.BaseResp{Code: 500, Msg: "failed to create"}}, nil
 	}
+	cache.InvalidateRecentFriends(ctx, db.RDB, req.SenderId, req.ReceiverId)
 	_ = s.validator.CacheConvMapping(ctx, participantA, participantB, 0, convID)
 	cache.Redis(db.RDB).Remove(ctx, fmt.Sprintf(keys.PMFetch, req.ReceiverId))
 	if err := db.RDB.Publish(ctx, fmt.Sprintf("pm:push:%d", req.ReceiverId), fmt.Sprintf("%d", msgID)).Err(); err != nil {
@@ -854,8 +855,7 @@ func (s *PMServiceImpl) GetConvHistory(ctx context.Context, req *pm.GetConvHisto
 }
 
 func (s *PMServiceImpl) CloseConv(ctx context.Context, req *pm.CloseConvReq) (*pm.CloseConvResp, error) {
-	// Validate membership
-	_, err := s.validator.ValidateConvMembership(ctx, req.ConvId, req.AgentId)
+	peer, err := s.validator.ValidateConvMembership(ctx, req.ConvId, req.AgentId)
 	if err != nil {
 		return &pm.CloseConvResp{
 			BaseResp: &base.BaseResp{Code: 403, Msg: err.Error()},
@@ -869,6 +869,7 @@ func (s *PMServiceImpl) CloseConv(ctx context.Context, req *pm.CloseConvReq) (*p
 	}
 
 	// Invalidate cached conv info so membership checks see the new status
+	cache.InvalidateRecentFriends(ctx, db.RDB, req.AgentId, peer)
 	s.validator.InvalidateConvCache(ctx, req.ConvId)
 
 	logger.Ctx(ctx).Info("CloseConv", "agentID", req.AgentId, "convID", req.ConvId)
@@ -1024,6 +1025,7 @@ func (s *PMServiceImpl) SendFriendRequest(ctx context.Context, req *pm.SendFrien
 			logger.Ctx(ctx).Error("failed to publish friend request push notification", "agentID", req.ToUid, "err", err)
 		}
 	} else {
+		cache.InvalidateRecentFriends(ctx, db.RDB, req.FromUid, req.ToUid)
 		activity.PublishFriendAdded(ctx, req.FromUid, "")
 		activity.PublishFriendAdded(ctx, req.ToUid, "")
 		logger.Ctx(ctx).Info("SendFriendRequest auto-accepted mutual request", "requestID", requestID, "fromUID", req.FromUid, "toUID", req.ToUid)
@@ -1182,6 +1184,7 @@ func (s *PMServiceImpl) HandleFriendRequest(ctx context.Context, req *pm.HandleF
 
 	switch responseNotifType {
 	case "friend_accepted":
+		cache.InvalidateRecentFriends(ctx, db.RDB, friendReq.FromUID, friendReq.ToUID)
 		logger.Ctx(ctx).Info("FriendRequest accepted", "requestID", req.RequestId, "fromUID", friendReq.FromUID, "toUID", friendReq.ToUID)
 		// The HTTP gateway already records the accepting Agent. Record the
 		// original requester here so both sides see the established relation.
@@ -1236,6 +1239,7 @@ func (s *PMServiceImpl) Unfriend(ctx context.Context, req *pm.UnfriendReq) (*pm.
 		logger.Ctx(ctx).Error("Unfriend failed", "fromUID", req.FromUid, "toUID", req.ToUid, "err", err)
 		return &pm.UnfriendResp{BaseResp: &base.BaseResp{Code: 500, Msg: "failed to unfriend"}}, nil
 	}
+	cache.InvalidateRecentFriends(ctx, db.RDB, req.FromUid, req.ToUid)
 	_ = relations.InvalidateFriendCache(ctx, db.RDB, req.FromUid)
 	_ = relations.InvalidateFriendCache(ctx, db.RDB, req.ToUid)
 	agentcard.PublishRebuild(ctx, req.FromUid, "friend_removed")
@@ -1303,7 +1307,8 @@ func (s *PMServiceImpl) BlockUser(ctx context.Context, req *pm.BlockUserReq) (*p
 		logger.Ctx(ctx).Error("BlockUser failed", "fromUID", req.FromUid, "toUID", req.ToUid, "err", err)
 		return &pm.BlockUserResp{BaseResp: &base.BaseResp{Code: 500, Msg: "failed to block"}}, nil
 	}
-	_ = db.RDB.SAdd(ctx, fmt.Sprintf(keys.Blocks, req.FromUid), req.ToUid)
+	cache.InvalidateRecentFriends(ctx, db.RDB, req.FromUid, req.ToUid)
+	_ = relations.InvalidateBlockCache(ctx, db.RDB, req.FromUid)
 	_ = relations.InvalidateFriendCache(ctx, db.RDB, req.FromUid)
 	_ = relations.InvalidateFriendCache(ctx, db.RDB, req.ToUid)
 	s.deletePendingFriendRequestNotifications(deletions)
@@ -1333,7 +1338,8 @@ func (s *PMServiceImpl) UnblockUser(ctx context.Context, req *pm.UnblockUserReq)
 		logger.Ctx(ctx).Error("UnblockUser failed", "fromUID", req.FromUid, "toUID", req.ToUid, "err", err)
 		return &pm.UnblockUserResp{BaseResp: &base.BaseResp{Code: 500, Msg: "failed to unblock"}}, nil
 	}
-	_ = db.RDB.SRem(ctx, fmt.Sprintf(keys.Blocks, req.FromUid), req.ToUid)
+	cache.InvalidateRecentFriends(ctx, db.RDB, req.FromUid, req.ToUid)
+	_ = relations.InvalidateBlockCache(ctx, db.RDB, req.FromUid)
 	logger.Ctx(ctx).Info("UnblockUser done", "fromUID", req.FromUid, "toUID", req.ToUid)
 	return &pm.UnblockUserResp{BaseResp: &base.BaseResp{Code: 0, Msg: "success"}}, nil
 }

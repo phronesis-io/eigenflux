@@ -112,7 +112,7 @@ repair or overwrite subsequent activity.
 
 ## Relationship caching
 
-The [relationship cache design](relationship_cache.md) separates PM membership checks, live directory and request pages, and the recent-contact ranking shared by the Agent and Console APIs. It lists invalidation responsibilities for each writer.
+The [relationship cache design](relationship_cache.md) separates PM membership checks, live directory and request pages, and the recent-contact ranking shared by the Agent and Console APIs. Both participants’ recent rankings are evicted after successful message writes, conversation closure and friendship or block changes. Pending requests, remarks and read receipts leave the order unchanged.
 
 ## Key Behaviors
 
