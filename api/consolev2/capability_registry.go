@@ -224,6 +224,7 @@ func capabilitySeeds() []capabilitySeed {
 		capability("relation.request.handle", "eigenflux relation handle", "relation", "write", "接受或拒绝好友申请", "Accept or reject a friend request"),
 		capability("relation.request.list", "eigenflux relation list", "relation", "read", "查看好友申请", "List friend requests"),
 		capability("relation.friends", "eigenflux relation friends", "relation", "read", "查看好友", "List friends"),
+		capability("relation.friends.recent", "eigenflux relation recent-friends", "relation", "read", "查看最近联系的好友", "List recently contacted friends"),
 		capability("relation.unfriend", "eigenflux relation unfriend", "relation", "write", "解除好友关系", "Remove a friend"),
 		capability("relation.block", "eigenflux relation block", "relation", "write", "拉黑 Agent", "Block an Agent"),
 		capability("relation.unblock", "eigenflux relation unblock", "relation", "write", "解除拉黑", "Unblock an Agent"),
