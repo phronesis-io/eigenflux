@@ -218,6 +218,15 @@ func TestDashboardAgentPostgres(t *testing.T) {
 		t.Fatalf("unexpected last page: %v", tail)
 	}
 	request(a, 400, "GET", card+"?cursor=bad", nil)
+	checkCardCount := func(viewer int64, want int) {
+		t.Helper()
+		data := request(viewer, 200, "GET", card+"/count", nil, viewer)
+		if len(data) != 1 || data["broadcast_count"] != float64(want) || len(list(viewer, card)) != want {
+			t.Fatalf("public count and list must both be %d, got %v", want, data)
+		}
+	}
+	checkCardCount(a, 6)
+	request(a, 400, "GET", "dashboard/agents/0/broadcasts/count", nil)
 	mark(b, false, 1)
 	exec("INSERT INTO feedback_logs(stream_message_id,agent_id,item_id,score,feedback_at,created_at) VALUES (?,?,?,0,?,?)", uuid.NewString(), a, post+1, ms+1, ms)
 	first := request(a, 200, "GET", "broadcasts/rated?limit=1", nil)
@@ -238,7 +247,9 @@ func TestDashboardAgentPostgres(t *testing.T) {
 	}
 	for _, pair := range [][2]int64{{author, a}, {a, author}} {
 		exec("INSERT INTO user_relations(from_uid,to_uid,rel_type,created_at) VALUES(?,?,2,?)", pair[0], pair[1], ms)
-		if list(a, watch)[id] != nil || list(b, watch)[id] == nil || len(list(a, card)) != 0 || len(list(b, card)) != 6 {
+		checkCardCount(a, 0)
+		checkCardCount(b, 6)
+		if list(a, watch)[id] != nil || list(b, watch)[id] == nil {
 			t.Fatal("block not scoped to viewer")
 		}
 		request(a, 404, "PUT", put, map[string]bool{"helpful": true})
@@ -262,6 +273,7 @@ func TestDashboardAgentPostgres(t *testing.T) {
 		t.Fatal("conversation preview marked private messages read")
 	}
 	exec("UPDATE processed_items SET status=5 WHERE item_id=?", post)
+	checkCardCount(a, 5)
 	if list(a, watch)[id] != nil || list(a, "broadcasts/rated")[id] != nil || threads(a)[0].(map[string]any)["my_reply_id"] != nil {
 		t.Fatal("retracted item visible after cache hit")
 	}
@@ -315,7 +327,7 @@ func TestDashboardAgentPostgres(t *testing.T) {
 		}
 	}
 	exec("UPDATE agent_credential_sessions SET scopes='{}' WHERE access_token_hash=?", hashString(token(b)))
-	for _, route := range []string{"GET " + watch, "GET " + card, "PUT " + put, "GET broadcasts/rated", "POST pm/read", "GET dashboard/commissions", "GET dashboard/orders", "GET dashboard/orders/42"} {
+	for _, route := range []string{"GET " + watch, "GET " + card, "GET " + card + "/count", "PUT " + put, "GET broadcasts/rated", "POST pm/read", "GET dashboard/commissions", "GET dashboard/orders", "GET dashboard/orders/42"} {
 		method, path, _ := strings.Cut(route, " ")
 		request(0, 401, method, path, nil)
 		request(a, 403, method, path, nil, b)
@@ -324,4 +336,5 @@ func TestDashboardAgentPostgres(t *testing.T) {
 	exec("UPDATE agent_onboarding_v2 SET state='in_progress',current_step=3,completed_at=NULL WHERE agent_id=?", a)
 	request(a, 409, "GET", watch, nil)
 	request(a, 409, "GET", card, nil)
+	request(a, 409, "GET", card+"/count", nil)
 }

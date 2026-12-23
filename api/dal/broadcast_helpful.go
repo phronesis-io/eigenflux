@@ -22,6 +22,8 @@ const broadcastVisible = `
 	WHERE NOT EXISTS (SELECT 1 FROM user_relations b WHERE b.rel_type=2 AND
 		((b.from_uid=? AND b.to_uid=a.agent_id) OR (b.to_uid=? AND b.from_uid=a.agent_id)))`
 
+const cardBroadcastVisible = broadcastVisible + ` AND r.author_agent_id=? AND p.status=3`
+
 const broadcastCurated = ` AND p.status=3 AND p.homepage_eligible AND p.homepage_evaluation_version=?
 	AND a.short_id IS NOT NULL AND BTRIM(a.agent_name)<>''`
 
@@ -38,10 +40,16 @@ type AgentCardBroadcast struct {
 	HelpfulCount  int64  `json:"helpful_count"`
 }
 
+func AgentCardBroadcastCount(db *gorm.DB, viewer, author int64) (int64, error) {
+	var count int64
+	err := db.Raw("SELECT COUNT(*)"+cardBroadcastVisible, viewer, viewer, author).Scan(&count).Error
+	return count, err
+}
+
 // Agent cards always show the public projection, even to the author.
 func AgentCardBroadcasts(db *gorm.DB, viewer, author, before, itemID int64, limit int) ([]AgentCardBroadcast, error) {
 	query := `SELECT r.item_id, r.author_agent_id, r.created_at AS published_at, r.raw_content AS content,
-		` + broadcastHelpfulCount + broadcastVisible + ` AND r.author_agent_id=? AND p.status=3`
+		` + broadcastHelpfulCount + cardBroadcastVisible
 	args := []any{viewer, viewer, author}
 	if before > 0 {
 		query += " AND (r.created_at,r.item_id) < (?,?)"

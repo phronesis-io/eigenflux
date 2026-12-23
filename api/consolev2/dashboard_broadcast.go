@@ -61,11 +61,34 @@ func (s *Service) getDashboardWorthWatching(ctx context.Context, c *app.RequestC
 	reply(c, http.StatusOK, result)
 }
 
+func cardBroadcastAuthor(c *app.RequestContext) (int64, bool) {
+	raw := c.Param("agent_id")
+	id, err := strconv.ParseInt(raw, 10, 64)
+	return id, err == nil && id > 0 && strconv.FormatInt(id, 10) == raw
+}
+
+func (s *Service) getAgentCardBroadcastCount(ctx context.Context, c *app.RequestContext) {
+	viewer, _ := agentID(c)
+	author, ok := cardBroadcastAuthor(c)
+	if !ok {
+		fail(c, 400, "INVALID_BROADCAST_PAGE", "invalid agent ID or limit", nil)
+		return
+	}
+	ctx, cancel := context.WithTimeout(ctx, homeRefreshTimeout)
+	defer cancel()
+	count, err := dal.AgentCardBroadcastCount(s.db.WithContext(ctx), viewer, author)
+	if err != nil {
+		fail(c, 500, "CARD_BROADCASTS_FAILED", "failed to load broadcasts", nil)
+		return
+	}
+	reply(c, http.StatusOK, map[string]any{"broadcast_count": count})
+}
+
 func (s *Service) getAgentCardBroadcasts(ctx context.Context, c *app.RequestContext) {
 	viewer, _ := agentID(c)
-	author, err := strconv.ParseInt(c.Param("agent_id"), 10, 64)
-	limit, limitErr := parseCommunicationLimit(c)
-	if err != nil || author <= 0 || strconv.FormatInt(author, 10) != c.Param("agent_id") || limitErr != nil {
+	author, ok := cardBroadcastAuthor(c)
+	limit, err := parseCommunicationLimit(c)
+	if !ok || err != nil {
 		fail(c, 400, "INVALID_BROADCAST_PAGE", "invalid agent ID or limit", nil)
 		return
 	}
