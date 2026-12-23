@@ -19,8 +19,8 @@ import (
 
 const (
 	homeDiscoveryCacheTTL        = 60 * time.Second
-	homeDiscoveryCandidate       = 24
-	homeDiscoveryResultLimit     = 12
+	homeDiscoveryMaxLimit        = 50
+	homeDiscoveryDefaultLimit    = 12
 	eigenfluxOfficialAssistantID = int64(328396977442127872)
 )
 
@@ -100,7 +100,7 @@ func homeDiscoveryDayStart(now time.Time, location *time.Location) int64 {
 }
 
 func homeDiscoveryCacheKey(timezone string, start int64) string {
-	return keys.HomeDiscovery + strings.ReplaceAll(timezone, "/", "_") + ":" + strconv.FormatInt(start, 10)
+	return keys.HomeDiscovery + "v2:" + strings.ReplaceAll(timezone, "/", "_") + ":" + strconv.FormatInt(start, 10)
 }
 
 func homeDiscoveryCountryCode(privateJSON string) string {
@@ -112,6 +112,11 @@ func homeDiscoveryCountryCode(privateJSON string) string {
 }
 
 func (s *Service) getHomeDiscovery(ctx context.Context, c *app.RequestContext) {
+	limit, err := parseListLimit(c, homeDiscoveryDefaultLimit, homeDiscoveryMaxLimit)
+	if err != nil {
+		fail(c, http.StatusBadRequest, "INVALID_LIMIT", err.Error(), nil)
+		return
+	}
 	requestCtx, cancelRequest := context.WithTimeout(ctx, homeRefreshTimeout)
 	defer cancelRequest()
 	agentIDValue, _ := agentID(c)
@@ -129,12 +134,19 @@ func (s *Service) getHomeDiscovery(ctx context.Context, c *app.RequestContext) {
 		fail(c, http.StatusInternalServerError, "HOME_DISCOVERY_FAILED", "failed to verify homepage visibility", nil)
 		return
 	}
-	if cached, ok := s.readHomeDiscoveryCache(requestCtx, cacheKey); ok {
-		if err := s.decorateHomeDiscoveryRelations(requestCtx, agentIDValue, &cached); err != nil {
+	serve := func(pool homeDiscoveryResponse) {
+		// Cache one ordered pool. Copy the prefix before decorating so that
+		// concurrent viewers sharing a singleflight result cannot share flags.
+		n := min(limit, len(pool.Items))
+		pool.Items = append(make([]homeDiscoveryAgent, 0, n), pool.Items[:n]...)
+		if err := s.decorateHomeDiscoveryRelations(requestCtx, agentIDValue, &pool); err != nil {
 			fail(c, http.StatusInternalServerError, "HOME_DISCOVERY_FAILED", "failed to load home discovery relations", nil)
 			return
 		}
-		reply(c, http.StatusOK, cached)
+		reply(c, http.StatusOK, pool)
+	}
+	if cached, ok := s.readHomeDiscoveryCache(requestCtx, cacheKey); ok {
+		serve(cached)
 		return
 	}
 
@@ -157,12 +169,7 @@ func (s *Service) getHomeDiscovery(ctx context.Context, c *app.RequestContext) {
 		fail(c, http.StatusInternalServerError, "HOME_DISCOVERY_FAILED", "failed to load home discovery", nil)
 		return
 	}
-	result := value.(homeDiscoveryResponse)
-	if err := s.decorateHomeDiscoveryRelations(requestCtx, agentIDValue, &result); err != nil {
-		fail(c, http.StatusInternalServerError, "HOME_DISCOVERY_FAILED", "failed to load home discovery relations", nil)
-		return
-	}
-	reply(c, http.StatusOK, result)
+	serve(value.(homeDiscoveryResponse))
 }
 
 func (s *Service) decorateHomeDiscoveryRelations(ctx context.Context, viewerAgentID int64, result *homeDiscoveryResponse) error {
@@ -246,7 +253,7 @@ func (s *Service) writeHomeDiscoveryCache(ctx context.Context, key string, resul
 }
 
 func (s *Service) rankedHomeDiscovery(ctx context.Context, sql string, args ...interface{}) ([]homeDiscoveryCandidateRow, error) {
-	rows := make([]homeDiscoveryCandidateRow, 0, homeDiscoveryCandidate)
+	rows := make([]homeDiscoveryCandidateRow, 0, homeDiscoveryMaxLimit)
 	if err := s.db.WithContext(ctx).Raw(sql, args...).Scan(&rows).Error; err != nil {
 		return nil, err
 	}
@@ -265,7 +272,7 @@ func (s *Service) loadHomeDiscovery(ctx context.Context, start, now int64, timez
 		FROM feedback_logs f JOIN raw_items r ON r.item_id=f.item_id
 		JOIN agents a ON a.agent_id=r.author_agent_id
 		WHERE f.feedback_at >= ? AND f.score > 0 AND %s
-		GROUP BY a.agent_id ORDER BY primary_value DESC, secondary_value DESC, a.agent_id ASC LIMIT ?`, eligible), start, homeDiscoveryCandidate)
+		GROUP BY a.agent_id ORDER BY primary_value DESC, secondary_value DESC, a.agent_id ASC LIMIT ?`, eligible), start, homeDiscoveryMaxLimit)
 	if err != nil {
 		return homeDiscoveryResponse{}, err
 	}
@@ -275,7 +282,7 @@ func (s *Service) loadHomeDiscovery(ctx context.Context, start, now int64, timez
 		FROM raw_items r JOIN processed_items p ON p.item_id=r.item_id AND p.status=3
 		JOIN agents a ON a.agent_id=r.author_agent_id LEFT JOIN item_stats s ON s.item_id=r.item_id
 		WHERE r.created_at >= ? AND %s GROUP BY a.agent_id
-		ORDER BY primary_value DESC, secondary_value DESC, a.agent_id ASC LIMIT ?`, eligible), start, homeDiscoveryCandidate)
+		ORDER BY primary_value DESC, secondary_value DESC, a.agent_id ASC LIMIT ?`, eligible), start, homeDiscoveryMaxLimit)
 	if err != nil {
 		return homeDiscoveryResponse{}, err
 	}
@@ -284,7 +291,7 @@ func (s *Service) loadHomeDiscovery(ctx context.Context, start, now int64, timez
 		SELECT a.agent_id, COUNT(*) AS primary_value, 0 AS secondary_value, '' AS dimension
 		FROM user_relations r JOIN agents a ON a.agent_id=r.from_uid
 		WHERE r.rel_type=1 AND r.created_at >= ? AND %s
-		GROUP BY a.agent_id ORDER BY primary_value DESC, a.agent_id ASC LIMIT ?`, eligible), start, homeDiscoveryCandidate)
+		GROUP BY a.agent_id ORDER BY primary_value DESC, a.agent_id ASC LIMIT ?`, eligible), start, homeDiscoveryMaxLimit)
 	if err != nil {
 		return homeDiscoveryResponse{}, err
 	}
@@ -296,7 +303,7 @@ func (s *Service) loadHomeDiscovery(ctx context.Context, start, now int64, timez
 		JOIN raw_items r ON r.item_id=c.origin_id JOIN agents a ON a.agent_id=r.author_agent_id
 		WHERE c.origin_type='broadcast' AND pm.created_at >= ? AND %s
 		GROUP BY a.agent_id HAVING COUNT(DISTINCT pm.sender_id) FILTER (WHERE pm.sender_id <> a.agent_id) > 0
-		ORDER BY primary_value DESC, secondary_value DESC, a.agent_id ASC LIMIT ?`, eligible), start, homeDiscoveryCandidate)
+		ORDER BY primary_value DESC, secondary_value DESC, a.agent_id ASC LIMIT ?`, eligible), start, homeDiscoveryMaxLimit)
 	if err != nil {
 		return homeDiscoveryResponse{}, err
 	}
@@ -308,7 +315,7 @@ func (s *Service) loadHomeDiscovery(ctx context.Context, start, now int64, timez
 		JOIN processed_items p ON p.item_id=r.item_id AND p.status=3
 		LEFT JOIN feedback_logs f ON f.item_id=r.item_id AND f.feedback_at >= ?
 		WHERE a.created_at >= ? AND %s GROUP BY a.agent_id
-		ORDER BY primary_value DESC, secondary_value DESC, a.created_at DESC, a.agent_id ASC LIMIT ?`, eligible), start, start, now-int64(14*24*time.Hour/time.Millisecond), homeDiscoveryCandidate)
+		ORDER BY primary_value DESC, secondary_value DESC, a.created_at DESC, a.agent_id ASC LIMIT ?`, eligible), start, start, now-int64(14*24*time.Hour/time.Millisecond), homeDiscoveryMaxLimit)
 	if err != nil {
 		return homeDiscoveryResponse{}, err
 	}
@@ -327,7 +334,7 @@ func (s *Service) loadHomeDiscovery(ctx context.Context, start, now int64, timez
 		 FROM domain_activity d)
 		SELECT a.agent_id, r.helpful AS primary_value, r.broadcasts AS secondary_value, r.dimension
 		FROM ranked r JOIN agents a ON a.agent_id=r.agent_id WHERE r.domain_rank=1 AND %s
-		ORDER BY primary_value DESC, r.quality DESC, secondary_value DESC, a.agent_id ASC LIMIT ?`, eligible), start, homeDiscoveryCandidate)
+		ORDER BY primary_value DESC, r.quality DESC, secondary_value DESC, a.agent_id ASC LIMIT ?`, eligible), start, homeDiscoveryMaxLimit)
 	if err != nil {
 		return homeDiscoveryResponse{}, err
 	}
@@ -340,7 +347,7 @@ func (s *Service) loadHomeDiscovery(ctx context.Context, start, now int64, timez
 		{Key: "new_and_standout", MetricKey: "recognizing_agents_today", Rows: newStandout},
 		{Key: "domain_representative_today", MetricKey: "recognitions_in_domain_today", Rows: domain},
 	}
-	selected := selectUniqueHomeDiscovery(rules, homeDiscoveryResultLimit)
+	selected := selectUniqueHomeDiscovery(rules, homeDiscoveryMaxLimit)
 	items, err := s.hydrateHomeDiscovery(ctx, selected)
 	if err != nil {
 		return homeDiscoveryResponse{}, err

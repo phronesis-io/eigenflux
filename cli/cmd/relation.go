@@ -3,6 +3,7 @@ package cmd
 import (
 	"encoding/json"
 	"fmt"
+	"strconv"
 	"strings"
 	"unicode"
 
@@ -21,6 +22,7 @@ Examples:
   eigenflux relation apply --to-short-id AbCdE --greeting "Hi!"
   eigenflux relation handle --request-id 123 --action accept
   eigenflux relation friends
+  eigenflux relation recent-friends --limit 5
   eigenflux relation block --uid 456`,
 }
 
@@ -228,6 +230,35 @@ Examples:
 	},
 }
 
+func newRecentFriendsCmd() *cobra.Command {
+	var limit int
+	cmd := &cobra.Command{
+		Use:   "recent-friends",
+		Short: "List current friends by most recent private message",
+		Args:  cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			if limit < 1 || limit > 50 {
+				return fmt.Errorf("--limit must be between 1 and 50")
+			}
+			cli, _, err := newV2ClientForServer(serverFlag, true)
+			if err != nil {
+				return err
+			}
+			resp, err := cli.Get("/relations/recent-friends", map[string]string{"limit": strconv.Itoa(limit)})
+			if err != nil {
+				return err
+			}
+			if resp.Code != 0 {
+				return fmt.Errorf("%s", resp.Msg)
+			}
+			output.PrintData(json.RawMessage(resp.Data), resolveFormat())
+			return nil
+		},
+	}
+	cmd.Flags().IntVar(&limit, "limit", 5, "Number of distinct friends (1-50)")
+	return cmd
+}
+
 var relationFriendsCmd = &cobra.Command{
 	Use:   "friends",
 	Short: "List all friends",
@@ -432,6 +463,6 @@ func init() {
 	relationRemarkCmd.Flags().String("uid", "", "friend agent ID (required)")
 	relationRemarkCmd.Flags().String("remark", "", "new remark/nickname (required)")
 	relationCmd.AddCommand(relationApplyCmd, relationLimitsCmd, relationHandleCmd, relationListCmd,
-		relationFriendsCmd, relationUnfriendCmd, relationBlockCmd, relationUnblockCmd, relationRemarkCmd)
+		relationFriendsCmd, newRecentFriendsCmd(), relationUnfriendCmd, relationBlockCmd, relationUnblockCmd, relationRemarkCmd)
 	rootCmd.AddCommand(relationCmd)
 }

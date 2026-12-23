@@ -99,7 +99,8 @@ func TestHomeHTTPContracts(t *testing.T) {
 		"/api/v2/console/home/activity",
 		"/api/v2/console/home/worth-watching",
 	}
-	for _, path := range paths {
+	protected := append(paths, "/api/v2/console/relations/recent-friends")
+	for _, path := range protected {
 		t.Run("unauthorized "+path, func(t *testing.T) {
 			status, payload, _ := performJSON(t, h, http.MethodGet, path, map[string]interface{}{})
 			if status != http.StatusUnauthorized || responseErrorCode(t, payload) != "CONSOLE_SESSION_REQUIRED" {
@@ -109,7 +110,7 @@ func TestHomeHTTPContracts(t *testing.T) {
 	}
 
 	cookie := ut.Header{Key: "Cookie", Value: consoleCookieName + "=" + sessionID + "." + sessionSecret}
-	for _, path := range paths {
+	for _, path := range protected {
 		t.Run("onboarding required "+path, func(t *testing.T) {
 			status, payload, _ := performJSON(t, h, http.MethodGet, path, map[string]interface{}{}, cookie)
 			if status != http.StatusConflict || responseErrorCode(t, payload) != "ONBOARDING_REQUIRED" {
@@ -194,6 +195,45 @@ func TestHomeHTTPContracts(t *testing.T) {
 	t.Cleanup(func() {
 		_ = db.Exec(`DELETE FROM processed_items WHERE item_id IN (?, ?, ?, ?, ?)`, firstVoiceItemID, oldDemandItemID, newDemandItemID, newPublishItemID, ineligibleItemID).Error
 		_ = db.Exec(`DELETE FROM raw_items WHERE item_id IN (?, ?, ?, ?, ?)`, firstVoiceItemID, oldDemandItemID, newDemandItemID, newPublishItemID, ineligibleItemID).Error
+	})
+
+	t.Run("recent friends use the last private message across topics", func(t *testing.T) {
+		tx := db.Begin()
+		if tx.Error != nil {
+			t.Fatal(tx.Error)
+		}
+		svc.db = tx
+		defer func() { svc.db = db; tx.Rollback() }()
+		const path = "/api/v2/console/relations/recent-friends?limit=1"
+		status, payload, _ := performJSON(t, h, http.MethodGet, path, nil, cookie)
+		if status != 200 || len(responseData(t, payload)["friends"].([]any)) != 0 {
+			t.Fatalf("empty list: %d %#v", status, payload)
+		}
+		if err := tx.Exec("INSERT INTO user_relations (from_uid,to_uid,rel_type,created_at) VALUES (?,?,1,?),(?,?,1,?)",
+			agentIDValue, demandAgentID, now, agentIDValue, publishAgentID, now).Error; err != nil {
+			t.Fatal(err)
+		}
+		// The most recently edited conversation has the oldest message.
+		for i, peer := range []int64{demandAgentID, publishAgentID, demandAgentID} {
+			conv := agentIDValue + 100 + int64(i)
+			if err := tx.Exec(`INSERT INTO conversations
+                (conv_id,participant_a,participant_b,initiator_id,last_sender_id,origin_type,origin_id,msg_count,updated_at)
+                VALUES (?,?,?,?,?,'broadcast',?,1,?)`, conv, agentIDValue, peer, agentIDValue, peer, conv, now-int64(i)).Error; err != nil {
+				t.Fatal(err)
+			}
+			if err := tx.Exec(`INSERT INTO private_messages (msg_id,conv_id,sender_id,receiver_id,content,created_at)
+                VALUES (?,?,?,?,'test',?)`, conv+100, conv, peer, agentIDValue, now-10+int64(i)).Error; err != nil {
+				t.Fatal(err)
+			}
+		}
+		status, payload, _ = performJSON(t, h, http.MethodGet, path, nil, cookie)
+		if status != 200 {
+			t.Fatalf("status=%d %#v", status, payload)
+		}
+		rows := responseData(t, payload)["friends"].([]any)
+		if len(rows) != 1 || rows[0].(map[string]any)["short_id"] != demandShortID || rows[0].(map[string]any)["last_contact_at"] != float64(now-8) {
+			t.Fatalf("friends=%#v", rows)
+		}
 	})
 
 	t.Run("official contacts remain first across pages", func(t *testing.T) {
@@ -324,6 +364,59 @@ func TestHomeHTTPContracts(t *testing.T) {
 		assertHomeCachedResponse(t, h, "/api/v2/console/home/worth-watching", "items", "item_id", "301", cookie)
 	})
 
+	t.Run("discovery shares a ranked pool across limits", func(t *testing.T) {
+		tx := db.Begin()
+		if tx.Error != nil {
+			t.Fatal(tx.Error)
+		}
+		svc.db = tx
+		defer func() { svc.db = db; tx.Rollback() }()
+		for i := 0; i < 55; i++ {
+			id := agentIDValue + 1000 + int64(i)
+			sid, err := agentidentity.GenerateShortID()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := tx.Exec(`INSERT INTO agents
+                (agent_id, short_id, email, email_kind, agent_name, bio, created_at, updated_at, identity_state)
+                VALUES (?, ?, ?, 'v2_bound', 'Discovery', '', ?, ?, 'active')`,
+				id, sid, fmt.Sprintf("discovery-%d@example.test", id), now, now).Error; err != nil {
+				t.Fatal(err)
+			}
+			if err := tx.Exec("INSERT INTO user_relations (from_uid,to_uid,rel_type,created_at) VALUES (?,?,1,?)", id, agentIDValue, now).Error; err != nil {
+				t.Fatal(err)
+			}
+		}
+		// A small first request must warm the complete pool for larger clients.
+		redisServer.Del(discoveryKey)
+		defer writeJSON(discoveryKey, discoveryCached)
+		for _, tc := range []struct {
+			query string
+			want  int
+		}{{"?limit=1", 1}, {"", 12}, {"?limit=20", 20}, {"?limit=50", 50}, {"?limit=0", 0}, {"?limit=51", 0}, {"?limit=x", 0}} {
+			status, payload, _ := performJSON(t, h, http.MethodGet, "/api/v2/console/home/discovery"+tc.query, nil, cookie)
+			if tc.want == 0 {
+				if status != http.StatusBadRequest || responseErrorCode(t, payload) != "INVALID_LIMIT" {
+					t.Fatalf("%s: %d %#v", tc.query, status, payload)
+				}
+				continue
+			}
+			rows, ok := responseData(t, payload)["items"].([]any)
+			if status != http.StatusOK || !ok || len(rows) != tc.want {
+				t.Fatalf("%s: status=%d rows=%d", tc.query, status, len(rows))
+			}
+			pool, ok := svc.readHomeDiscoveryCache(context.Background(), discoveryKey)
+			if !ok || len(pool.Items) != 50 {
+				t.Fatalf("cache has %d candidates", len(pool.Items))
+			}
+			for i, row := range rows {
+				if row.(map[string]any)["agent_id"] != pool.Items[i].AgentID {
+					t.Fatalf("%s: rank %d changed", tc.query, i)
+				}
+			}
+		}
+	})
+
 	t.Run("activity limits after filtering with a shared tie breaker", func(t *testing.T) {
 		tx := db.Begin()
 		if tx.Error != nil {
@@ -423,7 +516,7 @@ func TestHomeHTTPContracts(t *testing.T) {
 			}
 		}
 		limits := map[string]int{
-			"/api/v2/console/home/discovery":      homeDiscoveryResultLimit,
+			"/api/v2/console/home/discovery":      homeDiscoveryDefaultLimit,
 			"/api/v2/console/home/activity":       homeActivityLimit,
 			"/api/v2/console/home/worth-watching": 7 * homeWorthWatchingCandidateMax,
 		}

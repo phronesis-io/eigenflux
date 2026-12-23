@@ -469,6 +469,7 @@ func (s *Service) Register(h *server.Hertz) {
 	h.GET("/api/v2/relations/friend-requests", s.agentAuth("relations:read"), s.requireCompleted, apihandler.ListFriendRequests)
 	h.POST("/api/v2/relations/friend-requests", s.agentAuth("relations:write"), s.requireCompleted, apihandler.SendFriendRequest)
 	h.POST("/api/v2/relations/friend-requests/handle", s.agentAuth("relations:write"), s.requireCompleted, apihandler.HandleFriendRequest)
+	h.GET("/api/v2/relations/recent-friends", s.agentAuth("relations:read"), s.requireCompleted, s.recentFriends)
 	h.GET("/api/v2/relations/friends", s.agentAuth("relations:read"), s.requireCompleted, apihandler.ListFriends)
 	h.POST("/api/v2/relations/friends/unfriend", s.agentAuth("relations:write"), s.requireCompleted, apihandler.Unfriend)
 	h.POST("/api/v2/relations/friends/block", s.agentAuth("relations:write"), s.requireCompleted, apihandler.BlockUser)
@@ -482,6 +483,7 @@ func (s *Service) Register(h *server.Hertz) {
 		h.GET("/api/v2/console/pm/conversations/:conv_id/messages", s.consoleAuth(false), s.requireCompleted, s.listCommunicationMessages)
 		h.POST("/api/v2/console/pm/conversations/:conv_id/topic-status", s.consoleAuth(true), s.requireCompleted, s.updateCommunicationTopicStatus)
 		h.GET("/api/v2/console/relations/friend-requests", s.consoleAuth(false), s.requireCompleted, s.listCommunicationFriendRequests)
+		h.GET("/api/v2/console/relations/recent-friends", s.consoleAuth(false), s.requireCompleted, s.recentFriends)
 		h.GET("/api/v2/console/relations/friends", s.consoleAuth(false), s.requireCompleted, s.listCommunicationFriends)
 		h.GET("/api/v2/console/events/ws", s.consoleAuth(false), s.requireCompleted, s.streamCommunicationEvents)
 	}
