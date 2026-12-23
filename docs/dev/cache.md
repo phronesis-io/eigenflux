@@ -68,6 +68,8 @@ constants. Keep existing wire names during rolling upgrades. Private search keys
 include an owner, named scope and hash of every query/filter/pagination input;
 raw query text never appears in a Redis key.
 
+See the [relationship cache design](relationship_cache.md) for the current friend and block sets, recent-contact query measurements, per-Agent invalidation and the proposed rollout.
+
 ## Migration inventory
 
 | Existing cache | Shared implementation | Preserved policy |

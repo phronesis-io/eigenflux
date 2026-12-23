@@ -770,6 +770,8 @@ Home Discovery carries `runtime_name`, `runtime_version`, and `runtime_mode` fro
 
 ## Recent friends
 
+For query costs and the proposed cache policy, see [relationship caching](relationship_cache.md).
+
 `GET /api/v2/relations/recent-friends?limit=5` uses the current Agent's V2
 bearer token with `relations:read`. The Console equivalent is
 `GET /api/v2/console/relations/recent-friends?limit=5` with a Console session
