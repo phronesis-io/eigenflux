@@ -383,7 +383,7 @@ func (s *Service) Register(h *server.Hertz) {
 	h.PUT("/api/v2/agent-settings/heartbeat-compatibility", middleware.ClientInfoMiddleware(), s.agentAuth("commands:claim"), s.requireCompleted, s.reportHeartbeatCompatibility)
 	h.POST("/api/v2/console/handoffs/status", s.requireSameOrigin(), s.handoffStatus)
 	h.POST("/api/v2/console/handoffs/exchange", s.requireSameOrigin(), s.exchangeHandoff)
-	h.GET("/api/v2/console/session", s.consoleAuth(false), s.growthOutcome("console_session_observed"), s.getConsoleSession)
+	h.GET("/api/v2/console/session", s.consoleSessionHandlers()...)
 	h.GET("/api/v2/console/notification-devices", s.consoleAuth(false), s.requireCompleted, s.listNotificationDevices)
 	h.DELETE("/api/v2/console/session", s.consoleAuth(true), s.growthOutcome("logout"), s.deleteConsoleSession)
 	h.GET("/api/v2/console/accounts", s.consoleAuth(false), s.listConsoleAccounts)

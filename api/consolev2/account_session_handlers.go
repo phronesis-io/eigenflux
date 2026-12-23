@@ -16,6 +16,34 @@ import (
 	"gorm.io/gorm"
 )
 
+// The gateway verifies an HQ Bot link using the existing Console cookie.
+// Require write-level CSRF protection and return only the authenticated ID.
+func (s *Service) consoleSessionHandlers() []app.HandlerFunc {
+	check := func(c *app.RequestContext) bool { return string(c.GetHeader("X-HQ-Bot-Check")) == "1" }
+	authenticate := func(ctx context.Context, c *app.RequestContext) {
+		s.consoleAuth(check(c))(ctx, c)
+	}
+	completed := func(ctx context.Context, c *app.RequestContext) {
+		if check(c) {
+			s.requireCompleted(ctx, c)
+			return
+		}
+		c.Next(ctx)
+	}
+	respond := func(ctx context.Context, c *app.RequestContext) {
+		if !check(c) {
+			c.Next(ctx)
+			return
+		}
+		id, _ := agentID(c)
+		c.Header("Cache-Control", "private, no-store")
+		c.Header("X-HQ-Agent-ID", strconv.FormatInt(id, 10))
+		c.Status(http.StatusNoContent)
+		c.Abort()
+	}
+	return []app.HandlerFunc{authenticate, completed, respond, s.growthOutcome("console_session_observed"), s.getConsoleSession}
+}
+
 type consoleAccountView struct {
 	AgentID      string `json:"agent_id"`
 	AgentName    string `json:"agent_name"`

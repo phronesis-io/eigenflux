@@ -105,6 +105,24 @@ Deploy the following components in order before enabling the HQ client.
    work. To disable HQ reads, clear the API secret and retain the gateway's
    credential stripping until clients have stopped sending HQ bearers.
 
+### HQ Bot links via the shared gateway
+
+Deploy the Console session check and the HQ Bot service before enabling the
+gateway routes. Set a dedicated `HQ_BOT_PROXY_TOKEN` in **Caddy and the HQ
+service** using the same 32 random bytes encoded as hex. Use a different value
+from `HQ_DISCOVERY_PROXY_TOKEN`. Keep both backend listeners private, exclude
+credentials and internal headers from logs, and restart the services so they
+read the updated environment.
+
+Only `POST /auth/bots/link` verifies a Console cookie, Origin and CSRF token.
+The gateway removes caller-supplied identity headers and the HQ bearer from
+the verification request. Only the verified Agent ID, gateway proof and HQ
+credentials go to HQ. Keep Console cookies out of the HQ upstream, including
+the roster and avatar lookup paths. Validate with disposable accounts before
+rolling out clients. Confirm that a missing cookie, a forged Agent ID and an
+expired session cannot create a link. Disable new links by clearing the Bot
+secret in HQ while retaining gateway credential filtering.
+
 ## Deployment Steps
 
 ### 1. Prepare Infrastructure

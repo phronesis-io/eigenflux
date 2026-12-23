@@ -396,6 +396,15 @@ The existing `limit` (1–50, default 20), `sort` (`recent` or `topic_status`), 
 `cursor` parameters retain their behavior. Keep the same broadcast filter and
 sort when following `next_cursor`.
 
+## Console session verification for HQ Bot links
+
+For a Bot link, the shared gateway calls the existing
+`GET /api/v2/console/session` with `X-HQ-Bot-Check: 1`. This check requires
+a valid Console session, a same-origin request, the session CSRF token and
+completed onboarding. Success returns 204 with `X-HQ-Agent-ID` and no profile
+body. Ordinary session reads keep their JSON response. The check grants no
+access to HQ. HQ verifies its own bearer and the gateway proof separately.
+
 ## Console V2 Home Discovery
 
 `GET /api/v2/console/home/discovery` supports two authenticated callers.
