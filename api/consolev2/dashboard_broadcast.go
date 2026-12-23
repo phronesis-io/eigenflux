@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 
 	"eigenflux_server/api/dal"
@@ -58,6 +59,41 @@ func (s *Service) getDashboardWorthWatching(ctx context.Context, c *app.RequestC
 	result.Items = items
 	result.WindowTimezone = zone
 	reply(c, http.StatusOK, result)
+}
+
+func (s *Service) getAgentCardBroadcasts(ctx context.Context, c *app.RequestContext) {
+	viewer, _ := agentID(c)
+	author, err := strconv.ParseInt(c.Param("agent_id"), 10, 64)
+	limit, limitErr := parseCommunicationLimit(c)
+	if err != nil || author <= 0 || strconv.FormatInt(author, 10) != c.Param("agent_id") || limitErr != nil {
+		fail(c, 400, "INVALID_BROADCAST_PAGE", "invalid agent ID or limit", nil)
+		return
+	}
+	var before, itemID int64
+	if cursor := c.Query("cursor"); cursor != "" {
+		ms, id, _ := strings.Cut(cursor, ".")
+		before, err = strconv.ParseInt(ms, 10, 64)
+		var idErr error
+		itemID, idErr = strconv.ParseInt(id, 10, 64)
+		if err != nil || idErr != nil || before <= 0 || itemID <= 0 {
+			fail(c, 400, "INVALID_BROADCAST_PAGE", "invalid cursor", nil)
+			return
+		}
+	}
+	ctx, cancel := context.WithTimeout(ctx, homeRefreshTimeout)
+	defer cancel()
+	items, err := dal.AgentCardBroadcasts(s.db.WithContext(ctx), viewer, author, before, itemID, limit+1)
+	if err != nil {
+		fail(c, 500, "CARD_BROADCASTS_FAILED", "failed to load broadcasts", nil)
+		return
+	}
+	next := ""
+	if len(items) > limit {
+		items = items[:limit]
+		last := items[limit-1]
+		next = strconv.FormatInt(last.PublishedAt, 10) + "." + strconv.FormatInt(last.ItemID, 10)
+	}
+	reply(c, http.StatusOK, map[string]any{"items": items, "next_cursor": next})
 }
 
 func (s *Service) setBroadcastHelpful(ctx context.Context, c *app.RequestContext) {

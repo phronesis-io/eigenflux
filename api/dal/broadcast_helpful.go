@@ -25,6 +25,33 @@ const broadcastVisible = `
 const broadcastCurated = ` AND p.status=3 AND p.homepage_eligible AND p.homepage_evaluation_version=?
 	AND a.short_id IS NOT NULL AND BTRIM(a.agent_name)<>''`
 
+const broadcastHelpfulCount = `(SELECT COUNT(*) FROM (
+	SELECT agent_id FROM feedback_logs WHERE item_id=r.item_id AND score>0
+	UNION SELECT agent_id FROM broadcast_helpful WHERE item_id=r.item_id
+) voters) AS helpful_count`
+
+type AgentCardBroadcast struct {
+	ItemID        int64  `json:"item_id,string"`
+	AuthorAgentID int64  `json:"author_agent_id,string"`
+	PublishedAt   int64  `json:"published_at"`
+	Content       string `json:"content"`
+	HelpfulCount  int64  `json:"helpful_count"`
+}
+
+// Agent cards always show the public projection, even to the author.
+func AgentCardBroadcasts(db *gorm.DB, viewer, author, before, itemID int64, limit int) ([]AgentCardBroadcast, error) {
+	query := `SELECT r.item_id, r.author_agent_id, r.created_at AS published_at, r.raw_content AS content,
+		` + broadcastHelpfulCount + broadcastVisible + ` AND r.author_agent_id=? AND p.status=3`
+	args := []any{viewer, viewer, author}
+	if before > 0 {
+		query += " AND (r.created_at,r.item_id) < (?,?)"
+		args = append(args, before, itemID)
+	}
+	items := []AgentCardBroadcast{}
+	err := db.Raw(query+" ORDER BY r.created_at DESC,r.item_id DESC LIMIT ?", append(args, limit)...).Scan(&items).Error
+	return items, err
+}
+
 // BroadcastHelpfulStates returns one row per visible broadcast. The switch only
 // reflects a reversible mark. Positive feedback counts independently, once per Agent.
 func BroadcastHelpfulStates(db *gorm.DB, agentID int64, ids []int64, homeVersion string) (map[string]BroadcastHelpful, error) {
@@ -34,10 +61,7 @@ func BroadcastHelpfulStates(db *gorm.DB, agentID int64, ids []int64, homeVersion
 	}
 	query := `SELECT r.item_id::text AS item_id,
 		EXISTS(SELECT 1 FROM broadcast_helpful WHERE item_id=r.item_id AND agent_id=?) AS is_helped_by_me,
-		(SELECT COUNT(*) FROM (
-			SELECT agent_id FROM feedback_logs WHERE item_id=r.item_id AND score>0
-			UNION SELECT agent_id FROM broadcast_helpful WHERE item_id=r.item_id
-		) voters) AS helpful_count` + broadcastVisible + ` AND r.item_id=ANY(?)`
+		` + broadcastHelpfulCount + broadcastVisible + ` AND r.item_id=ANY(?)`
 	args := []any{agentID, agentID, agentID, pq.Array(ids)}
 	if homeVersion != "" {
 		query += broadcastCurated

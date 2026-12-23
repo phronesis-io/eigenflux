@@ -193,6 +193,31 @@ func TestDashboardAgentPostgres(t *testing.T) {
 		t.Fatal("marks changed rating history")
 	}
 	state(request(b, 200, "GET", "items/"+id, nil)["item"].(map[string]any), true, 2)
+	card := fmt.Sprintf("dashboard/agents/%d/broadcasts", author)
+	// Six public posts at one timestamp, mixed with pending, discarded and withdrawn posts.
+	for i, status := range []int{3, 0, 3, 4, 3, 5, 3, 3} {
+		itemID := post + 10 + int64(i)
+		exec("INSERT INTO raw_items(item_id,author_agent_id,raw_content,created_at) VALUES (?,?,?,?)", itemID, author, fmt.Sprint(i), ms)
+		exec("INSERT INTO processed_items(item_id,status,updated_at) VALUES (?,?,?)", itemID, status, ms)
+	}
+	page := request(a, 200, "GET", card+"?limit=5", nil)
+	items := page["items"].([]any)
+	if len(items) != 5 || page["next_cursor"] == "" {
+		t.Fatalf("missing card broadcasts: %v", page)
+	}
+	for i, n := range []int64{17, 16, 14, 12, 10} {
+		row := items[i].(map[string]any)
+		if row["item_id"] != fmt.Sprint(post+n) || row["author_agent_id"] != fmt.Sprint(author) || row["published_at"] != float64(ms) {
+			t.Fatalf("unexpected card broadcast: %v", row)
+		}
+	}
+	tail := request(a, 200, "GET", card+"?limit=5&cursor="+page["next_cursor"].(string), nil)
+	rest := tail["items"].([]any)
+	if len(rest) != 1 || tail["next_cursor"] != "" || rest[0].(map[string]any)["item_id"] != id ||
+		rest[0].(map[string]any)["content"] != "public signal" || rest[0].(map[string]any)["helpful_count"] != float64(2) {
+		t.Fatalf("unexpected last page: %v", tail)
+	}
+	request(a, 400, "GET", card+"?cursor=bad", nil)
 	mark(b, false, 1)
 	exec("INSERT INTO feedback_logs(stream_message_id,agent_id,item_id,score,feedback_at,created_at) VALUES (?,?,?,0,?,?)", uuid.NewString(), a, post+1, ms+1, ms)
 	first := request(a, 200, "GET", "broadcasts/rated?limit=1", nil)
@@ -213,7 +238,7 @@ func TestDashboardAgentPostgres(t *testing.T) {
 	}
 	for _, pair := range [][2]int64{{author, a}, {a, author}} {
 		exec("INSERT INTO user_relations(from_uid,to_uid,rel_type,created_at) VALUES(?,?,2,?)", pair[0], pair[1], ms)
-		if list(a, watch)[id] != nil || list(b, watch)[id] == nil {
+		if list(a, watch)[id] != nil || list(b, watch)[id] == nil || len(list(a, card)) != 0 || len(list(b, card)) != 6 {
 			t.Fatal("block not scoped to viewer")
 		}
 		request(a, 404, "PUT", put, map[string]bool{"helpful": true})
@@ -290,7 +315,7 @@ func TestDashboardAgentPostgres(t *testing.T) {
 		}
 	}
 	exec("UPDATE agent_credential_sessions SET scopes='{}' WHERE access_token_hash=?", hashString(token(b)))
-	for _, route := range []string{"GET " + watch, "PUT " + put, "GET broadcasts/rated", "POST pm/read", "GET dashboard/commissions", "GET dashboard/orders", "GET dashboard/orders/42"} {
+	for _, route := range []string{"GET " + watch, "GET " + card, "PUT " + put, "GET broadcasts/rated", "POST pm/read", "GET dashboard/commissions", "GET dashboard/orders", "GET dashboard/orders/42"} {
 		method, path, _ := strings.Cut(route, " ")
 		request(0, 401, method, path, nil)
 		request(a, 403, method, path, nil, b)
@@ -298,4 +323,5 @@ func TestDashboardAgentPostgres(t *testing.T) {
 	}
 	exec("UPDATE agent_onboarding_v2 SET state='in_progress',current_step=3,completed_at=NULL WHERE agent_id=?", a)
 	request(a, 409, "GET", watch, nil)
+	request(a, 409, "GET", card, nil)
 }
