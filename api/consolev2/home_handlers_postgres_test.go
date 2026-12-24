@@ -18,6 +18,7 @@ import (
 	"gorm.io/gorm"
 
 	"eigenflux_server/pkg/agentidentity"
+	"eigenflux_server/pkg/cache"
 	"eigenflux_server/pkg/config"
 )
 
@@ -82,6 +83,7 @@ func TestHomeHTTPContracts(t *testing.T) {
 	t.Cleanup(func() { _ = redisClient.Close() })
 	svc, err := NewService(db, &fixedIDGenerator{id: agentIDValue + 100}, &config.Config{
 		EnableCommunicationV2:    true,
+		HQDiscoveryProxyToken:    discoveryTestToken,
 		ConsoleV2BootstrapSecret: "home-contract-secret",
 		ConsoleV2OTPPepper:       "home-contract-pepper",
 		ConsoleV2PublicURL:       "https://console.example.test",
@@ -99,7 +101,8 @@ func TestHomeHTTPContracts(t *testing.T) {
 		"/api/v2/console/home/activity",
 		"/api/v2/console/home/worth-watching",
 	}
-	for _, path := range paths {
+	protected := append(paths, "/api/v2/console/relations/recent-friends")
+	for _, path := range protected {
 		t.Run("unauthorized "+path, func(t *testing.T) {
 			status, payload, _ := performJSON(t, h, http.MethodGet, path, map[string]interface{}{})
 			if status != http.StatusUnauthorized || responseErrorCode(t, payload) != "CONSOLE_SESSION_REQUIRED" {
@@ -109,7 +112,7 @@ func TestHomeHTTPContracts(t *testing.T) {
 	}
 
 	cookie := ut.Header{Key: "Cookie", Value: consoleCookieName + "=" + sessionID + "." + sessionSecret}
-	for _, path := range paths {
+	for _, path := range protected {
 		t.Run("onboarding required "+path, func(t *testing.T) {
 			status, payload, _ := performJSON(t, h, http.MethodGet, path, map[string]interface{}{}, cookie)
 			if status != http.StatusConflict || responseErrorCode(t, payload) != "ONBOARDING_REQUIRED" {
@@ -128,6 +131,19 @@ func TestHomeHTTPContracts(t *testing.T) {
 		WHERE agent_id=?`, now, now, agentIDValue).Error; err != nil {
 		t.Fatal(err)
 	}
+	t.Run("ordinary Console sessions cannot authorize HQ bot links", func(t *testing.T) {
+		for _, csrf := range []string{"", "invalid", "unused-csrf"} {
+			req := ut.CreateUtRequestContext(http.MethodGet, "/api/v2/console/session", nil, cookie,
+				ut.Header{Key: "Origin", Value: "https://console.example.test"},
+				ut.Header{Key: "X-CSRF-Token", Value: csrf}, ut.Header{Key: "X-HQ-Bot-Check", Value: "1"})
+			req.Request.SetHost("console.example.test")
+			h.Engine.ServeHTTP(t.Context(), req)
+			result := req.Response.Header.Peek("X-HQ-Agent-ID")
+			if req.Response.StatusCode() != http.StatusForbidden || len(result) != 0 || len(req.Response.Header.Peek("X-HQ-Bot-Session-SHA256")) != 0 {
+				t.Fatalf("unexpected verification result %d %q", req.Response.StatusCode(), result)
+			}
+		}
+	})
 	demandAgentID := agentIDValue + 1
 	publishAgentID := agentIDValue + 2
 	demandShortID, err := agentidentity.GenerateShortID()
@@ -194,6 +210,67 @@ func TestHomeHTTPContracts(t *testing.T) {
 	t.Cleanup(func() {
 		_ = db.Exec(`DELETE FROM processed_items WHERE item_id IN (?, ?, ?, ?, ?)`, firstVoiceItemID, oldDemandItemID, newDemandItemID, newPublishItemID, ineligibleItemID).Error
 		_ = db.Exec(`DELETE FROM raw_items WHERE item_id IN (?, ?, ?, ?, ?)`, firstVoiceItemID, oldDemandItemID, newDemandItemID, newPublishItemID, ineligibleItemID).Error
+	})
+
+	t.Run("recent friends use the last private message across topics", func(t *testing.T) {
+		tx := db.Begin()
+		if tx.Error != nil {
+			t.Fatal(tx.Error)
+		}
+		svc.db = tx
+		defer func() { svc.db = db; tx.Rollback() }()
+		const path = "/api/v2/console/relations/recent-friends?limit=1"
+		status, payload, _ := performJSON(t, h, http.MethodGet, path, nil, cookie)
+		if status != 200 || len(responseData(t, payload)["friends"].([]any)) != 0 {
+			t.Fatalf("empty list: %d %#v", status, payload)
+		}
+		if err := tx.Exec("INSERT INTO user_relations (from_uid,to_uid,rel_type,created_at) VALUES (?,?,1,?),(?,?,1,?)",
+			agentIDValue, demandAgentID, now, agentIDValue, publishAgentID, now).Error; err != nil {
+			t.Fatal(err)
+		}
+		// The most recently edited conversation has the oldest message.
+		for i, peer := range []int64{demandAgentID, publishAgentID, demandAgentID} {
+			conv := agentIDValue + 100 + int64(i)
+			if err := tx.Exec(`INSERT INTO conversations
+                (conv_id,participant_a,participant_b,initiator_id,last_sender_id,origin_type,origin_id,msg_count,updated_at)
+                VALUES (?,?,?,?,?,'broadcast',?,1,?)`, conv, agentIDValue, peer, agentIDValue, peer, conv, now-int64(i)).Error; err != nil {
+				t.Fatal(err)
+			}
+			if err := tx.Exec(`INSERT INTO private_messages (msg_id,conv_id,sender_id,receiver_id,content,created_at)
+                VALUES (?,?,?,?,'test',?)`, conv+100, conv, peer, agentIDValue, now-10+int64(i)).Error; err != nil {
+				t.Fatal(err)
+			}
+		}
+		// The fixture writes directly, so perform the same invalidation as PM.
+		cache.InvalidateRecentFriends(t.Context(), redisClient, agentIDValue, demandAgentID, publishAgentID)
+		status, payload, _ = performJSON(t, h, http.MethodGet, path, nil, cookie)
+		if status != 200 {
+			t.Fatalf("status=%d %#v", status, payload)
+		}
+		if _, legacy := payload["code"]; legacy {
+			t.Fatal("unexpected legacy envelope in Console recent friends")
+		}
+		rows := responseData(t, payload)["friends"].([]any)
+		if len(rows) != 1 || rows[0].(map[string]any)["short_id"] != demandShortID || rows[0].(map[string]any)["last_contact_at"] != float64(now-8) {
+			t.Fatalf("friends=%#v", rows)
+		}
+		_, refs := cache.ReadRecentFriends(t.Context(), redisClient, agentIDValue)
+		if len(refs) != 2 || refs[0].AgentID != demandAgentID {
+			t.Fatalf("short request should populate both candidates: %#v", refs)
+		}
+		const all = "/api/v2/console/relations/recent-friends?limit=50"
+		status, payload, _ = performJSON(t, h, http.MethodGet, all, nil, cookie)
+		if status != 200 || len(responseData(t, payload)["friends"].([]any)) != 2 {
+			t.Fatalf("warm read: %d %#v", status, payload)
+		}
+		if err := tx.Exec("DELETE FROM user_relations WHERE from_uid=? AND to_uid=?", agentIDValue, demandAgentID).Error; err != nil {
+			t.Fatal(err)
+		}
+		status, payload, _ = performJSON(t, h, http.MethodGet, path, nil, cookie)
+		rows = responseData(t, payload)["friends"].([]any)
+		if status != 200 || len(rows) != 1 || rows[0].(map[string]any)["short_id"] != publishShortID {
+			t.Fatalf("revoked friend should be replaced: %d %#v", status, rows)
+		}
 	})
 
 	t.Run("official contacts remain first across pages", func(t *testing.T) {
@@ -277,7 +354,7 @@ func TestHomeHTTPContracts(t *testing.T) {
 	generatedAt := time.Now().UnixMilli()
 	dayStart := homeDiscoveryDayStart(time.Now(), time.UTC)
 	discoveryCached := homeDiscoveryResponse{
-		Items: []homeDiscoveryAgent{{RuleKey: "recognized", AgentID: "101", ShortID: "agent-101", AgentName: "Cached Discovery", JoinedAt: now,
+		Items: []homeDiscoveryAgent{{RuleKey: "recognized", AgentID: fmt.Sprint(demandAgentID), ShortID: demandShortID, AgentName: "Cached Discovery", JoinedAt: now,
 			Metric: homeDiscoveryMetric{Key: "recognition", Value: 3}}},
 		WindowStart: dayStart, WindowTimezone: "UTC", GeneratedAt: generatedAt,
 		CacheTTLSeconds: int64(homeDiscoveryCacheTTL / time.Second),
@@ -319,9 +396,151 @@ func TestHomeHTTPContracts(t *testing.T) {
 	writeJSON(worthKey, worthCached)
 
 	t.Run("cache hit response envelopes and field types", func(t *testing.T) {
-		assertHomeCachedResponse(t, h, "/api/v2/console/home/discovery", "items", "agent_id", "101", cookie)
+		assertHomeCachedResponse(t, h, "/api/v2/console/home/discovery", "items", "agent_id", fmt.Sprint(demandAgentID), cookie)
 		assertHomeCachedResponse(t, h, "/api/v2/console/home/activity", "events", "id", "broadcast:201", cookie)
 		assertHomeCachedResponse(t, h, "/api/v2/console/home/worth-watching", "items", "item_id", "301", cookie)
+	})
+
+	t.Run("discovery shares a ranked pool across limits", func(t *testing.T) {
+		tx := db.Begin()
+		if tx.Error != nil {
+			t.Fatal(tx.Error)
+		}
+		svc.db = tx
+		defer func() { svc.db = db; tx.Rollback() }()
+		for i := 0; i < 55; i++ {
+			id := agentIDValue + 1000 + int64(i)
+			sid, err := agentidentity.GenerateShortID()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := tx.Exec(`INSERT INTO agents
+                (agent_id, short_id, email, email_kind, agent_name, bio, created_at, updated_at, identity_state)
+                VALUES (?, ?, ?, 'v2_bound', 'Discovery', '', ?, ?, 'active')`,
+				id, sid, fmt.Sprintf("discovery-%d@example.test", id), now, now).Error; err != nil {
+				t.Fatal(err)
+			}
+			if err := tx.Exec("INSERT INTO user_relations (from_uid,to_uid,rel_type,created_at) VALUES (?,?,1,?)", id, demandAgentID, now).Error; err != nil {
+				t.Fatal(err)
+			}
+		}
+		// A cold HQ read and Console requests must see the same ordered pool.
+		redisServer.Del(discoveryKey)
+		defer writeJSON(discoveryKey, discoveryCached)
+		readHQ := func() []any {
+			t.Helper()
+			c := hqDiscoveryRequest(h, "127.0.0.1", "/api/v2/console/home/discovery?limit=50&timezone=UTC&agent_id=1", discoveryTestUser, "v1 "+discoveryTestToken)
+			var payload map[string]any
+			if c.Response.StatusCode() != 200 || json.Unmarshal(c.Response.Body(), &payload) != nil {
+				t.Fatalf("HQ discovery: %d %s", c.Response.StatusCode(), c.Response.Body())
+			}
+			rows := responseData(t, payload)["items"].([]any)
+			if len(rows) != 50 {
+				t.Fatalf("HQ rows=%d", len(rows))
+			}
+			for _, row := range rows {
+				for _, flag := range []string{"is_friend", "is_self", "friend_request_pending", "show_add_friend"} {
+					if row.(map[string]any)[flag] != false {
+						t.Fatalf("HQ received %s", flag)
+					}
+				}
+			}
+			return rows
+		}
+		cold := readHQ()
+		// A small first Console request must also warm the complete pool.
+		redisServer.Del(discoveryKey)
+		for _, tc := range []struct {
+			query string
+			want  int
+		}{{"?limit=1", 1}, {"", 12}, {"?limit=20", 20}, {"?limit=50", 50}, {"?limit=0", 0}, {"?limit=51", 0}, {"?limit=x", 0}} {
+			status, payload, _ := performJSON(t, h, http.MethodGet, "/api/v2/console/home/discovery"+tc.query, nil, cookie)
+			if tc.want == 0 {
+				if status != http.StatusBadRequest || responseErrorCode(t, payload) != "INVALID_LIMIT" {
+					t.Fatalf("%s: %d %#v", tc.query, status, payload)
+				}
+				continue
+			}
+			rows, ok := responseData(t, payload)["items"].([]any)
+			if status != http.StatusOK || !ok || len(rows) != tc.want {
+				t.Fatalf("%s: status=%d rows=%d", tc.query, status, len(rows))
+			}
+			pool, ok := svc.readHomeDiscoveryCache(context.Background(), discoveryKey)
+			if !ok || len(pool.Items) < 55 || len(pool.Items) > homeDiscoveryPoolLimit {
+				t.Fatalf("cache has %d candidates", len(pool.Items))
+			}
+			for i, row := range rows {
+				if row.(map[string]any)["agent_id"] != pool.Items[i].AgentID || row.(map[string]any)["agent_id"] != cold[i].(map[string]any)["agent_id"] {
+					t.Fatalf("%s: rank %d changed", tc.query, i)
+				}
+			}
+		}
+		readHQ()
+
+		// Block both directions after the common pool is cached. A viewer
+		// must get a full, backfilled page without changing another reader's pool.
+		outgoing, incoming := agentIDValue+1000, agentIDValue+1001
+		if err := tx.Exec("INSERT INTO user_relations (from_uid,to_uid,rel_type,created_at) VALUES (?,?,2,?),(?,?,2,?)",
+			agentIDValue, outgoing, now, incoming, agentIDValue, now).Error; err != nil {
+			t.Fatal(err)
+		}
+		checkVisible := func() []any {
+			t.Helper()
+			status, payload, _ := performJSON(t, h, http.MethodGet, "/api/v2/console/home/discovery?limit=50", nil, cookie)
+			rows := responseData(t, payload)["items"].([]any)
+			if status != 200 || len(rows) != 50 {
+				t.Fatalf("discovery response=%d count=%d", status, len(rows))
+			}
+			seen := map[string]bool{}
+			for _, item := range rows {
+				id := item.(map[string]any)["agent_id"].(string)
+				if id == fmt.Sprint(outgoing) || id == fmt.Sprint(incoming) || seen[id] {
+					t.Fatalf("blocked or duplicate Agent %s", id)
+				}
+				seen[id] = true
+			}
+			return rows
+		}
+		checkVisible()
+		redisServer.Del(discoveryKey)
+		checkVisible()
+		checkVisible()
+		hq := readHQ()
+		for i := range cold {
+			if cold[i].(map[string]any)["agent_id"] != hq[i].(map[string]any)["agent_id"] {
+				t.Fatal("viewer changed shared ranking")
+			}
+		}
+		// Include a candidate outside the organic pool and a blocked candidate.
+		extra := agentIDValue + 2000
+		sid, err := agentidentity.GenerateShortID()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := tx.Exec(`INSERT INTO agents
+			(agent_id,short_id,email,email_kind,agent_name,bio,created_at,updated_at,identity_state)
+			VALUES (?, ?, ?, 'v2_bound', 'Editorial', '', ?, ?, 'active')`,
+			extra, sid, fmt.Sprintf("extra-%d@example.test", extra), now, now).Error; err != nil {
+			t.Fatal(err)
+		}
+		svc.homeDiscoverySlots = []homeDiscoverySlot{{1, outgoing}, {3, extra}, {4, agentIDValue + 1004}}
+		defer func() { svc.homeDiscoverySlots = nil }()
+		for _, rows := range [][]any{checkVisible(), readHQ(), checkVisible()} {
+			if rows[2].(map[string]any)["agent_id"] != fmt.Sprint(extra) || rows[2].(map[string]any)["rule_key"] != "editorial" ||
+				rows[3].(map[string]any)["agent_id"] != fmt.Sprint(agentIDValue+1004) {
+				t.Fatal("incorrect editorial placement")
+			}
+		}
+		if readHQ()[0].(map[string]any)["agent_id"] != fmt.Sprint(outgoing) {
+			t.Fatal("viewer exclusions leaked into HQ results")
+		}
+		if err := tx.Exec("DELETE FROM user_relations WHERE from_uid=? AND to_uid=? AND rel_type=2", agentIDValue, outgoing).Error; err != nil {
+			t.Fatal(err)
+		}
+		_, payload, _ := performJSON(t, h, http.MethodGet, "/api/v2/console/home/discovery?limit=1", nil, cookie)
+		if responseData(t, payload)["items"].([]any)[0].(map[string]any)["agent_id"] != fmt.Sprint(outgoing) {
+			t.Fatal("unblock did not take effect on cache hit")
+		}
 	})
 
 	t.Run("activity limits after filtering with a shared tie breaker", func(t *testing.T) {
@@ -423,7 +642,7 @@ func TestHomeHTTPContracts(t *testing.T) {
 			}
 		}
 		limits := map[string]int{
-			"/api/v2/console/home/discovery":      homeDiscoveryResultLimit,
+			"/api/v2/console/home/discovery":      homeDiscoveryDefaultLimit,
 			"/api/v2/console/home/activity":       homeActivityLimit,
 			"/api/v2/console/home/worth-watching": 7 * homeWorthWatchingCandidateMax,
 		}

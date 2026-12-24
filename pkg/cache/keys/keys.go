@@ -23,14 +23,16 @@ const (
 
 // PM projections and relationships (rpc/pm).
 const (
-	PMItemOwner       = "pm:itemowner:%d"
-	PMItemResponse    = "pm:itemresp:%d"
-	PMConversation    = "pm:conv:%d"
-	PMConversationMap = "pm:convmap:%d:%d:%d"
-	PMFetch           = "pm:fetch:%d"
-	Friends           = "friend:%d"
-	Blocks            = "block:%d"
-	FriendCount       = "friend_count:%d"
+	PMItemOwner        = "pm:itemowner:%d"
+	PMItemResponse     = "pm:itemresp:%d"
+	PMConversation     = "pm:conv:%d"
+	PMConversationMap  = "pm:convmap:%d:%d:%d"
+	PMFetch            = "pm:fetch:%d"
+	PMRecentGeneration = "pm:recent:v1:{%d}:generation"
+	PMRecentRows       = "pm:recent:v1:{%d}:rows"
+	Friends            = "friend:%d"
+	Blocks             = "block:%d"
+	FriendCount        = "friend_count:%d"
 )
 
 // Gateway, auth and pipeline caches.

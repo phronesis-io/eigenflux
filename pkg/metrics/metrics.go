@@ -24,6 +24,11 @@ var (
 		Help: "Number of HTTP requests currently being processed.",
 	})
 
+	RecentFriendsCacheTotal = prometheus.NewCounterVec(prometheus.CounterOpts{
+		Name: "pm_recent_friends_cache_total",
+		Help: "Recent friend ranking cache operations by bounded result.",
+	}, []string{"result"})
+
 	ConsoleHomeCacheTotal = prometheus.NewCounterVec(prometheus.CounterOpts{
 		Name: "console_home_cache_total",
 		Help: "Console homepage cache operations by module and bounded result.",
@@ -244,7 +249,7 @@ var (
 func init() {
 	Registry.MustRegister(
 		HTTPRequestDuration, HTTPRequestsTotal, HTTPRequestsInFlight,
-		ConsoleHomeCacheTotal, ConsoleHomeRefreshDuration,
+		ConsoleHomeCacheTotal, ConsoleHomeRefreshDuration, RecentFriendsCacheTotal,
 		RPCRequestDuration, RPCRequestsTotal,
 		ConsumerMessagesTotal, ConsumerMessageDuration, ConsumerLag, ConsumerRetryTotal,
 		ItemPublishToProcessDuration,

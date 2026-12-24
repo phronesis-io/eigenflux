@@ -105,6 +105,48 @@ hops. Forward to the same HQ process on the Singapore host. Keep the request
 query and body intact, strip cookies, skip access logs and redact proxy errors.
 Do not add a WeChat alias on `.ai` or redirect the callback between sites.
 
+### HQ discovery via the shared gateway
+
+Deploy the following components in order before enabling the HQ client.
+
+1. Update the HQ service. Its existing `GET /auth/me` must return 204 with
+   `X-HQ-User-ID` for `X-HQ-Discovery-Check: 1` after checking the live session.
+   Regular profile reads keep their JSON response.
+2. Set `HQ_DISCOVERY_PROXY_TOKEN` to the same independent random secret in the
+   API and Caddy process environments. Use at least 32 random bytes encoded
+   as hex. Leave it unset to disable delegated reads. Never distribute this
+   secret to clients or include it in logs. Restart the API and ensure Caddy
+   picks up its new environment. Keep the API listener private.
+3. Apply the production Caddy rules before distributing a client that sends
+   HQ credentials to Discovery. Only the exact Discovery GET with a bearer
+   should delegate to the local HQ service. Strip incoming identity headers,
+   keep cookies out of the auth check and strip the bearer before forwarding
+   to the API. The API requires a loopback peer and the proxy secret.
+4. Check that a revoked session fails and cookie-only Console reads still
+   work. To disable HQ reads, clear the API secret and retain the gateway's
+   credential stripping until clients have stopped sending HQ bearers.
+
+### HQ Bot links via the shared gateway
+
+Deploy the Console session check and the HQ Bot service before enabling the
+gateway routes. Set a dedicated `HQ_BOT_PROXY_TOKEN` in **Caddy and the HQ
+service** using the same 32 random bytes encoded as hex. Use a different value
+from `HQ_DISCOVERY_PROXY_TOKEN`. Keep both backend listeners private, exclude
+credentials and internal headers from logs, and restart the services so they
+read the updated environment.
+
+Only `POST /auth/bots/link` verifies a Console cookie, Origin and CSRF token.
+The gateway removes caller-supplied identity headers and the HQ bearer from
+the verification request. The gateway passes the verified Agent ID, the
+attested HQ session ID digest, the gateway proof and HQ credentials to HQ.
+HQ rejects links from a different login session. Deploy the gateway and
+Console check before enforcing the digest in HQ. Keep Console cookies out of
+the HQ upstream, including the roster and avatar lookup paths. Validate with
+disposable accounts before rolling out clients. Confirm that a missing cookie,
+a forged Agent ID and an expired session cannot create a link. Disable new
+links by clearing the Bot secret in HQ while retaining gateway credential
+filtering.
+
 ## Deployment Steps
 
 ### 1. Prepare Infrastructure

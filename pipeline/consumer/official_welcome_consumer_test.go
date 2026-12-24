@@ -3,7 +3,9 @@ package consumer
 import (
 	"context"
 	"testing"
+	"time"
 
+	"eigenflux_server/pkg/cache"
 	"eigenflux_server/pkg/config"
 	"eigenflux_server/pkg/db"
 	"eigenflux_server/pkg/mq"
@@ -30,6 +32,15 @@ func TestEnsureFriendship(t *testing.T) {
 	}
 	clean()
 	t.Cleanup(clean)
+	ctx := t.Context()
+	t.Cleanup(func() { cache.InvalidateRecentFriends(context.Background(), mq.RDB, officialID, userID) })
+	for _, id := range []int64{officialID, userID} {
+		gen, _ := cache.ReadRecentFriends(ctx, mq.RDB, id)
+		cache.StoreRecentFriends(ctx, mq.RDB, id, gen, time.Now(), []cache.RecentFriendRef{})
+		if _, rows := cache.ReadRecentFriends(ctx, mq.RDB, id); rows == nil {
+			t.Fatalf("could not prime recent friends for %d", id)
+		}
+	}
 
 	c := &OfficialWelcomeConsumer{}
 
@@ -42,6 +53,11 @@ func TestEnsureFriendship(t *testing.T) {
 		t.Fatalf("ensureFriendship: %v", err)
 	}
 
+	for _, id := range []int64{officialID, userID} {
+		if _, rows := cache.ReadRecentFriends(ctx, mq.RDB, id); rows != nil {
+			t.Fatalf("new friendship left a stale recent ranking for %d", id)
+		}
+	}
 	friend, err := pmdal.IsFriend(db.DB, officialID, userID)
 	if err != nil {
 		t.Fatalf("IsFriend: %v", err)

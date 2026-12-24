@@ -40,21 +40,92 @@ www.eigenflux.ai {
 		reverse_proxy 127.0.0.1:8090
 	}
 
+	# Verify the Agent with the Console cookie. Only HQ receives the HQ bearer.
+	@hq_bot_link {
+		method POST
+		path /auth/bots/link
+	}
+	handle @hq_bot_link {
+		log_skip
+		route {
+			request_header -X-HQ-Agent-ID
+			request_header -X-HQ-Bot-Session-SHA256
+			request_header -X-HQ-Bot-Proxy
+			request_header -X-HQ-Bot-Check
+			forward_auth 127.0.0.1:8080 {
+				uri /api/v2/console/session?
+				header_up -Authorization
+				header_up X-HQ-Bot-Check 1
+				copy_headers X-HQ-Agent-ID X-HQ-Bot-Session-SHA256
+			}
+			reverse_proxy 127.0.0.1:18084 {
+				header_up -Cookie
+				header_up -X-CSRF-Token
+				header_up X-HQ-Bot-Proxy "v1 {env.HQ_BOT_PROXY_TOKEN}"
+				header_down -X-HQ-Bot-Session-SHA256
+				header_down -Set-Cookie
+				header_down Cache-Control "no-store, no-transform"
+			}
+		}
+	}
+
 	# Match only registered HQ endpoints. Website email login stays on the gateway.
-	@hq path /api/v2/auth/google/callback /auth/account /auth/callback/apple /auth/callback/wechat /auth/notifications/apple /remote/devices /remote/state /remote/offers /remote/claim /remote/confirm /remote/revoke /remote/ws /remote/ws/v2 /remote/push/register /remote/push/notify /auth/login /auth/exchange /auth/me /auth/refresh /auth/logout /auth/network /auth/network/revoke /support/turns /support/quota /support/feedback
+	@hq path /api/v2/auth/google/callback /auth/account /auth/callback/apple /auth/callback/wechat /auth/notifications/apple /remote/devices /remote/state /remote/offers /remote/claim /remote/confirm /remote/revoke /remote/ws /remote/ws/v2 /remote/push/register /remote/push/notify /auth/login /auth/exchange /auth/me /auth/refresh /auth/logout /auth/network /auth/network/revoke /auth/bots/sync /auth/bots/avatars /support/turns /support/quota /support/feedback
 	handle @hq {
 		log_skip
 		reverse_proxy 127.0.0.1:18084 {
 			header_up -Cookie
+			header_up -X-HQ-Bot-Session-SHA256
+			header_up -X-HQ-Bot-Check
+			header_up -X-HQ-Agent-ID
+			header_up -X-HQ-Bot-Proxy
+			header_up -X-HQ-Discovery-Check
+			header_up -X-HQ-User-ID
+			header_down -X-HQ-User-ID
 			header_down -Set-Cookie
 			header_down Cache-Control "no-store, no-transform"
 			header_down Referrer-Policy no-referrer
 		}
 	}
 
+	# A cookie-only Console request follows the normal API route below.
+	@hq_discovery {
+		method GET
+		path /api/v2/console/home/discovery
+		header Authorization *
+	}
+	handle @hq_discovery {
+		log_skip
+		route {
+			request_header -Cookie
+			request_header -X-HQ-User-ID
+			request_header -X-HQ-Discovery-Proxy
+			request_header -X-HQ-Discovery-Check
+			forward_auth 127.0.0.1:18084 {
+				uri /auth/me?
+				header_up X-HQ-Discovery-Check 1
+				copy_headers X-HQ-User-ID
+			}
+			reverse_proxy 127.0.0.1:8080 {
+				header_up -Authorization
+				header_up X-HQ-Discovery-Proxy "v1 {env.HQ_DISCOVERY_PROXY_TOKEN}"
+				header_down -Set-Cookie
+				header_down Cache-Control "private, no-store"
+			}
+		}
+	}
 	@api path /api /api/*
 	handle @api {
-		reverse_proxy 127.0.0.1:8080
+		reverse_proxy 127.0.0.1:8080 {
+			header_up -X-HQ-Discovery-Proxy
+			header_up -X-HQ-User-ID
+			# Onboarding compares the caller's X-HQ-Agent-ID target with the authenticated Agent.
+			header_up -X-HQ-Bot-Check
+			header_up -X-HQ-Bot-Session-SHA256
+			header_down -X-HQ-Bot-Session-SHA256
+			header_up -X-HQ-Bot-Proxy
+			header_up -X-HQ-Discovery-Check
+		}
 	}
 
 	@docs path /*.md /references/*.md

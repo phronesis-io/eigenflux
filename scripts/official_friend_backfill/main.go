@@ -22,6 +22,7 @@ import (
 
 	"gorm.io/gorm"
 
+	"eigenflux_server/pkg/cache"
 	"eigenflux_server/pkg/config"
 	"eigenflux_server/pkg/db"
 	"eigenflux_server/pkg/mq"
@@ -144,6 +145,7 @@ func ensureOfficialFriend(ctx context.Context, officialID, userID int64) result 
 	if !created {
 		return resultSkipped
 	}
+	cache.InvalidateRecentFriends(ctx, mq.RDB, officialID, userID)
 	_ = relations.InvalidateFriendCache(ctx, mq.RDB, userID)
 	return resultCreated
 }

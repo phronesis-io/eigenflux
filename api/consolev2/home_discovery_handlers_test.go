@@ -115,3 +115,24 @@ func TestHomeDiscoveryRuntimeUsesPublicCardRuntime(t *testing.T) {
 		t.Fatalf("runtime = %q, want %q", got, "OpenClaw/1.2.3")
 	}
 }
+
+func TestHomeDiscoverySlots(t *testing.T) {
+	for _, raw := range []string{"-1:1", "51:1", "1:0", "a:b", "3:123,3:456", "1:42,2:42", "12:328396977442127872"} {
+		if _, err := parseHomeDiscoverySlots(raw); err == nil {
+			t.Errorf("invalid slots accepted: %s", raw)
+		}
+	}
+	slots, err := parseHomeDiscoverySlots("50:33, 2:11,3:99")
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := placeHomeDiscoverySlots([]homeDiscoveryAgent{{AgentID: "11"}, {AgentID: "33"}, {AgentID: "22"}, {AgentID: "44"}}, slots)
+	for i, id := range []string{"22", "11", "44", "33"} {
+		if got[i].AgentID != id {
+			t.Fatalf("position %d: got %s", i, got[i].AgentID)
+		}
+	}
+	if got[1].Metric.Value != 2 || got[1].RuleKey != "editorial" {
+		t.Fatalf("unexpected slot: %+v", got[1])
+	}
+}

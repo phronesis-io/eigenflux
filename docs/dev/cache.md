@@ -68,6 +68,8 @@ constants. Keep existing wire names during rolling upgrades. Private search keys
 include an owner, named scope and hash of every query/filter/pagination input;
 raw query text never appears in a Redis key.
 
+See the [relationship cache design](relationship_cache.md) for the current friend and block sets, recent-contact query measurements, per-Agent invalidation and rollout order.
+
 ## Migration inventory
 
 | Existing cache | Shared implementation | Preserved policy |
@@ -75,6 +77,7 @@ raw query text never appears in a Redis key.
 | Legacy search, profile, item stats, influence | Jetcache JSON adapter | Existing Redis keys and configured TTLs |
 | Profile embedding | Raw adapter | Raw bytes, 24-hour TTL |
 | Discovery context/compiled inputs | `cache.DiscoveryCache`, raw adapter | Generation fencing, absolute deadlines, optional Redis, 30/5-second TTLs |
+| Recent friends | Redis generation and conditional publish | Per-Agent top 50, 30 s or 5 s for empty results, live PostgreSQL verification |
 | PM item owner/response/conversation/map and inbox | Raw adapter | Existing null markers, TTLs and write invalidation |
 | PM friend/block sets | Redis set adapter | Redis-only membership, DB fallback, 24-hour TTL, atomic replacement |
 | Feed queue | `cache.FeedCache`, `pkg/feedcache` API aliases | Atomic list pop, entry order, legacy payloads, 30-minute TTL |

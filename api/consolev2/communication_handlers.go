@@ -102,13 +102,17 @@ type communicationSearchResult struct {
 }
 
 func parseCommunicationLimit(c *app.RequestContext) (int, error) {
+	return parseListLimit(c, communicationDefaultLimit, communicationMaxLimit)
+}
+
+func parseListLimit(c *app.RequestContext, fallback, maximum int) (int, error) {
 	raw := c.Query("limit")
 	if raw == "" {
-		return communicationDefaultLimit, nil
+		return fallback, nil
 	}
 	limit, err := strconv.Atoi(raw)
-	if err != nil || limit < 1 || limit > communicationMaxLimit {
-		return 0, fmt.Errorf("limit must be between 1 and %d", communicationMaxLimit)
+	if err != nil || limit < 1 || limit > maximum {
+		return 0, fmt.Errorf("limit must be between 1 and %d", maximum)
 	}
 	return limit, nil
 }

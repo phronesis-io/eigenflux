@@ -227,6 +227,23 @@ func TestPostgresHQHandoff(t *testing.T) {
 	if session(200, chosen)["identity_state"] != "connected" {
 		t.Fatal("onboarding did not complete")
 	}
+	for _, token := range []string{"", "invalid", csrf} {
+		req := ut.CreateUtRequestContext(http.MethodGet, "/api/v2/console/session", nil,
+			ut.Header{Key: "Cookie", Value: chosen}, ut.Header{Key: "Origin", Value: s.publicURL},
+			ut.Header{Key: "X-CSRF-Token", Value: token}, ut.Header{Key: "X-HQ-Bot-Check", Value: "1"})
+		req.Request.SetHost("console.example.test")
+		h.Engine.ServeHTTP(t.Context(), req)
+		status := req.Response.StatusCode()
+		agent := string(req.Response.Header.Peek("X-HQ-Agent-ID"))
+		digest := string(req.Response.Header.Peek("X-HQ-Bot-Session-SHA256"))
+		if token != csrf {
+			if status != http.StatusForbidden || agent != "" || digest != "" {
+				t.Fatalf("invalid CSRF returned bot link proof or unexpected status %d", status)
+			}
+		} else if status != http.StatusNoContent || agent != target || digest != hashString(owner.Session) || len(req.Response.Body()) != 0 {
+			t.Fatalf("unexpected bot link verification response, status %d", status)
+		}
+	}
 	exec("UPDATE agent_principals SET hq_expires_at=? WHERE principal_id=?", now-1, device)
 	session(401, browser[slot]+"; "+cookiePair(cookies, activeConsoleSlotCookieName))
 	// An expired HQ session can trigger ordinary slot fallback but never a cross-account read/write.

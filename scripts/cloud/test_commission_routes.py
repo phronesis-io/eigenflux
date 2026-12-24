@@ -17,6 +17,10 @@ import unittest
 
 REPO = Path(__file__).resolve().parents[2]
 GOOGLE_CALLBACK = "/api/v2/auth/google/callback"
+DISCOVERY = "/api/v2/console/home/discovery"
+HQ_USER = "266feea2-5538-402f-87ac-24a9749cc63c"
+PROXY_TOKEN = "a-local-fixture-used-only-for-routing-tests"
+BOT_PROXY_TOKEN = "another-local-fixture-only-for-bot-links"
 
 
 class Upstream(http.server.BaseHTTPRequestHandler):
@@ -24,6 +28,31 @@ class Upstream(http.server.BaseHTTPRequestHandler):
         self.rfile.read(int(self.headers.get("Content-Length", "0")))
         self.server.last_authorization = self.headers.get("Authorization")
         self.server.last_cookie = self.headers.get("Cookie")
+        self.server.last_headers = self.headers
+        if self.server.label == "gateway" and self.headers.get("X-HQ-Bot-Check") == "1":
+            self.server.check_path = self.path
+            if self.server.last_cookie == "ef_console_v2=fixture" and self.headers.get("X-CSRF-Token") == "csrf":
+                self.send_response(204)
+                self.send_header("X-HQ-Agent-ID", "901")
+                self.send_header("X-HQ-Bot-Session-SHA256", "d" * 64)
+            else:
+                self.send_response(403)
+                self.end_headers()
+                self.wfile.write(b"{}")
+                return
+            self.end_headers()
+            return
+        if self.server.label == "hq" and self.headers.get("X-HQ-Discovery-Check") == "1":
+            self.server.check_path = self.path
+            if self.server.last_authorization == "Bearer hq-session-fixture":
+                self.send_response(204)
+                self.send_header("X-HQ-User-ID", HQ_USER)
+                self.end_headers()
+            else:
+                self.send_response(401 if self.server.last_authorization == "Bearer expired" else 503)
+                self.end_headers()
+                self.wfile.write(b'{"error":"fixture"}')
+            return
         body = json.dumps([self.server.label, self.command, self.path]).encode()
         missing = self.server.label == "gateway" and self.path.startswith(
             "/api/v1/order-preparations"
@@ -122,7 +151,8 @@ class CommissionRoutesTest(unittest.TestCase):
         process = subprocess.Popen(
             [self.binary, "run", "--config", str(config)],
             cwd=self.directory, stdin=subprocess.DEVNULL, stdout=log, stderr=log,
-            env={**os.environ, "XDG_CONFIG_HOME": str(self.directory / "config"),
+            env={**os.environ, "HQ_DISCOVERY_PROXY_TOKEN": PROXY_TOKEN, "HQ_BOT_PROXY_TOKEN": BOT_PROXY_TOKEN,
+                 "XDG_CONFIG_HOME": str(self.directory / "config"),
                  "XDG_DATA_HOME": str(self.directory / "data")},
         )
 
@@ -208,6 +238,83 @@ class CommissionRoutesTest(unittest.TestCase):
 
     def test_production_routes(self):
         self.check_routes("Caddyfile.prod")
+
+    def test_hq_discovery_delegates_only_authenticated_reads(self):
+        self.start_caddy("Caddyfile.prod")
+        api = self.upstreams["gateway"]
+        hq = self.upstreams["hq"]
+        path = DISCOVERY + "?limit=50"
+        spoofed = {"X-HQ-User-ID": "invented", "X-HQ-Discovery-Proxy": "invented",
+                   "X-HQ-Discovery-Check": "1", "Cookie": "ef_console_v2=fixture"}
+        self.assertEqual(self.request("GET", path, spoofed), (200, ["gateway", "GET", path]))
+        self.assertEqual(api.last_cookie, spoofed["Cookie"])
+        self.assertNotIn("X-HQ-User-ID", api.last_headers)
+        self.assertNotIn("X-HQ-Discovery-Proxy", api.last_headers)
+
+        for value, status in (("expired", 401), ("down", 503)):
+            previous = api.last_headers
+            self.assertEqual(self.request("GET", path, {**spoofed, "Authorization": "Bearer " + value})[0], status)
+            self.assertIs(api.last_headers, previous)
+
+        headers = {**spoofed, "Authorization": "Bearer hq-session-fixture"}
+        self.assertEqual(self.request("GET", path, headers), (200, ["gateway", "GET", path]))
+        self.assertEqual(hq.check_path, "/auth/me")
+        self.assertIsNone(hq.last_cookie)
+        self.assertNotIn("X-HQ-User-ID", hq.last_headers)
+        self.assertIsNone(api.last_cookie)
+        self.assertIsNone(api.last_authorization)
+        self.assertEqual(api.last_headers.get_all("X-HQ-User-ID"), [HQ_USER])
+        self.assertEqual(api.last_headers.get_all("X-HQ-Discovery-Proxy"), ["v1 " + PROXY_TOKEN])
+        self.assertNotIn("X-HQ-User-ID", self.response_headers)
+        self.assertIn("no-store", self.response_headers["Cache-Control"])
+
+        previous = hq.last_headers
+        for method, target in (("GET", "/api/v2/console/relations/recent-friends"), ("POST", path)):
+            self.request(method, target, headers)
+            self.assertIs(hq.last_headers, previous)
+            self.assertNotIn("X-HQ-User-ID", api.last_headers)
+            self.assertNotIn("X-HQ-Discovery-Proxy", api.last_headers)
+        self.assertEqual(self.request("GET", "/auth/me", headers), (200, ["hq", "GET", "/auth/me"]))
+        self.assertNotIn("X-HQ-Discovery-Check", hq.last_headers)
+
+    def test_hq_onboarding_preserves_agent_target_only(self):
+        self.start_caddy("Caddyfile.prod")
+        path = "/api/v2/agents/me/onboarding-draft"
+        headers = {"X-HQ-Agent-ID": "901", "X-HQ-Bot-Check": "1",
+                   "X-HQ-Bot-Session-SHA256": "spoof", "X-HQ-Bot-Proxy": "spoof"}
+        self.assertEqual(self.request("GET", path, headers), (200, ["gateway", "GET", path]))
+        forwarded = self.upstreams["gateway"].last_headers
+        self.assertEqual(forwarded["X-HQ-Agent-ID"], "901")
+        for name in ("X-HQ-Bot-Check", "X-HQ-Bot-Session-SHA256", "X-HQ-Bot-Proxy"):
+            self.assertNotIn(name, forwarded)
+
+    def test_hq_bot_link_separates_credentials(self):
+        self.start_caddy("Caddyfile.prod")
+        api, hq = self.upstreams["gateway"], self.upstreams["hq"]
+        path = "/auth/bots/link"
+        headers = {"Cookie": "ef_console_v2=fixture", "Authorization": "Bearer hq-session-fixture",
+                   "X-HQ-Agent-ID": "777", "X-HQ-Bot-Session-SHA256": "spoof",
+                   "X-HQ-Bot-Proxy": "spoof", "X-HQ-Bot-Check": "0"}
+        self.assertEqual(self.request("POST", path, headers)[0], 403)
+        headers["X-CSRF-Token"] = "csrf"
+        self.assertEqual(self.request("POST", path, headers), (200, ["hq", "POST", path]))
+        self.assertEqual(api.check_path, "/api/v2/console/session")
+        self.assertIsNone(api.last_authorization)
+        self.assertNotIn("X-HQ-Agent-ID", api.last_headers)
+        self.assertNotIn("X-HQ-Bot-Session-SHA256", api.last_headers)
+        self.assertEqual(hq.last_headers.get_all("X-HQ-Bot-Session-SHA256"), ["d" * 64])
+        self.assertNotIn("X-HQ-Bot-Session-SHA256", self.response_headers)
+        self.assertEqual(hq.last_headers["X-HQ-Agent-ID"], "901")
+        self.assertEqual(hq.last_headers["X-HQ-Bot-Proxy"], "v1 " + BOT_PROXY_TOKEN)
+        self.assertEqual(hq.last_authorization, headers["Authorization"])
+        self.assertIsNone(hq.last_cookie)
+        self.assertNotIn("X-CSRF-Token", hq.last_headers)
+        for route in ("/auth/bots/sync", "/auth/bots/avatars"):
+            self.assertEqual(self.request("POST", route, headers), (200, ["hq", "POST", route]))
+            self.assertIsNone(hq.last_cookie)
+            self.assertNotIn("X-HQ-Agent-ID", hq.last_headers)
+            self.assertNotIn("X-HQ-Bot-Proxy", hq.last_headers)
+            self.assertNotIn("X-HQ-Bot-Session-SHA256", hq.last_headers)
 
     def test_production_hq_routes(self):
         self.start_caddy("Caddyfile.prod")

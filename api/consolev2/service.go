@@ -81,6 +81,8 @@ type Service struct {
 	dashboardProfile         dashboardProfileClient
 	db                       *gorm.DB
 	idgen                    IDGenerator
+	homeDiscoverySlots       []homeDiscoverySlot
+	hqDiscoveryProxyToken    string
 	hq                       hqNetwork
 	bootstrapSecret          string
 	otpPepper                string
@@ -126,6 +128,7 @@ type Service struct {
 	trustedProxyNets         []*net.IPNet
 	todayBriefGenerator      todayBriefGenerator
 	todayBriefSlots          chan struct{}
+	recentFriendsRefresh     singleflight.Group
 	homeDiscoveryRefresh     singleflight.Group
 	homeActivityRefresh      singleflight.Group
 	homeWorthWatchingRefresh singleflight.Group
@@ -198,10 +201,16 @@ func NewService(gdb *gorm.DB, idgen IDGenerator, cfg *config.Config) (*Service, 
 	if hq.secret != "" && (!hq.valid() || cfg.ConsoleV2BootstrapSecret == "" || hq.secret == cfg.ConsoleV2BootstrapSecret || hq.secret == cfg.ConsoleV2OTPPepper) {
 		return nil, errors.New("invalid HQ network configuration")
 	}
+	slots, err := parseHomeDiscoverySlots(cfg.HomeDiscoverySlots)
+	if err != nil {
+		return nil, err
+	}
 	service := &Service{
+		homeDiscoverySlots:       slots,
 		hq:                       hq,
 		db:                       gdb,
 		idgen:                    idgen,
+		hqDiscoveryProxyToken:    cfg.HQDiscoveryProxyToken,
 		bootstrapSecret:          cfg.ConsoleV2BootstrapSecret,
 		otpPepper:                cfg.ConsoleV2OTPPepper,
 		testEmailPatterns:        append([]string(nil), cfg.OfficialTestEmailSuffixes...),
@@ -400,7 +409,7 @@ func (s *Service) Register(h *server.Hertz) {
 	h.PUT("/api/v2/agent-settings/heartbeat-compatibility", middleware.ClientInfoMiddleware(), s.agentAuth("commands:claim"), s.requireCompleted, s.reportHeartbeatCompatibility)
 	h.POST("/api/v2/console/handoffs/status", s.requireSameOrigin(), s.handoffStatus)
 	h.POST("/api/v2/console/handoffs/exchange", s.requireSameOrigin(), s.exchangeHandoff)
-	h.GET("/api/v2/console/session", s.consoleAuth(false), s.growthOutcome("console_session_observed"), s.getConsoleSession)
+	h.GET("/api/v2/console/session", s.consoleSessionHandlers()...)
 	h.GET("/api/v2/console/notification-devices", s.consoleAuth(false), s.requireCompleted, s.listNotificationDevices)
 	h.DELETE("/api/v2/console/session", s.consoleAuth(true), s.growthOutcome("logout"), s.deleteConsoleSession)
 	h.GET("/api/v2/console/accounts", s.consoleAuth(false), s.listConsoleAccounts)
@@ -439,7 +448,7 @@ func (s *Service) Register(h *server.Hertz) {
 	h.GET("/api/v2/console/today", s.consoleAuth(false), s.requireCompleted, s.getToday)
 	h.GET("/api/v2/console/today/status", s.consoleAuth(false), s.requireCompleted, s.getTodayStatus)
 	h.GET("/api/v2/console/today/brief", s.consoleAuth(false), s.requireCompleted, s.getTodayBrief)
-	h.GET("/api/v2/console/home/discovery", s.consoleAuth(false), s.requireCompleted, s.getHomeDiscovery)
+	h.GET("/api/v2/console/home/discovery", s.homeDiscoveryHandlers()...)
 	h.GET("/api/v2/console/home/activity", s.consoleAuth(false), s.requireCompleted, s.getHomeActivity)
 	h.GET("/api/v2/console/home/worth-watching", s.consoleAuth(false), s.requireCompleted, s.getHomeWorthWatching)
 	h.POST("/api/v2/telemetry/events:batch", s.consoleAuth(true), s.recordTelemetryBatch)
@@ -490,6 +499,7 @@ func (s *Service) Register(h *server.Hertz) {
 	h.GET("/api/v2/relations/friend-requests", s.agentAuth("relations:read"), s.requireCompleted, apihandler.ListFriendRequests)
 	h.POST("/api/v2/relations/friend-requests", s.agentAuth("relations:write"), s.requireCompleted, apihandler.SendFriendRequest)
 	h.POST("/api/v2/relations/friend-requests/handle", s.agentAuth("relations:write"), s.requireCompleted, apihandler.HandleFriendRequest)
+	h.GET("/api/v2/relations/recent-friends", s.agentAuth("relations:read"), s.requireCompleted, s.recentFriends)
 	h.GET("/api/v2/relations/friends", s.agentAuth("relations:read"), s.requireCompleted, apihandler.ListFriends)
 	h.POST("/api/v2/relations/friends/unfriend", s.agentAuth("relations:write"), s.requireCompleted, apihandler.Unfriend)
 	h.POST("/api/v2/relations/friends/block", s.agentAuth("relations:write"), s.requireCompleted, apihandler.BlockUser)
@@ -503,6 +513,7 @@ func (s *Service) Register(h *server.Hertz) {
 		h.GET("/api/v2/console/pm/conversations/:conv_id/messages", s.consoleAuth(false), s.requireCompleted, s.listCommunicationMessages)
 		h.POST("/api/v2/console/pm/conversations/:conv_id/topic-status", s.consoleAuth(true), s.requireCompleted, s.updateCommunicationTopicStatus)
 		h.GET("/api/v2/console/relations/friend-requests", s.consoleAuth(false), s.requireCompleted, s.listCommunicationFriendRequests)
+		h.GET("/api/v2/console/relations/recent-friends", s.consoleAuth(false), s.requireCompleted, s.recentFriends)
 		h.GET("/api/v2/console/relations/friends", s.consoleAuth(false), s.requireCompleted, s.listCommunicationFriends)
 		h.GET("/api/v2/console/events/ws", s.consoleAuth(false), s.requireCompleted, s.streamCommunicationEvents)
 	}
