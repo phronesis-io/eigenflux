@@ -91,6 +91,20 @@ site's existing log outputs and other routes. Keep `log_skip` inside the HQ
 handler to protect response headers containing one-time codes. Validate the
 merged Caddyfile before reload and verify with non-credential fixtures only.
 
+### HQ WeChat sign-in
+
+The Mac continues to call the same HQ service on `www.eigenflux.ai`.
+Only the WeChat browser callback and its receipt check use the China site.
+Configure the HQ service with the website app credentials and
+`HQ_WECHAT_REDIRECT_URI=https://www.eigenflux.net/api/v2/auth/wechat/callback`.
+Keep the issuer, Mac redirect, signing key and Google configuration unchanged.
+
+The private deployment repository owns both `.net` proxies. Install the shared
+callback log filter before enabling the exact `GET` and `POST` path on both
+hops. Forward to the same HQ process on the Singapore host. Keep the request
+query and body intact, strip cookies, skip access logs and redact proxy errors.
+Do not add a WeChat alias on `.ai` or redirect the callback between sites.
+
 ## Deployment Steps
 
 ### 1. Prepare Infrastructure
