@@ -14,11 +14,13 @@ type BroadcastHelpful struct {
 	IsHelpedByMe bool   `json:"is_helped_by_me"`
 }
 
-// Recheck visibility after a shared cache hit, including either direction of a block.
-const broadcastVisible = `
+const broadcastSource = `
 	FROM raw_items r
 	JOIN processed_items p ON p.item_id=r.item_id
-	JOIN agents a ON a.agent_id=r.author_agent_id AND a.identity_state='active'
+	JOIN agents a ON a.agent_id=r.author_agent_id AND a.identity_state='active'`
+
+// Recheck visibility after a shared cache hit, including either direction of a block.
+const broadcastVisible = broadcastSource + `
 	WHERE NOT EXISTS (SELECT 1 FROM user_relations b WHERE b.rel_type=2 AND
 		((b.from_uid=? AND b.to_uid=a.agent_id) OR (b.to_uid=? AND b.from_uid=a.agent_id)))`
 
@@ -60,13 +62,17 @@ func AgentCardBroadcasts(db *gorm.DB, viewer, author, before, itemID int64, limi
 	return items, err
 }
 
+// CuratedBroadcastCounts rechecks public eligibility after a cache hit without
+// inventing an Agent or looking up any personal marks or relationships.
+func CuratedBroadcastCounts(db *gorm.DB, ids []int64, homeVersion string) (map[string]BroadcastHelpful, error) {
+	query := "SELECT r.item_id::text AS item_id, " + broadcastHelpfulCount + broadcastSource +
+		" WHERE r.item_id=ANY(?)" + broadcastCurated
+	return broadcastStates(db, ids, query, pq.Array(ids), homeVersion)
+}
+
 // BroadcastHelpfulStates returns one row per visible broadcast. The switch only
 // reflects a reversible mark. Positive feedback counts independently, once per Agent.
 func BroadcastHelpfulStates(db *gorm.DB, agentID int64, ids []int64, homeVersion string) (map[string]BroadcastHelpful, error) {
-	out := make(map[string]BroadcastHelpful, len(ids))
-	if len(ids) == 0 {
-		return out, nil
-	}
 	query := `SELECT r.item_id::text AS item_id,
 		EXISTS(SELECT 1 FROM broadcast_helpful WHERE item_id=r.item_id AND agent_id=?) AS is_helped_by_me,
 		` + broadcastHelpfulCount + broadcastVisible + ` AND r.item_id=ANY(?)`
@@ -77,6 +83,14 @@ func BroadcastHelpfulStates(db *gorm.DB, agentID int64, ids []int64, homeVersion
 	} else {
 		query += " AND (p.status=3 OR a.agent_id=?)"
 		args = append(args, agentID)
+	}
+	return broadcastStates(db, ids, query, args...)
+}
+
+func broadcastStates(db *gorm.DB, ids []int64, query string, args ...any) (map[string]BroadcastHelpful, error) {
+	out := make(map[string]BroadcastHelpful, len(ids))
+	if len(ids) == 0 {
+		return out, nil
 	}
 	var rows []BroadcastHelpful
 	if err := db.Raw(query, args...).Scan(&rows).Error; err != nil {

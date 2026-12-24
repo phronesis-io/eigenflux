@@ -41,7 +41,11 @@ func (dashboardPM) MarkConvRead(_ context.Context, r *pm.MarkConvReadReq, _ ...c
 }
 
 func (dashboardPM) ListConversations(_ context.Context, r *pm.ListConversationsReq, _ ...callopt.Option) (*pm.ListConversationsResp, error) {
-	rows, err := pmdal.ListConversationsFiltered(db.DB, r.AgentId, 0, 0, 20, r.GetOriginType())
+	limit := int(r.GetLimit())
+	if limit <= 0 {
+		limit = 20
+	}
+	rows, err := pmdal.ListConversationsFiltered(db.DB, r.AgentId, r.GetCursor(), r.GetCursorConvId(), limit, r.GetOriginType())
 	resp := &pm.ListConversationsResp{BaseResp: &base.BaseResp{}}
 	for _, row := range rows {
 		resp.Conversations = append(resp.Conversations, &pm.ConversationInfo{ConvId: row.ConvID, ParticipantA: row.ParticipantA, ParticipantB: row.ParticipantB, OriginId: &row.OriginID, OriginType: &row.OriginType})
@@ -69,7 +73,7 @@ func TestDashboardAgentPostgres(t *testing.T) {
 	cache := miniredis.RunT(t)
 	rc := redis.NewClient(&redis.Options{Addr: cache.Addr()})
 	t.Cleanup(func() { rc.Close() })
-	s := &Service{db: tx, redisClient: rc}
+	s := &Service{db: tx, redisClient: rc, hqDiscoveryProxyToken: discoveryTestToken}
 	h := server.New()
 	s.Register(h)
 	now := time.Now()
@@ -142,6 +146,30 @@ func TestDashboardAgentPostgres(t *testing.T) {
 		return rows
 	}
 	const watch = "dashboard/worth-watching"
+	hqToday := func() map[string]map[string]any {
+		t.Helper()
+		c := hqDiscoveryRequest(h, "127.0.0.1", "/api/v2/"+watch+"?timezone=Etc%2FUTC", discoveryTestUser, "v1 "+discoveryTestToken)
+		var response map[string]any
+		if c.Response.StatusCode() != 200 || json.Unmarshal(c.Response.Body(), &response) != nil {
+			t.Fatalf("HQ daily read failed: %d %s", c.Response.StatusCode(), c.Response.Body())
+		}
+		data := responseData(t, response)
+		if data["window_timezone"] != "Etc/UTC" {
+			t.Fatal("HQ timezone ignored")
+		}
+		rows := map[string]map[string]any{}
+		for _, v := range data["items"].([]any) {
+			row := v.(map[string]any)
+			if _, ok := row["is_helped_by_me"]; ok {
+				t.Fatal("Agent mark leaked to HQ")
+			}
+			rows[row["item_id"].(string)] = row
+		}
+		return rows
+	}
+	if rows := hqToday(); len(rows) != 5 || rows[id]["content"] != "public signal" {
+		t.Fatalf("unexpected HQ selection %v", rows)
+	}
 	put := "broadcasts/" + id + "/helpful"
 	state := func(row map[string]any, marked bool, n int) {
 		t.Helper()
@@ -186,6 +214,14 @@ func TestDashboardAgentPostgres(t *testing.T) {
 	mark(a, false, 2)
 	mark(a, false, 2)
 	state(list(b, watch)[id], true, 2)
+	if hqToday()[id]["helpful_count"] != float64(2) {
+		t.Fatal("HQ helpful count is stale")
+	}
+	exec("UPDATE processed_items SET homepage_eligible=FALSE WHERE item_id=?", post)
+	if hqToday()[id] != nil {
+		t.Fatal("ineligible broadcast served from cache")
+	}
+	exec("UPDATE processed_items SET homepage_eligible=TRUE WHERE item_id=?", post)
 	state(list(author, "agents/items?sort=hottest")[id], false, 2)
 	rated := list(a, "broadcasts/rated")[id]
 	state(rated, false, 2)
@@ -292,6 +328,30 @@ func TestDashboardAgentPostgres(t *testing.T) {
 	if len(read) != 1 || read[0] != a {
 		t.Fatalf("unexpected PM read set %v", read)
 	}
+
+	// Page size is independent of totals. Exclude zero-message, closed and other Agents' threads.
+	exec("UPDATE conversations SET msg_count=2 WHERE conv_id=?", a)
+	exec("INSERT INTO user_relations(from_uid,to_uid,rel_type,created_at) VALUES(?,?,1,?)", a, b, ms)
+	checkTotals := func(viewer int64, strangers, unread float64) {
+		t.Helper()
+		page := request(viewer, 200, "GET", "pm/conversations?limit=1&include_totals=1", nil)
+		totals, ok := page["totals"].(map[string]any)
+		if !ok || totals["non_friend_count"] != strangers || totals["unread_count"] != unread || len(page["conversations"].([]any)) > 1 {
+			t.Fatalf("unexpected totals: %#v", totals)
+		}
+	}
+	checkTotals(a, 1, 1)
+	checkTotals(author, 1, 2)
+	for _, query := range []string{"", "?origin_type=broadcast&include_totals=1", "?cursor=1&include_totals=1"} {
+		if _, ok := request(a, 200, "GET", "pm/conversations"+query, nil)["totals"]; ok {
+			t.Fatal("unexpected totals outside the requested first page")
+		}
+	}
+	exec("UPDATE conversations SET status=1 WHERE conv_id=?", post)
+	checkTotals(a, 0, 0)
+	exec("UPDATE conversations SET status=0 WHERE conv_id=?", post)
+	exec("DELETE FROM user_relations WHERE from_uid=? AND to_uid=?", a, b)
+	checkTotals(a, 2, 1)
 
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		parts := strings.Split(r.Header.Get("Authorization"), ".")

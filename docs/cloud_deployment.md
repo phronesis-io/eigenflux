@@ -105,7 +105,7 @@ hops. Forward to the same HQ process on the Singapore host. Keep the request
 query and body intact, strip cookies, skip access logs and redact proxy errors.
 Do not add a WeChat alias on `.ai` or redirect the callback between sites.
 
-### HQ discovery via the shared gateway
+### HQ discovery and daily broadcasts via the shared gateway
 
 Deploy the following components in order before enabling the HQ client.
 
@@ -117,13 +117,16 @@ Deploy the following components in order before enabling the HQ client.
    as hex. Leave it unset to disable delegated reads. Never distribute this
    secret to clients or include it in logs. Restart the API and ensure Caddy
    picks up its new environment. Keep the API listener private.
-3. Apply the production Caddy rules before distributing a client that sends
-   HQ credentials to Discovery. Only the exact Discovery GET with a bearer
-   should delegate to the local HQ service. Strip incoming identity headers,
+3. Update the API and apply the production Caddy rules before distributing the
+   client. Delegate HQ bearers only on GET requests to `/api/v2/console/home/discovery`
+   and `/api/v2/dashboard/worth-watching`. Agent V2 bearers (`efv2a_`) stay
+   on the regular API route. Strip incoming identity headers,
    keep cookies out of the auth check and strip the bearer before forwarding
    to the API. The API requires a loopback peer and the proxy secret.
-4. Check that a revoked session fails and cookie-only Console reads still
-   work. To disable HQ reads, clear the API secret and retain the gateway's
+4. Check that a revoked session fails, cookie-only Console reads still work and
+   daily broadcasts include `is_helped_by_me` only for authenticated Agents.
+   Existing discovery installations reuse the same HQ service and proxy token.
+   To disable HQ reads, clear the API secret and retain the gateway's
    credential stripping until clients have stopped sending HQ bearers.
 
 ### HQ Bot links via the shared gateway

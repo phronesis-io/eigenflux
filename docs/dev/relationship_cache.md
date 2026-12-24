@@ -12,6 +12,7 @@ polls.
 | Read | Current source | Cache policy |
 | --- | --- | --- |
 | Console `home/discovery` | Six ranked lists, one shared pool per timezone, local day and deletion generation, Redis for 60 s | Keep one pool for limits 1–50. Apply viewer flags to a copy. An HQ identity without an Agent gets no relationship queries or edges. |
+| Dashboard `worth-watching` | One daily ranking per timezone shared by HQ and Agent readers | After the cache lookup, recheck author and broadcast eligibility and fetch aggregate counts. Only Agent reads apply blocks and personal marks. Never cache viewer-specific responses in the shared pool. |
 | `is_self`, `is_friend`, `friend_request_pending`, `show_add_friend` | Self comparison and one SQL query for up to 50 candidates | Keep the batch query live. The last flag belongs to the candidate's settings. Never put these results in a shared pool or public card. |
 | PM membership checks | `friend:%d` and `block:%d` Redis sets, 24 h on full rebuild, SQL fallback | Keep these separate from pages and ranks. A set cannot supply ordering, a pending request, or a viewer's remark. `friend_count:%d` is an existing invalidation key. |
 | Friend list and count | PM DAL and Console SQL, official contacts first, then descending relation ID | Keep SQL pagination and live enrichment. Do not cache a page containing remarks, last messages, read status or request notes. A future ID page would need viewer, cursor, limit, sort version and invalidation on official-status changes. |

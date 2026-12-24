@@ -13,6 +13,57 @@ import (
 	"cli.eigenflux.ai/internal/config"
 )
 
+func TestMsgConversationsIncludesTotalsOnlyOnRequest(t *testing.T) {
+	tempHome(t)
+	var calls atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		want := ""
+		if calls.Add(1) == 2 {
+			want = "1"
+		}
+		if r.Method != http.MethodGet || r.URL.Path != "/api/v2/pm/conversations" ||
+			r.URL.Query().Get("include_totals") != want || r.Header.Get("Authorization") != "Bearer test-token" {
+			t.Errorf("unexpected request: %s %s", r.Method, r.URL)
+		}
+		_, _ = w.Write([]byte(`{"code":0,"data":{"conversations":[]}}`))
+	}))
+	defer server.Close()
+	cfg, err := config.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	active, err := cfg.GetActive("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cfg.UpdateServer(active.Name, server.URL, ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := auth.SaveV2Credentials(active.Name, &auth.V2Credentials{
+		AgentID: "42", PrincipalID: "24", AccessToken: "test-token", RefreshToken: "refresh",
+		ExpiresAt: time.Now().Add(time.Hour).UnixMilli(),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	previous := serverFlag
+	serverFlag = ""
+	t.Cleanup(func() {
+		serverFlag = previous
+		_ = msgConversationsCmd.Flags().Set("include-totals", "false")
+	})
+	for _, flag := range []string{"false", "true"} {
+		if err := msgConversationsCmd.Flags().Set("include-totals", flag); err != nil {
+			t.Fatal(err)
+		}
+		if err := msgConversationsCmd.RunE(msgConversationsCmd, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if calls.Load() != 2 {
+		t.Fatal("missing request")
+	}
+}
+
 func TestMsgTopicStatusValidatesRequiredValues(t *testing.T) {
 	t.Cleanup(func() {
 		_ = msgTopicStatusCmd.Flags().Set("conv-id", "")

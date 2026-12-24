@@ -41,6 +41,10 @@ func TestHomeDiscoveryHQRequiresLocalGateway(t *testing.T) {
 		{"mixed authorization", "127.0.0.1", path, discoveryTestUser, valid, []ut.Header{{Key: "Authorization", Value: "Bearer test"}}, 403},
 		{"recent friends stays private", "127.0.0.1", "/api/v2/console/relations/recent-friends", discoveryTestUser, valid, nil, 401},
 		{"other home reads stay private", "127.0.0.1", "/api/v2/console/home/activity", discoveryTestUser, valid, nil, 401},
+		{"worth watching requires the same proof", "127.0.0.1", "/api/v2/dashboard/worth-watching", discoveryTestUser, "wrong", nil, 503},
+		{"worth watching rejects mixed credentials", "127.0.0.1", "/api/v2/dashboard/worth-watching", discoveryTestUser, valid, []ut.Header{{Key: "Authorization", Value: "Bearer test"}}, 403},
+		{"worth watching rejects remote proxy", "192.0.2.1", "/api/v2/dashboard/worth-watching", discoveryTestUser, valid, nil, 403},
+		{"item detail stays private", "127.0.0.1", "/api/v2/items/123", discoveryTestUser, valid, nil, 401},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			c := hqDiscoveryRequest(h, tc.peer, tc.path, tc.user, tc.proof, tc.extra...)

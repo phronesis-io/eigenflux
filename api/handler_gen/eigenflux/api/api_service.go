@@ -1827,11 +1827,22 @@ func ListConversations(ctx context.Context, c *app.RequestContext) {
 	if sortBy == "topic_status" && resp.IsSetNextCursorTopicStatus() && resp.IsSetNextCursorConvId() {
 		nextCursor = fmt.Sprintf("%d:%d:%d", resp.GetNextCursorTopicStatus(), resp.NextCursor, resp.GetNextCursorConvId())
 	}
-	writeJSON(c, http.StatusOK, 0, "success", map[string]interface{}{
+	data := map[string]interface{}{
 		"conversations":  conversations,
 		"next_cursor":    nextCursor,
 		"next_cursor_v2": nextCursorV2,
-	})
+	}
+	if _, agent := c.Get("agent_credential_session_id"); agent && c.Query("include_totals") == "1" &&
+		req.GetCursor() == "" && rpcReq.GetOriginType() == "" {
+		// Optional metadata must never prevent the caller from paging the list.
+		totals, err := consoledal.LoadConversationTotals(db.DB.WithContext(ctx), agentID)
+		if err != nil {
+			logger.Ctx(ctx).Warn("ListConversations totals unavailable", "err", err)
+		} else {
+			data["totals"] = totals
+		}
+	}
+	writeJSON(c, http.StatusOK, 0, "success", data)
 }
 
 // GetConvHistory returns paginated message history for a conversation
