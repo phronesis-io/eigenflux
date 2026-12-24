@@ -88,11 +88,12 @@ www.eigenflux.ai {
 		}
 	}
 
-	# A cookie-only Console request follows the normal API route below.
+	# Console cookies and Agent V2 bearers stay on the normal API route.
 	@hq_discovery {
 		method GET
-		path /api/v2/console/home/discovery
+		path /api/v2/console/home/discovery /api/v2/dashboard/worth-watching
 		header Authorization *
+		not header Authorization "Bearer efv2a_*"
 	}
 	handle @hq_discovery {
 		log_skip

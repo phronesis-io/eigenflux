@@ -122,6 +122,16 @@ func (s *Service) homeLocation(ctx context.Context, id int64) (*time.Location, s
 	return location, timezone, nil
 }
 
+func hqReadLocation(c *app.RequestContext) (*time.Location, string) {
+	zone := c.Query("timezone")
+	if len(zone) > 0 && len(zone) <= 64 && zone != "Local" && !strings.Contains(zone, "//") && !strings.Contains(zone, ".") {
+		if loc, err := time.LoadLocation(zone); err == nil {
+			return loc, zone
+		}
+	}
+	return time.UTC, "UTC"
+}
+
 func (s *Service) getHomeDiscovery(ctx context.Context, c *app.RequestContext) {
 	limit, err := parseListLimit(c, homeDiscoveryDefaultLimit, homeDiscoveryMaxLimit)
 	if err != nil {
@@ -140,13 +150,7 @@ func (s *Service) getHomeDiscovery(ctx context.Context, c *app.RequestContext) {
 			return
 		}
 	} else if _, ok := c.Get(discoveryHQUser); ok {
-		// HQ has no Agent Card. Use an IANA zone or the usual UTC fallback.
-		zone := c.Query("timezone")
-		if len(zone) > 0 && len(zone) <= 64 && zone != "Local" && !strings.Contains(zone, "//") && !strings.Contains(zone, ".") {
-			if loc, err := time.LoadLocation(zone); err == nil {
-				location, timezone = loc, zone
-			}
-		}
+		location, timezone = hqReadLocation(c)
 	} else {
 		fail(c, http.StatusUnauthorized, "CONSOLE_SESSION_REQUIRED", "missing discovery identity", nil)
 		return

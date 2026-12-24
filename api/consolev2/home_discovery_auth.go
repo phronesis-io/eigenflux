@@ -12,18 +12,22 @@ import (
 
 const discoveryHQUser = "discovery_hq_user_id"
 
-// Only this read may use an HQ user. Keep the Console chain and all Agent
-// context keys unchanged for every other endpoint.
-func (s *Service) homeDiscoveryHandlers() []app.HandlerFunc {
-	console := s.consoleAuth(false)
+// Only discovery and today's curated broadcasts accept the gateway's read-only
+// HQ identity. Each route keeps its normal authentication for Agent requests.
+// An empty scope means the existing Console cookie route, which rejects bearers.
+func (s *Service) hqReadHandlers(agentScope string, read app.HandlerFunc) []app.HandlerFunc {
+	normal := s.consoleAuth(false)
+	if agentScope != "" {
+		normal = s.agentAuth(agentScope)
+	}
 	authenticate := func(ctx context.Context, c *app.RequestContext) {
 		headers := &c.Request.Header
 		// Hertz reuses the slice between PeekAll calls.
 		userCount := len(headers.PeekAll("X-HQ-User-ID"))
 		user := string(headers.Peek("X-HQ-User-ID"))
 		proofs := headers.PeekAll("X-HQ-Discovery-Proxy")
-		if userCount == 0 && len(proofs) == 0 && len(c.GetHeader("Authorization")) == 0 {
-			console(ctx, c)
+		if userCount == 0 && len(proofs) == 0 && (agentScope != "" || len(c.GetHeader("Authorization")) == 0) {
+			normal(ctx, c)
 			return
 		}
 		// Trust only the local gateway with a dedicated secret. Never use
@@ -55,5 +59,5 @@ func (s *Service) homeDiscoveryHandlers() []app.HandlerFunc {
 		}
 		s.requireCompleted(ctx, c)
 	}
-	return []app.HandlerFunc{authenticate, requireViewer, s.getHomeDiscovery}
+	return []app.HandlerFunc{authenticate, requireViewer, read}
 }

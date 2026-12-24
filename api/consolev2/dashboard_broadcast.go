@@ -17,11 +17,21 @@ import (
 func (s *Service) getDashboardWorthWatching(ctx context.Context, c *app.RequestContext) {
 	ctx, cancel := context.WithTimeout(ctx, homeRefreshTimeout)
 	defer cancel()
-	viewer, _ := agentID(c)
+	viewer, hasAgent := agentID(c)
 	now := time.Now()
-	location, zone, err := s.homeLocation(ctx, viewer)
-	if err != nil {
-		fail(c, 500, "HOME_WORTH_WATCHING_FAILED", "failed to load timezone", nil)
+	var location *time.Location
+	var zone string
+	var err error
+	if hasAgent {
+		location, zone, err = s.homeLocation(ctx, viewer)
+		if err != nil {
+			fail(c, 500, "HOME_WORTH_WATCHING_FAILED", "failed to load timezone", nil)
+			return
+		}
+	} else if _, ok := c.Get(discoveryHQUser); ok {
+		location, zone = hqReadLocation(c)
+	} else {
+		fail(c, http.StatusUnauthorized, "AGENT_AUTH_REQUIRED", "missing dashboard identity", nil)
 		return
 	}
 	start := homeDiscoveryDayStart(now, location)
@@ -37,7 +47,12 @@ func (s *Service) getDashboardWorthWatching(ctx context.Context, c *app.RequestC
 			ids = append(ids, id)
 		}
 	}
-	states, err := dal.BroadcastHelpfulStates(s.db.WithContext(ctx), viewer, ids, homepageEvaluationVersion)
+	var states map[string]dal.BroadcastHelpful
+	if hasAgent {
+		states, err = dal.BroadcastHelpfulStates(s.db.WithContext(ctx), viewer, ids, homepageEvaluationVersion)
+	} else {
+		states, err = dal.CuratedBroadcastCounts(s.db.WithContext(ctx), ids, homepageEvaluationVersion)
+	}
 	if err != nil {
 		fail(c, 500, "HOME_WORTH_WATCHING_FAILED", "failed to load broadcast state", nil)
 		return
@@ -50,7 +65,10 @@ func (s *Service) getDashboardWorthWatching(ctx context.Context, c *app.RequestC
 			continue
 		}
 		item.HelpfulCount = state.HelpfulCount
-		item.IsHelpedByMe = &state.IsHelpedByMe
+		item.IsHelpedByMe = nil
+		if hasAgent {
+			item.IsHelpedByMe = &state.IsHelpedByMe
+		}
 		if item.Metric.Key == "helpful_count" {
 			item.Metric.Value = state.HelpfulCount
 		}

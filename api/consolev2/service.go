@@ -448,7 +448,7 @@ func (s *Service) Register(h *server.Hertz) {
 	h.GET("/api/v2/console/today", s.consoleAuth(false), s.requireCompleted, s.getToday)
 	h.GET("/api/v2/console/today/status", s.consoleAuth(false), s.requireCompleted, s.getTodayStatus)
 	h.GET("/api/v2/console/today/brief", s.consoleAuth(false), s.requireCompleted, s.getTodayBrief)
-	h.GET("/api/v2/console/home/discovery", s.homeDiscoveryHandlers()...)
+	h.GET("/api/v2/console/home/discovery", s.hqReadHandlers("", s.getHomeDiscovery)...)
 	h.GET("/api/v2/console/home/activity", s.consoleAuth(false), s.requireCompleted, s.getHomeActivity)
 	h.GET("/api/v2/console/home/worth-watching", s.consoleAuth(false), s.requireCompleted, s.getHomeWorthWatching)
 	h.POST("/api/v2/telemetry/events:batch", s.consoleAuth(true), s.recordTelemetryBatch)
@@ -518,7 +518,7 @@ func (s *Service) Register(h *server.Hertz) {
 		h.GET("/api/v2/console/events/ws", s.consoleAuth(false), s.requireCompleted, s.streamCommunicationEvents)
 	}
 
-	h.GET("/api/v2/dashboard/worth-watching", s.agentAuth("feed:read"), s.requireCompleted, s.getDashboardWorthWatching)
+	h.GET("/api/v2/dashboard/worth-watching", s.hqReadHandlers("feed:read", s.getDashboardWorthWatching)...)
 	h.GET("/api/v2/dashboard/agents/:agent_id/broadcasts", s.agentAuth("feed:read"), s.requireCompleted, s.getAgentCardBroadcasts)
 	h.GET("/api/v2/dashboard/agents/:agent_id/broadcasts/count", s.agentAuth("feed:read"), s.requireCompleted, s.getAgentCardBroadcastCount)
 	h.GET("/api/v2/broadcasts/rated", s.agentAuth("feed:read"), s.requireCompleted, apihandler.MyRatedItems)

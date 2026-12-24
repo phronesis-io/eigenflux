@@ -277,6 +277,29 @@ class CommissionRoutesTest(unittest.TestCase):
         self.assertEqual(self.request("GET", "/auth/me", headers), (200, ["hq", "GET", "/auth/me"]))
         self.assertNotIn("X-HQ-Discovery-Check", hq.last_headers)
 
+    def test_dashboard_worth_watching_keeps_agent_bearer_separate(self):
+        self.start_caddy("Caddyfile.prod")
+        path = "/api/v2/dashboard/worth-watching?timezone=Asia%2FShanghai"
+        api, hq = self.upstreams["gateway"], self.upstreams["hq"]
+        agent = {"Authorization": "Bearer efv2a_fixture", "X-HQ-User-ID": "forged"}
+        self.assertEqual(self.request("GET", path, agent), (200, ["gateway", "GET", path]))
+        self.assertIsNone(getattr(hq, "last_headers", None))
+        self.assertEqual(api.last_authorization, agent["Authorization"])
+        self.assertNotIn("X-HQ-User-ID", api.last_headers)
+        self.assertNotIn("X-HQ-Discovery-Proxy", api.last_headers)
+        headers = {"Authorization": "Bearer hq-session-fixture", "Cookie": "fixture=invalid",
+                   "X-HQ-User-ID": "forged", "X-HQ-Discovery-Proxy": "forged"}
+        self.assertEqual(self.request("GET", path, headers), (200, ["gateway", "GET", path]))
+        self.assertEqual(hq.check_path, "/auth/me")
+        self.assertIsNone(hq.last_cookie)
+        self.assertIsNone(api.last_authorization)
+        self.assertIsNone(api.last_cookie)
+        self.assertEqual(api.last_headers.get_all("X-HQ-User-ID"), [HQ_USER])
+        self.assertEqual(api.last_headers.get_all("X-HQ-Discovery-Proxy"), ["v1 " + PROXY_TOKEN])
+        previous = api.last_headers
+        self.assertEqual(self.request("GET", path, {"Authorization":"Bearer expired"})[0], 401)
+        self.assertIs(api.last_headers, previous)
+
     def test_hq_onboarding_preserves_agent_target_only(self):
         self.start_caddy("Caddyfile.prod")
         path = "/api/v2/agents/me/onboarding-draft"

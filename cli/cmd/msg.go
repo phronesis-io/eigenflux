@@ -170,6 +170,9 @@ Examples:
 		if sortBy != "" {
 			params["sort"] = sortBy
 		}
+		if totals, _ := cmd.Flags().GetBool("include-totals"); totals {
+			params["include_totals"] = "1"
+		}
 		c := newClient()
 		resp, err := c.Get("/pm/conversations", params)
 		if err != nil {
@@ -381,6 +384,7 @@ func init() {
 	msgConversationsCmd.Flags().String("limit", "", "max conversations to return")
 	msgConversationsCmd.Flags().String("cursor", "", "pagination cursor")
 	msgConversationsCmd.Flags().String("sort", "", "sort mode: recent or topic_status")
+	msgConversationsCmd.Flags().Bool("include-totals", false, "include non-friend thread and unread message counts on the first Agent V2 page")
 	msgHistoryCmd.Flags().String("conv-id", "", "conversation ID (required)")
 	msgHistoryCmd.Flags().String("limit", "", "max messages to return")
 	msgHistoryCmd.Flags().String("cursor", "", "pagination cursor")
