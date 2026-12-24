@@ -286,9 +286,22 @@ sudo systemctl restart eigenflux-app@api
 
 ### Deploy Updates
 
-Production updates must use the root-managed deployment service. It refuses a
-dirty checkout, fetches the latest `origin/main`, builds, migrates, restarts,
-checks health, and writes the complete log to the systemd journal.
+Production updates use the root-managed deployment service. It refuses a dirty
+checkout, fetches the latest `origin/main` and checks shared etcd health.
+Routine deployments and code rollbacks leave etcd running.
+
+The default entrypoint reuses the API-only rollout for isolated API changes.
+It compares the entire pending change set to the last full deployment and API
+files to the active API bundle. Changes to migrations, shared `api/dal`,
+RPCs, runtime settings or unrecognized paths require a full rollout.
+
+A full rollout waits for the new executable and its readiness signal before
+restarting the next unit. RPCs must listen and register in etcd. The API must
+serve website stats and WebSocket must complete the health handshake. Pipeline
+and cron must log startup in their current systemd invocation. A failed switch
+or health check restores the previous release pointers and restarts only the
+units already attempted. Database migrations remain applied. A single instance
+can still be unavailable during its own restart.
 
 Install the entrypoint once as root, naming the operator allowed to deploy the
 latest main commit:

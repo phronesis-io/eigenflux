@@ -46,27 +46,74 @@ deploy_main_assert_clean() {
   fi
 }
 
-deploy_main_restart_services() {
-  local units=(
-    eigenflux-etcd
-    eigenflux-app@profile
-    eigenflux-app@item
-    eigenflux-app@sort
-    eigenflux-app@feed
-    eigenflux-app@pm
-    eigenflux-app@auth
-    eigenflux-app@notification
-    eigenflux-app@api
-    eigenflux-app@ws
-    eigenflux-app@pipeline
-    eigenflux-app@cron
-  )
-  local unit
-  for unit in "${units[@]}"; do
-    echo "Restarting ${unit}"
-    systemctl restart "${unit}" || return 1
-    systemctl is-active --quiet "${unit}" || return 1
+deploy_main_etcd() {
+  local source_dir=$1
+  shift
+  timeout 6 docker compose -f "$source_dir/docker-compose.cloud.yml" exec -T etcd \
+    etcdctl --endpoints=http://127.0.0.1:2379 --command-timeout=3s "$@"
+}
+
+deploy_main_ready() {
+  local release=$1 mod=$2 pid=$3 port=$4 invocation marker service code
+  case "$mod" in
+    pipeline|cron)
+      invocation=$(systemctl show "eigenflux-app@$mod" -p InvocationID --value) || return 1
+      [[ -n "$invocation" ]] || return 1
+      marker='Pipeline started, waiting for messages'
+      if [[ "$mod" == cron ]]; then marker='Cron service started'; fi
+      journalctl -q --no-pager -o cat "_SYSTEMD_INVOCATION_ID=$invocation" --grep="$marker" -n 1 |
+        grep -F "$marker" >/dev/null
+      return $?
+      ;;
+  esac
+  # A listener belonging to a different process cannot satisfy readiness.
+  [[ "$port" =~ ^[0-9]+$ ]] || return 1
+  ss -H -ltnp "sport = :$port" | grep -F "pid=$pid," >/dev/null || return 1
+  case "$mod" in
+    api)
+      code=$(curl -s --max-time 3 -o /dev/null -w '%{http_code}' \
+        "http://127.0.0.1:$port/api/v1/website/stats") && [[ "$code" == 200 ]]
+      ;;
+    ws)
+      code=$(curl -s --max-time 3 --http1.1 -o /dev/null -w '%{http_code}' \
+        -H 'Connection: Upgrade' -H 'Upgrade: websocket' -H 'Sec-WebSocket-Version: 13' \
+        -H 'Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==' "http://127.0.0.1:$port/ws/health") &&
+        [[ "$code" == 101 ]]
+      ;;
+    *)
+      service=$(printf '%s' "$mod" | awk '{print toupper(substr($0,1,1)) substr($0,2) "Service"}')
+      if [[ "$mod" == pm ]]; then service=PMService; fi
+      deploy_main_etcd "$release/source" get "kitex/registry-etcd/$service/" --prefix --keys-only |
+        grep -E ":$port$" >/dev/null
+      ;;
+  esac
+}
+
+deploy_main_process_matches() {
+  [[ "/proc/$1/exe" -ef "$2" ]]
+}
+
+deploy_main_restart_unit() {
+  local release=$1 mod=$2 unit="eigenflux-app@$2" port pid deadline
+  # Load port settings from the immutable bundle in a subshell, as check_services.sh does.
+  # shellcheck disable=SC1091
+  port=$(source "$release/source/.env" && source "$release/source/scripts/cloud/services.sh" &&
+    module_port "$mod") || return 1
+  echo "Restarting $unit"
+  systemctl is-active --quiet eigenflux-etcd && systemctl restart "$unit" || return 1
+  deadline=$((SECONDS + 30))
+  while (( SECONDS < deadline )); do
+    if systemctl is-active --quiet "$unit" &&
+       pid=$(systemctl show "$unit" -p MainPID --value) && [[ "$pid" =~ ^[1-9][0-9]*$ ]] &&
+       deploy_main_process_matches "$pid" "$release/bin/$mod" &&
+       deploy_main_ready "$release" "$mod" "$pid" "$port"; then
+      echo "Ready: $unit"
+      return 0
+    fi
+    sleep 1
   done
+  echo "Readiness timeout: $unit" >&2
+  return 1
 }
 
 deploy_main_stage_build() {
@@ -97,13 +144,14 @@ deploy_main_stage_build() {
 deploy_main_activate_build() {
   local state_dir=$1
   local release_dir=$2
-  local next_link="${state_dir}/.current.$$"
+  local name=${3:-current}
+  local next_link="${state_dir}/.$name.$$"
 
   ln -s "${release_dir}" "${next_link}" || return 1
   if mv --help >/dev/null 2>&1; then
-    mv -Tf "${next_link}" "${state_dir}/current" || return 1
+    mv -Tf "${next_link}" "${state_dir}/$name" || return 1
   else
-    mv -fh "${next_link}" "${state_dir}/current" || return 1
+    mv -fh "${next_link}" "${state_dir}/$name" || return 1
   fi
 }
 
@@ -257,8 +305,7 @@ deploy_main_api_only() {
   printf '[Service]\nWorkingDirectory=%s/api-current/source\nExecStartPre=\nExecStart=\nExecStartPre=/usr/bin/test -x %s/api-current/bin/api\nExecStart=%s/api-current/bin/api\n' \
     "${state_dir}" "${state_dir}" "${state_dir}" > "${release_dir}/override" || return 1
   if install -m 0644 "${release_dir}/override" "${override_file}" &&
-    ln -s "${release_dir}" "${state_dir}/.api-next.$$" &&
-    mv -Tf "${state_dir}/.api-next.$$" "${state_dir}/api-current" &&
+    deploy_main_activate_build "$state_dir" "$release_dir" api-current &&
     systemctl daemon-reload &&
     bash "${release_dir}/source/scripts/cloud/restart.sh" api &&
     curl --retry 15 --retry-delay 1 --retry-connrefused --max-time 3 -fsS \
@@ -276,11 +323,13 @@ deploy_main_api_only() {
     rm -f "${override_file}" || return 1
   fi
   if [[ -n "${old_link}" ]]; then
-    ln -s "${old_link}" "${state_dir}/.api-rollback.$$" || return 1
-    mv -Tf "${state_dir}/.api-rollback.$$" "${state_dir}/api-current" || return 1
+    deploy_main_activate_build "$state_dir" "$old_link" api-current || return 1
+  elif [[ "$(readlink "$state_dir/api-current")" == "$release_dir" ]]; then
+    unlink "$state_dir/api-current" || return 1
   fi
-  systemctl daemon-reload
-  bash "${release_dir}/source/scripts/cloud/restart.sh" api
+  if ! systemctl daemon-reload || ! deploy_main_restart_unit "${old_link:-$state_dir/current}" api; then
+    echo "ERROR: failed to restore API readiness" >&2
+  fi
   return 1
 }
 
@@ -299,6 +348,79 @@ deploy_main_record_annotations() {
   # An inactive/misconfigured worker does not roll back healthy application code.
   systemctl start --no-block eigenflux-release-annotations.service || \
     echo "WARNING: release annotation writer unavailable; durable events await the retry timer." >&2
+}
+
+# Compare the entire outstanding diff to the active full release. A previous
+# API-only release must never hide a pending migration or shared service change.
+deploy_main_only_api_changed() {
+  local root=$1 state=$2 target=$3 user=$4 home=$5 base paths file api_base
+  [[ -s "$state/deployed-sha" ]] || return 1
+  base=$(<"$state/deployed-sha")
+  [[ "$base" =~ ^[0-9a-f]{40}$ && "$(readlink "$state/current")" == "$state/releases/$base."* ]] || return 1
+  deploy_main_git_as_user "$user" "$home" -C "$root" merge-base --is-ancestor "$base" "$target" || return 1
+  paths=$(deploy_main_git_as_user "$user" "$home" -C "$root" diff --no-renames --name-only "$base" "$target") || return 1
+  while IFS= read -r file; do
+    case "$file" in
+      api/dal/*) return 1 ;; # shared with pipeline and cron
+      api/*|"") ;;
+      scripts/cloud/deploy_main_lib.sh|scripts/cloud/test_deploy_main.sh|scripts/cloud/DEPLOYMENT_POLICY.md|\
+      scripts/cloud/test_release_api_hook.sh|tests/deployment/test_readiness.sh|tests/deployment/test_api_only.sh|\
+      docs/cloud_deployment.md|deploy/release-events.json) ;;
+      *) return 1 ;;
+    esac
+  done <<< "$paths"
+  # Reverting an isolated API change can leave no API diff against the full bundle.
+  api_base=$base
+  if [[ -s "$state/api-current/revision" ]]; then api_base=$(<"$state/api-current/revision"); fi
+  [[ "$api_base" =~ ^[0-9a-f]{40}$ ]] || return 1
+  paths=$(deploy_main_git_as_user "$user" "$home" -C "$root" diff --no-renames --name-only "$api_base" "$target" -- api/) || return 1
+  [[ -n "$paths" ]]
+}
+
+deploy_main_rollout() {
+  local state=$1 release=$2 target=$3 root=$4 user=$5 home=$6
+  local old old_api="" mod bundle failed=0
+  local -a attempted=()
+  old=$(readlink "$state/current") || return 1
+  deploy_main_release_complete "$old" || return 1
+  if [[ -L "$state/api-current" ]]; then
+    old_api=$(readlink "$state/api-current") || return 1
+    [[ -x "$old_api/bin/api" && -d "$old_api/source" ]] || return 1
+  elif [[ -e "$state/api-current" ]]; then
+    return 1
+  fi
+
+  deploy_main_activate_build "$state" "$release" || return 1
+  if [[ -n "$old_api" ]] && ! deploy_main_activate_build "$state" "$release" api-current; then
+    deploy_main_activate_build "$state" "$old" || echo "ERROR: failed to restore current" >&2
+    return 1
+  fi
+  for mod in profile item sort feed pm auth notification api ws pipeline cron; do
+    # Even a failed restart may have stopped the previous process.
+    attempted+=("$mod")
+    if ! deploy_main_restart_unit "$release" "$mod"; then
+      failed=1
+      break
+    fi
+  done
+  if [[ "$failed" == 0 ]] && bash "$release/source/scripts/cloud/check_services.sh" &&
+     deploy_main_assert_clean "$root" "after deployment" "$user" "$home" &&
+     printf '%s\n' "$target" > "$state/.deployed-sha.$$" &&
+     mv -f "$state/.deployed-sha.$$" "$state/deployed-sha"; then
+    return 0
+  fi
+
+  echo "Rollout failed; restoring previous application releases. Migrations are unchanged." >&2
+  deploy_main_activate_build "$state" "$old" || return 1
+  if [[ -n "$old_api" ]]; then
+    deploy_main_activate_build "$state" "$old_api" api-current || return 1
+  fi
+  for mod in "${attempted[@]}"; do
+    bundle=$old
+    if [[ "$mod" == api && -n "$old_api" ]]; then bundle=$old_api; fi
+    deploy_main_restart_unit "$bundle" "$mod" || echo "ERROR: failed to restore $mod" >&2
+  done
+  return 1
 }
 
 deploy_main_run() {
@@ -373,12 +495,21 @@ deploy_main_run() {
     }
   fi
 
+  if [[ "$mode" == latest ]] && cmp -s "$runtime_env" "$state_dir/current/source/.env" &&
+     deploy_main_only_api_changed "$project_root" "$state_dir" "$target" "$deploy_user" "$deploy_home"; then
+    mode="api-only"
+  fi
   echo "Deploying ${target} from origin/main (${mode})."
   local source_dir release_dir
   source_dir="$(deploy_main_prepare_source "${project_root}" "${state_dir}" "${target}" \
     "${runtime_env}" "${deploy_user}" "${deploy_home}")" || return 1
   deploy_main_annotation_tool --state-dir "${state_dir}/annotations" validate \
     --manifest "${source_dir}/deploy/release-events.json" || return 1
+  # etcd is shared with Commission. Never restart it as part of a code rollout.
+  if ! systemctl is-active --quiet eigenflux-etcd || ! deploy_main_etcd "$source_dir" endpoint health; then
+    echo "Shared etcd is unhealthy; refusing deployment." >&2
+    return 1
+  fi
   if [[ "${mode}" == "api-only" ]]; then
     deploy_main_assert_clean "${project_root}" "before API build" "${deploy_user}" "${deploy_home}" || return 1
     deploy_main_api_only "${source_dir}" "${state_dir}" "${target}" || return 1
@@ -391,6 +522,8 @@ deploy_main_run() {
   fi
   release_dir="$(deploy_main_stage_build "${source_dir}" "${state_dir}" "${target}" "${source_dir}")" || return 1
 
+  # Recheck after the potentially long build, before migrations or a pointer switch.
+  deploy_main_etcd "$source_dir" endpoint health || return 1
   if [[ "${mode}" == "latest" ]]; then
     bash "${source_dir}/scripts/common/migrate_up.sh" || return 1
   else
@@ -398,17 +531,7 @@ deploy_main_run() {
   fi
 
   deploy_main_assert_clean "${project_root}" "before restart" "${deploy_user}" "${deploy_home}" || return 1
-  deploy_main_activate_build "${state_dir}" "${release_dir}" || return 1
-  # A later full release must update API instances previously released alone.
-  if [[ -L "${state_dir}/api-current" ]]; then
-    ln -s "${release_dir}" "${state_dir}/.api-full.$$" || return 1
-    mv -Tf "${state_dir}/.api-full.$$" "${state_dir}/api-current" || return 1
-  fi
-  deploy_main_restart_services || return 1
-  bash "${source_dir}/scripts/cloud/check_services.sh" || return 1
-
-  deploy_main_assert_clean "${project_root}" "after deployment" "${deploy_user}" "${deploy_home}" || return 1
-  printf '%s\n' "${target}" > "${state_dir}/deployed-sha"
+  deploy_main_rollout "$state_dir" "$release_dir" "$target" "$project_root" "$deploy_user" "$deploy_home" || return 1
   deploy_main_record_annotations "${source_dir}" "${state_dir}" "${target}" full
   deploy_main_prune_artifacts "${state_dir}" 2 || return 1
 

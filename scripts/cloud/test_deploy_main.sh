@@ -30,7 +30,8 @@ echo "PASS: installer preserves a stable friend-request limit config"
 deploy_main_annotation_tool() {
   python3 "${SOURCE_ROOT}/scripts/cloud/release_annotations.py" "$@"
 }
-systemctl() { return 0; }
+bash "$SOURCE_ROOT/tests/deployment/test_readiness.sh"
+bash "$SOURCE_ROOT/tests/deployment/test_api_only.sh"
 
 declare -f deploy_main_prepare_source | \
   grep -Fq 'deploy_main_git_as_user "${deploy_user}" "${deploy_home}"' || {
@@ -48,9 +49,39 @@ STATE_DIR="${TEST_ROOT}/state"
 RUNTIME_ENV="${TEST_ROOT}/runtime.env"
 printf 'APP_ENV=test\n' > "${RUNTIME_ENV}"
 
-deploy_main_restart_services() {
-  echo restart >> "${TRACE}"
+UNITS="$TEST_ROOT/units"
+systemctl() {
+  case "$1" in
+    restart) echo "restart $2" >> "$UNITS" ;;
+    show) echo 42 ;;
+    is-active|start) return 0 ;;
+    *) return 1 ;;
+  esac
 }
+deploy_main_etcd() { [[ "$2 $3" == "endpoint health" && ! -e "$TEST_ROOT/fail-etcd" ]]; }
+deploy_main_process_matches() {
+  local link="$STATE_DIR/current"
+  if [[ "$2" == */bin/api && -L "$STATE_DIR/api-current" ]]; then link="$STATE_DIR/api-current"; fi
+  [[ "$1" == 42 && "$2" -ef "$link/bin/${2##*/}" ]]
+}
+deploy_main_ready() {
+  if [[ -e "$TEST_ROOT/delay-$2" ]]; then
+    rm "$TEST_ROOT/delay-$2"
+    echo "starting $2" >> "$UNITS"
+    return 1
+  fi
+  if [[ -e "$TEST_ROOT/fail-$2" && "$1" != "$OLD" && "$1" != "$OLD_API" ]]; then
+    echo "timeout $2" >> "$UNITS"
+    SECONDS=$((SECONDS+31))
+    return 1
+  fi
+  echo "ready $2" >> "$UNITS"
+}
+sleep() { :; }
+deploy_main_api_only() {
+  echo "api-only $3" >> "$TRACE"
+}
+
 
 # macOS does not ship flock; the production unit uses the system flock binary.
 mkdir -p "${TEST_BIN}"
@@ -77,6 +108,7 @@ mkdir -p "${REPO}/scripts/common" "${REPO}/scripts/cloud"
 
 write_fixture_scripts() {
   mkdir -p "${REPO}/scripts/common" "${REPO}/scripts/cloud"
+  cp "$SOURCE_ROOT/scripts/cloud/services.sh" "$REPO/scripts/cloud/"
   cat > "${REPO}/scripts/common/build.sh" <<EOF
 #!/bin/bash
 echo build >> "${TRACE}"
@@ -124,12 +156,36 @@ git -C "${REPO}" push -qu origin main
 
 run_success() {
   : > "${TRACE}"
+  : > "$UNITS"
   deploy_main_run "${REPO}" "${LOCK}" "" "" "${REMOTE}" "${STATE_DIR}" "${RUNTIME_ENV}" "$@"
 }
 
+# The installer always provides an initial known-good bundle.
+bootstrap="$STATE_DIR/work/bootstrap"
+mkdir -p "$bootstrap/scripts"
+cp -R "$REPO/scripts/cloud" "$bootstrap/scripts/"
+cp "$RUNTIME_ENV" "$bootstrap/.env"
+mkdir -p "$bootstrap/build"
+for mod in profile item sort feed pm auth notification api ws pipeline cron; do
+  touch "$bootstrap/build/$mod"
+  chmod +x "$bootstrap/build/$mod"
+done
+deploy_main_activate_build "$STATE_DIR" "$(deploy_main_stage_build "$bootstrap" "$STATE_DIR" bootstrap "$bootstrap")"
+touch "$TEST_ROOT/delay-profile"
 run_success
+{
+  echo 'restart eigenflux-app@profile'
+  echo 'starting profile'
+  echo 'ready profile'
+  for mod in item sort feed pm auth notification api ws pipeline cron; do
+    echo "restart eigenflux-app@$mod"
+    echo "ready $mod"
+  done
+} > "$TEST_ROOT/expected"
+diff -u "$TEST_ROOT/expected" "$UNITS"
+echo "PASS: only application units restart, each waits for readiness"
 [[ "$(cat "${STATE_DIR}/deployed-sha")" == "${LATEST_SHA}" ]]
-[[ "$(tr '\n' ' ' < "${TRACE}")" == "build migrate restart health " ]]
+[[ "$(tr '\n' ' ' < "${TRACE}")" == "build migrate health " ]]
 [[ -x "${STATE_DIR}/current/bin/api" ]]
 [[ "$(LC_ALL=C ls -ld "$(readlink "${STATE_DIR}/current")" | awk '{print $1}')" == "drwxr-xr-x" ]]
 [[ -f "${STATE_DIR}/current/source/scripts/cloud/check_services.sh" ]]
@@ -177,9 +233,11 @@ printf 'MALICIOUS\n' > "${REPO}/build/api"
 chmod +x "${REPO}/build/api"
 run_success --rollback "${FIRST_SHA}"
 [[ "$(cat "${STATE_DIR}/deployed-sha")" == "${FIRST_SHA}" ]]
-[[ "$(tr '\n' ' ' < "${TRACE}")" == "build restart health " ]]
+[[ "$(tr '\n' ' ' < "${TRACE}")" == "build health " ]]
 [[ ! -e "${STATE_DIR}/current/bin/obsolete" ]]
 ! grep -q MALICIOUS "${STATE_DIR}/current/bin/api"
+grep -v "starting profile" "$TEST_ROOT/expected" > "$TEST_ROOT/ordered"
+diff -u "$TEST_ROOT/ordered" "$UNITS"
 echo "PASS: rollback accepts a commit contained in main and skips migrations"
 
 git -C "${REPO}" checkout -q --orphan outside-main
@@ -221,13 +279,80 @@ fi
 echo "PASS: build failure stops before migration and restart"
 
 rm "${TEST_ROOT}/fail-build"
+OLD=$(readlink "$STATE_DIR/current")
+OLD_API="$STATE_DIR/api-releases/standalone"
+mkdir -p "$OLD_API/bin"
+cp "$OLD/bin/api" "$OLD_API/bin/"
+cp -R "$OLD/source/" "$OLD_API/source"
+ln -s "$OLD_API" "$STATE_DIR/api-current"
+
+touch "$TEST_ROOT/fail-etcd"
+if run_success; then exit 1; fi
+[[ ! -s "$TRACE" && ! -s "$UNITS" && "$(readlink "$STATE_DIR/current")" == "$OLD" ]]
+rm "$TEST_ROOT/fail-etcd"
+echo 'PASS: unhealthy etcd blocks migration and activation'
+
+touch "$TEST_ROOT/fail-item"
+if run_success; then exit 1; fi
+rm "$TEST_ROOT/fail-item"
+[[ "$(readlink "$STATE_DIR/current")" == "$OLD" && "$(readlink "$STATE_DIR/api-current")" == "$OLD_API" ]]
+diff -u - "$UNITS" <<'EXPECTED'
+restart eigenflux-app@profile
+ready profile
+restart eigenflux-app@item
+timeout item
+restart eigenflux-app@profile
+ready profile
+restart eigenflux-app@item
+ready item
+EXPECTED
+echo 'PASS: timeout restores failed and earlier units only'
+
 # A health failure must not record a successful release.
 old_receipt=$(cat "${STATE_DIR}/annotations/state.json")
 touch "${TEST_ROOT}/fail-health"
-if deploy_main_run "${REPO}" "${LOCK}" "" "" "${REMOTE}" "${STATE_DIR}" "${RUNTIME_ENV}"; then
+if run_success; then
   echo 'FAIL: health failure reported success' >&2
   exit 1
 fi
 [[ "$(cat "${STATE_DIR}/annotations/state.json")" == "${old_receipt}" ]]
 [[ "$(tail -1 "${TRACE}")" == health ]]
 echo 'PASS: failed deployment does not advance annotation receipt'
+[[ "$(readlink "$STATE_DIR/current")" == "$OLD" && "$(readlink "$STATE_DIR/api-current")" == "$OLD_API" ]]
+[[ "$(<"$STATE_DIR/deployed-sha")" == "$FIRST_SHA" ]]
+cat "$TEST_ROOT/ordered" "$TEST_ROOT/ordered" > "$TEST_ROOT/recovered"
+diff -u "$TEST_ROOT/recovered" "$UNITS"
+rm "$TEST_ROOT/fail-health"
+echo 'PASS: final health failure restores both pointers and all attempted units'
+
+run_success
+[[ "$(readlink "$STATE_DIR/current")" == "$(readlink "$STATE_DIR/api-current")" ]]
+git -C "$REPO" checkout -q main
+commit_change() {
+  mkdir -p "$REPO/$(dirname "$1")"
+  echo change >> "$REPO/$1"
+  git -C "$REPO" add -- "$1"
+  git -C "$REPO" commit -qm "$1"
+  git -C "$REPO" push -q "$REMOTE" main
+}
+commit_change scripts/cloud/deploy_main_lib.sh
+commit_change api/main.go
+run_success
+[[ "$(<"$TRACE")" == "api-only $(git -C "$REPO" rev-parse HEAD)" && ! -s "$UNITS" ]]
+[[ "$(<"$STATE_DIR/deployed-sha")" == "$LATEST_SHA" ]]
+echo 'PASS: API changes use the existing isolated API-only deployment'
+git -C "$REPO" rev-parse HEAD > "$OLD_API/revision"
+deploy_main_activate_build "$STATE_DIR" "$OLD_API" api-current
+git -C "$REPO" revert --no-edit HEAD
+git -C "$REPO" push -q "$REMOTE" main
+run_success
+[[ "$(<"$TRACE")" == "api-only $(git -C "$REPO" rev-parse HEAD)" && ! -s "$UNITS" ]]
+echo 'PASS: reverting an isolated API deployment also touches only API'
+for path in migrations/1.sql rpc/pm/main.go api/dal/shared.go; do
+  commit_change "$path"
+  commit_change api/main.go
+  run_success
+  [[ "$(tr '\n' ' ' < "$TRACE")" == "build migrate health " ]]
+  diff -u "$TEST_ROOT/ordered" "$UNITS"
+done
+echo 'PASS: pending migrations, RPC and shared DAL changes require the full rollout'

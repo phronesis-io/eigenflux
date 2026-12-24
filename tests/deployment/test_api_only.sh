@@ -26,28 +26,40 @@ mv() {
   fi
 }
 
-deploy_main_api_matches() { [[ "$scenario" != binary-mismatch ]]; }
+deploy_main_api_matches() { [[ "$scenario" != binary-mismatch && "$scenario" != first-failure ]]; }
 
 # An instance drop-in starting with a digit loses to template deployer.conf.
 [[ zz-api-only.conf > deployer.conf ]]
 grep -Fq 'override_file=${override_dir}/zz-api-only.conf' "$repo/scripts/cloud/deploy_main_lib.sh"
 
-for scenario in success build-failure health-failure binary-mismatch; do
+deploy_main_annotation_tool() { :; }
+deploy_main_restart_unit() {
+  [[ "$2" == api && "$1" -ef "$case_root/old" ]] || return 1
+  touch "$case_root/restored"
+}
+for scenario in success build-failure health-failure binary-mismatch first-failure; do
   case_root="$test_root/$scenario"
   mkdir -p "$case_root/source/scripts/cloud" "$case_root/state" "$case_root/override" "$case_root/old"
   printf '#!/bin/bash\n[[ "$1" == api ]]\n' > "$case_root/source/scripts/cloud/restart.sh"
   printf 'old-source\n' > "$case_root/old/resource"
   ln -s "$case_root/old" "$case_root/state/current"
-  ln -s "$case_root/old" "$case_root/state/api-current"
-  printf 'old-override\n' > "$case_root/override/zz-api-only.conf"
+  if [[ "$scenario" != first-failure ]]; then
+    ln -s "$case_root/old" "$case_root/state/api-current"
+    printf 'old-override\n' > "$case_root/override/zz-api-only.conf"
+  fi
   if deploy_main_api_only "$case_root/source" "$case_root/state" aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa "$case_root/override"; then
     [[ "$scenario" == success ]]
     [[ "$(readlink "$case_root/state/api-current")" != "$case_root/old" ]]
     [[ -f "$case_root/state/api-deployed-sha" ]]
   else
     [[ "$scenario" != success ]]
-    [[ "$(readlink "$case_root/state/api-current")" == "$case_root/old" ]]
-    [[ "$(< "$case_root/override/zz-api-only.conf")" == old-override ]]
+    if [[ "$scenario" == first-failure ]]; then
+      [[ ! -L "$case_root/state/api-current" && ! -e "$case_root/override/zz-api-only.conf" ]]
+    else
+      [[ "$(readlink "$case_root/state/api-current")" == "$case_root/old" ]]
+      [[ "$(< "$case_root/override/zz-api-only.conf")" == old-override ]]
+    fi
+    [[ "$scenario" == build-failure || -e "$case_root/restored" ]]
     [[ ! -f "$case_root/state/api-deployed-sha" ]]
   fi
   [[ "$(readlink "$case_root/state/current")" == "$case_root/old" ]]
