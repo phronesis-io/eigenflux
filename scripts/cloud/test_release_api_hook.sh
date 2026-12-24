@@ -17,6 +17,7 @@ SCRIPT
 JSON
   go() { mkdir -p "$(dirname "$3")"; printf '#!/bin/sh\n' > "$3"; chmod +x "$3"; }
   systemctl() { return 0; }
+  deploy_main_restart_unit() { [[ "$2" == api ]]; }
   curl() { return 0; }
   # Real matching is covered by existing deployer behavior; this gate represents
   # whether the requested executable was observed after the health check.
