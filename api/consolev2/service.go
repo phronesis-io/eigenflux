@@ -81,6 +81,7 @@ type Service struct {
 	dashboardProfile         dashboardProfileClient
 	db                       *gorm.DB
 	idgen                    IDGenerator
+	homeDiscoverySlots       []homeDiscoverySlot
 	hqDiscoveryProxyToken    string
 	hq                       hqNetwork
 	bootstrapSecret          string
@@ -200,7 +201,12 @@ func NewService(gdb *gorm.DB, idgen IDGenerator, cfg *config.Config) (*Service, 
 	if hq.secret != "" && (!hq.valid() || cfg.ConsoleV2BootstrapSecret == "" || hq.secret == cfg.ConsoleV2BootstrapSecret || hq.secret == cfg.ConsoleV2OTPPepper) {
 		return nil, errors.New("invalid HQ network configuration")
 	}
+	slots, err := parseHomeDiscoverySlots(cfg.HomeDiscoverySlots)
+	if err != nil {
+		return nil, err
+	}
 	service := &Service{
+		homeDiscoverySlots:       slots,
 		hq:                       hq,
 		db:                       gdb,
 		idgen:                    idgen,

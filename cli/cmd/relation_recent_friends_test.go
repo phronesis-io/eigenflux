@@ -26,7 +26,7 @@ func TestRecentFriendsCLI(t *testing.T) {
 					t.Errorf("unexpected request: %s %s", r.Method, r.URL)
 				}
 				w.Header().Set("Content-Type", "application/json")
-				_, _ = w.Write([]byte(`{"code":0,"data":{"friends":[]}}`))
+				_, _ = w.Write([]byte(`{"data":{"friends":[]}}`))
 			}))
 			defer server.Close()
 			runtimeTestConfig(t, server.URL, true)

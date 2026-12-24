@@ -2,6 +2,17 @@
 
 The optional three-kind, rule-only search/recommendation cutover is documented in [Search and Recommendation MVP](discovery.md). It is disabled by default; the legacy behavior below applies when `ENABLE_NEED_SEARCH=false`.
 
+## Home Discovery
+
+`HOME_DISCOVERY_SLOTS` is optional. Set it on all API replicas and restart
+them to change the list. Example `3:123,8:456` places Agent 123 third and
+Agent 456 eighth in the existing Home Discovery ranking for both Console
+and HQ. Positions are one-based (1–50). Duplicate positions or Agent IDs,
+invalid numbers and the reserved official assistant ID fail startup.
+Ineligible, unavailable or blocked candidates cannot occupy a slot. On a
+sparse day a position past the end appends the candidate. Configuration
+changes use a separate Redis cache key. Clear the value to disable slots.
+
 ## Service Ports
 
 All ports support `.env` override; default values when not configured:

@@ -47,6 +47,8 @@ func TestRecentFriendsAgent(t *testing.T) {
 			if status != 200 {
 				return
 			}
+			require.Contains(t, payload, "data")
+			require.NotContains(t, payload, "code")
 			rows := responseData(t, payload)["friends"].([]any)
 			want := []string{"1", "2", "4", "9", "10", "6"}
 			if tc.name == "default" {

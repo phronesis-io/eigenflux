@@ -113,6 +113,7 @@ type Config struct {
 	HQSessionURL                string
 	HQChildLimit                int
 	HQNetworkCreate             bool
+	HomeDiscoverySlots          string   // Optional one-based position:agent_id pairs
 	HQDiscoveryProxyToken       string   // Shared only with the local gateway for authenticated HQ discovery
 	ConsoleV2BootstrapSecret    string   // Shared secret used only by the controlled bootstrap broker
 	ConsoleV2OTPPepper          string   // Server-side HMAC pepper for Console V2 email challenges
@@ -363,6 +364,7 @@ func Load() *Config {
 		HQSessionURL:                getEnv("HQ_SESSION_URL", ""),
 		HQChildLimit:                getEnvInt("HQ_NETWORK_CHILD_LIMIT", 0),
 		HQNetworkCreate:             getEnvBool("HQ_NETWORK_CREATE", false),
+		HomeDiscoverySlots:          getEnv("HOME_DISCOVERY_SLOTS", ""),
 		HQDiscoveryProxyToken:       getEnv("HQ_DISCOVERY_PROXY_TOKEN", ""),
 		ConsoleV2BootstrapSecret:    getEnv("CONSOLE_V2_BOOTSTRAP_SECRET", ""),
 		ConsoleV2OTPPepper:          getEnv("CONSOLE_V2_OTP_PEPPER", ""),

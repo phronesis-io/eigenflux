@@ -12,7 +12,9 @@
 
 ## API Response Format
 
-All HTTP API responses must include `code` (0=success) and `msg` fields; when data exists, data must be in `data` field, and `data` must be object type.
+Native Console V2 handlers using `consolev2.reply` and `consolev2.fail`, including both recent-friends routes, signal success with the HTTP status and a `data` object. Errors use an `error` object. See [API endpoints](api_endpoints.md) for route-specific contracts.
+
+Handlers using the legacy business envelope include `code` (0 for success) and `msg`. When present, `data` must be an object.
 
 ```json
 {
