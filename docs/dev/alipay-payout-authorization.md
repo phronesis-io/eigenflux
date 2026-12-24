@@ -25,7 +25,7 @@ The existing HTTP tracer captures full URLs. Its ignore predicate excludes only 
 ### Caddy callback log redaction
 
 `cloud/caddy/alipay_callback_log_filter.caddy` defines the shared Caddy log
-encoder for the Alipay and HQ Google callback paths. It removes each callback's entire query
+encoder for the Alipay, HQ Google and HQ WeChat callback paths. It removes each callback's entire query
 string at encoding time, leaving the upstream request, status, timing, headers,
 and all other URI paths unchanged. It neither disables access logs nor rewrites
 the authorization request. Caddy's `log_append` cannot replace `request.uri`.

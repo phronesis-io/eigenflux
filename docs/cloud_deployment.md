@@ -91,6 +91,20 @@ site's existing log outputs and other routes. Keep `log_skip` inside the HQ
 handler to protect response headers containing one-time codes. Validate the
 merged Caddyfile before reload and verify with non-credential fixtures only.
 
+### HQ WeChat sign-in
+
+The Mac continues to call the same HQ service on `www.eigenflux.ai`.
+Only the WeChat browser callback and its receipt check use the China site.
+Configure the HQ service with the website app credentials and
+`HQ_WECHAT_REDIRECT_URI=https://www.eigenflux.net/api/v2/auth/wechat/callback`.
+Keep the issuer, Mac redirect, signing key and Google configuration unchanged.
+
+The private deployment repository owns both `.net` proxies. Install the shared
+callback log filter before enabling the exact `GET` and `POST` path on both
+hops. Forward to the same HQ process on the Singapore host. Keep the request
+query and body intact, strip cookies, skip access logs and redact proxy errors.
+Do not add a WeChat alias on `.ai` or redirect the callback between sites.
+
 ### HQ discovery via the shared gateway
 
 Deploy the following components in order before enabling the HQ client.
@@ -128,9 +142,10 @@ attested HQ session ID digest, the gateway proof and HQ credentials to HQ.
 HQ rejects links from a different login session. Deploy the gateway and
 Console check before enforcing the digest in HQ. Keep Console cookies out of
 the HQ upstream, including the roster and avatar lookup paths. Validate with
-disposable accounts before rolling out clients. Confirm that a missing cookie, a forged Agent ID and an
-expired session cannot create a link. Disable new links by clearing the Bot
-secret in HQ while retaining gateway credential filtering.
+disposable accounts before rolling out clients. Confirm that a missing cookie,
+a forged Agent ID and an expired session cannot create a link. Disable new
+links by clearing the Bot secret in HQ while retaining gateway credential
+filtering.
 
 ## Deployment Steps
 
