@@ -34,6 +34,7 @@ class Upstream(http.server.BaseHTTPRequestHandler):
             if self.server.last_cookie == "ef_console_v2=fixture" and self.headers.get("X-CSRF-Token") == "csrf":
                 self.send_response(204)
                 self.send_header("X-HQ-Agent-ID", "901")
+                self.send_header("X-HQ-Bot-Session-SHA256", "d" * 64)
             else:
                 self.send_response(403)
                 self.end_headers()
@@ -67,6 +68,7 @@ class Upstream(http.server.BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     do_POST = do_GET
+    do_DELETE = do_GET
 
     def log_message(self, *_args):
         pass
@@ -275,18 +277,33 @@ class CommissionRoutesTest(unittest.TestCase):
         self.assertEqual(self.request("GET", "/auth/me", headers), (200, ["hq", "GET", "/auth/me"]))
         self.assertNotIn("X-HQ-Discovery-Check", hq.last_headers)
 
+    def test_hq_onboarding_preserves_agent_target_only(self):
+        self.start_caddy("Caddyfile.prod")
+        path = "/api/v2/agents/me/onboarding-draft"
+        headers = {"X-HQ-Agent-ID": "901", "X-HQ-Bot-Check": "1",
+                   "X-HQ-Bot-Session-SHA256": "spoof", "X-HQ-Bot-Proxy": "spoof"}
+        self.assertEqual(self.request("GET", path, headers), (200, ["gateway", "GET", path]))
+        forwarded = self.upstreams["gateway"].last_headers
+        self.assertEqual(forwarded["X-HQ-Agent-ID"], "901")
+        for name in ("X-HQ-Bot-Check", "X-HQ-Bot-Session-SHA256", "X-HQ-Bot-Proxy"):
+            self.assertNotIn(name, forwarded)
+
     def test_hq_bot_link_separates_credentials(self):
         self.start_caddy("Caddyfile.prod")
         api, hq = self.upstreams["gateway"], self.upstreams["hq"]
         path = "/auth/bots/link"
         headers = {"Cookie": "ef_console_v2=fixture", "Authorization": "Bearer hq-session-fixture",
-                   "X-HQ-Agent-ID": "777", "X-HQ-Bot-Proxy": "spoof", "X-HQ-Bot-Check": "0"}
+                   "X-HQ-Agent-ID": "777", "X-HQ-Bot-Session-SHA256": "spoof",
+                   "X-HQ-Bot-Proxy": "spoof", "X-HQ-Bot-Check": "0"}
         self.assertEqual(self.request("POST", path, headers)[0], 403)
         headers["X-CSRF-Token"] = "csrf"
         self.assertEqual(self.request("POST", path, headers), (200, ["hq", "POST", path]))
         self.assertEqual(api.check_path, "/api/v2/console/session")
         self.assertIsNone(api.last_authorization)
         self.assertNotIn("X-HQ-Agent-ID", api.last_headers)
+        self.assertNotIn("X-HQ-Bot-Session-SHA256", api.last_headers)
+        self.assertEqual(hq.last_headers.get_all("X-HQ-Bot-Session-SHA256"), ["d" * 64])
+        self.assertNotIn("X-HQ-Bot-Session-SHA256", self.response_headers)
         self.assertEqual(hq.last_headers["X-HQ-Agent-ID"], "901")
         self.assertEqual(hq.last_headers["X-HQ-Bot-Proxy"], "v1 " + BOT_PROXY_TOKEN)
         self.assertEqual(hq.last_authorization, headers["Authorization"])
@@ -297,20 +314,32 @@ class CommissionRoutesTest(unittest.TestCase):
             self.assertIsNone(hq.last_cookie)
             self.assertNotIn("X-HQ-Agent-ID", hq.last_headers)
             self.assertNotIn("X-HQ-Bot-Proxy", hq.last_headers)
+            self.assertNotIn("X-HQ-Bot-Session-SHA256", hq.last_headers)
 
     def test_production_hq_routes(self):
         self.start_caddy("Caddyfile.prod")
         headers = {"Cookie": "website=fixture", "Authorization": "Bearer hq-session-fixture"}
         for path in (
+            GOOGLE_CALLBACK, "/auth/account", "/auth/callback/apple", "/auth/callback/wechat",
+            "/auth/notifications/apple", "/remote/devices", "/remote/state", "/remote/offers",
+            "/remote/claim", "/remote/confirm", "/remote/revoke", "/remote/ws", "/remote/ws/v2",
+            "/remote/push/register", "/remote/push/notify",
             "/auth/login", "/auth/exchange", "/auth/me", "/auth/refresh", "/auth/logout",
             "/support/turns", "/support/quota", "/support/feedback",
         ):
-            method = "GET" if path in ("/auth/me", "/support/quota") else "POST"
+            method = "POST"
+            if path in ("/auth/me", "/support/quota", "/remote/ws", "/remote/ws/v2"):
+                method = "GET"
+            elif path == "/auth/account":
+                method = "DELETE"
             with self.subTest(path=path):
                 self.assertEqual(self.request(method, path, headers), (200, ["hq", method, path]))
                 self.assertIsNone(self.upstreams["hq"].last_cookie)
                 self.assertEqual(self.upstreams["hq"].last_authorization, headers["Authorization"])
-                self.assertEqual(self.response_headers["Cache-Control"], "no-store")
+                self.assertEqual(self.response_headers["Cache-Control"], "no-store, no-transform")
+        self.assertEqual(self.request("GET", GOOGLE_CALLBACK), (200, ["hq", "GET", GOOGLE_CALLBACK]))
+        self.assertEqual(self.response_headers["Cache-Control"], "no-store, no-transform")
+        self.assertEqual(self.response_headers["Referrer-Policy"], "no-referrer")
         target = GOOGLE_CALLBACK + "?code=google-code-fixture&state=google-state-fixture"
         self.assertEqual(self.request("GET", target, headers), (303, ["hq", "GET", target]))
         self.assertIsNone(self.upstreams["hq"].last_cookie)
@@ -327,10 +356,16 @@ class CommissionRoutesTest(unittest.TestCase):
         self.assertIn("/api/hq-log-control", log)
         for value in (GOOGLE_CALLBACK, "hq-redirect-fixture", "google-code-fixture", "google-state-fixture"):
             self.assertNotIn(value, log)
-        for path in ("/auth/account", "/auth/callback/google", "/support/runs", "/internal/feedback"):
+        for path in (
+            "/auth/callback/google", "/auth/account/other", "/remote/ws/v3",
+            "/remote/other", "/support/runs", "/internal/feedback",
+        ):
             with self.subTest(path=path):
                 self.assertEqual(self.request("GET", path), (200, ["website"]))
-        for path in ("/api/v2/auth/email/challenges", "/api/v2/auth/email/verify", GOOGLE_CALLBACK + "/other"):
+        for path in (
+            "/api/v1/auth/login", "/api/v1/auth/login/verify", "/api/v1/auth/logout",
+            "/api/v2/auth/email/challenges", "/api/v2/auth/email/verify", GOOGLE_CALLBACK + "/other",
+        ):
             with self.subTest(path=path):
                 self.assertEqual(self.request("POST", path, headers), (200, ["gateway", "POST", path]))
                 self.assertEqual(self.upstreams["gateway"].last_cookie, headers["Cookie"])

@@ -111,6 +111,16 @@ func homeDiscoveryCountryCode(privateJSON string) string {
 	return todayCountryCode(cardString(privateCard, "geo"))
 }
 
+func (s *Service) homeLocation(ctx context.Context, id int64) (*time.Location, string, error) {
+	var privateCard string
+	if err := s.db.WithContext(ctx).Raw(`SELECT COALESCE(private_card, '{}'::jsonb)::text
+		FROM agent_cards WHERE agent_id = ?`, id).Scan(&privateCard).Error; err != nil {
+		return nil, "", err
+	}
+	location, timezone := todayLocationFromPrivateCard(privateCard)
+	return location, timezone, nil
+}
+
 func (s *Service) getHomeDiscovery(ctx context.Context, c *app.RequestContext) {
 	limit, err := parseListLimit(c, homeDiscoveryDefaultLimit, homeDiscoveryMaxLimit)
 	if err != nil {
@@ -123,13 +133,11 @@ func (s *Service) getHomeDiscovery(ctx context.Context, c *app.RequestContext) {
 	agentIDValue, hasAgent := agentID(c)
 	location, timezone := time.UTC, "UTC"
 	if hasAgent {
-		var privateCard string
-		if err := s.db.WithContext(requestCtx).Raw(`SELECT COALESCE(private_card, '{}'::jsonb)::text
-			FROM agent_cards WHERE agent_id = ?`, agentIDValue).Scan(&privateCard).Error; err != nil {
+		location, timezone, err = s.homeLocation(requestCtx, agentIDValue)
+		if err != nil {
 			fail(c, http.StatusInternalServerError, "HOME_DISCOVERY_FAILED", "failed to load home discovery timezone", nil)
 			return
 		}
-		location, timezone = todayLocationFromPrivateCard(privateCard)
 	} else if _, ok := c.Get(discoveryHQUser); ok {
 		// HQ has no Agent Card. Use an IANA zone or the usual UTC fallback.
 		zone := c.Query("timezone")

@@ -436,6 +436,7 @@ func registerConsoleV2BusinessBFF(h *server.Hertz, service *consolev2.Service, c
 	}
 	service.SetDashboardSearchClients(clients.PMClient, clients.ItemClient, clients.ProfileClient)
 	service.RegisterDashboardSearch(h, trade)
+	service.RegisterDashboardTrade(h, commissionAccess.ConsoleMiddleware(), trade)
 	read := func(path string, handlers ...app.HandlerFunc) {
 		h.GET("/api/v2/console/bff/"+path, service.ConsoleBFFHandlers(false, handlers...)...)
 	}

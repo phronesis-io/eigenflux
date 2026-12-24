@@ -131,18 +131,15 @@ func TestHomeHTTPContracts(t *testing.T) {
 		WHERE agent_id=?`, now, now, agentIDValue).Error; err != nil {
 		t.Fatal(err)
 	}
-	t.Run("HQ bot link requires the Console session and CSRF", func(t *testing.T) {
-		for _, tc := range []struct {
-			csrf   string
-			status int
-		}{{"", 403}, {"invalid", 403}, {"unused-csrf", 204}} {
+	t.Run("ordinary Console sessions cannot authorize HQ bot links", func(t *testing.T) {
+		for _, csrf := range []string{"", "invalid", "unused-csrf"} {
 			req := ut.CreateUtRequestContext(http.MethodGet, "/api/v2/console/session", nil, cookie,
 				ut.Header{Key: "Origin", Value: "https://console.example.test"},
-				ut.Header{Key: "X-CSRF-Token", Value: tc.csrf}, ut.Header{Key: "X-HQ-Bot-Check", Value: "1"})
+				ut.Header{Key: "X-CSRF-Token", Value: csrf}, ut.Header{Key: "X-HQ-Bot-Check", Value: "1"})
 			req.Request.SetHost("console.example.test")
 			h.Engine.ServeHTTP(t.Context(), req)
 			result := req.Response.Header.Peek("X-HQ-Agent-ID")
-			if req.Response.StatusCode() != tc.status || (tc.status == 204 && (string(result) != strconv.FormatInt(agentIDValue, 10) || len(req.Response.Body()) != 0)) || (tc.status != 204 && len(result) != 0) {
+			if req.Response.StatusCode() != http.StatusForbidden || len(result) != 0 || len(req.Response.Header.Peek("X-HQ-Bot-Session-SHA256")) != 0 {
 				t.Fatalf("unexpected verification result %d %q", req.Response.StatusCode(), result)
 			}
 		}

@@ -56,6 +56,9 @@ func (s *Service) prepareAccountRecovery(tx *gorm.DB, sourceAgentID, targetAgent
 		logger.Ctx(context.Background()).Warn("console_email_recovery_rejected", "reason", "missing_account_recovery_capability", "source_agent_id", sourceAgentID, "target_agent_id", targetAgentID, "principal_id", principalID, "session_id", sessionID, "challenge_id", challengeID)
 		return nil, errConflict
 	}
+	if err := requireIndependentPrincipal(tx, sourceAgentID, principalID, targetAgentID); err != nil {
+		return nil, err
+	}
 	var candidate struct {
 		AgentName     string `gorm:"column:agent_name"`
 		ShortID       string `gorm:"column:short_id"`
@@ -222,18 +225,8 @@ func (s *Service) confirmAccountRecovery(_ context.Context, c *app.RequestContex
 			return errConflict
 		}
 
-		var principal struct {
-			AgentID int64  `gorm:"column:agent_id"`
-			KeyType string `gorm:"column:key_type"`
-			Status  string `gorm:"column:status"`
-		}
-		if err := tx.Raw(`SELECT agent_id, key_type, status FROM agent_principals
-			WHERE principal_id = ? FOR UPDATE`, recovery.PrincipalID).Scan(&principal).Error; err != nil {
+		if err := requireIndependentPrincipal(tx, recovery.SourceAgentID, recovery.PrincipalID, recovery.TargetAgentID); err != nil {
 			return err
-		}
-		if principal.AgentID != recovery.SourceAgentID || principal.KeyType != "ed25519-v1" ||
-			(principal.Status != "limited" && principal.Status != "active") {
-			return errConflict
 		}
 
 		var binding struct {

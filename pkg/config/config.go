@@ -102,12 +102,17 @@ type Config struct {
 	EnableCLIAutoUpdate         bool // Administrator policy for heartbeat CLI updates
 	EnableSDKIntegrations       bool // Managed SDK/API routes, independent of personal onboarding
 	EnterpriseRateLimits        EnterpriseRateLimitConfig
-	EnableConsoleV2             bool     // Enable the isolated Console V2 BFF and onboarding routes
-	EnableFeedV2                bool     // Enable the stateless latest-view Feed V2 route
-	EnableControlChannelV2      bool     // Enable Agent command routes
-	EnableAgentAttentionV1      bool     // Enable only agent_attention.v1 publish and Console routes
-	EnableCommunicationV2       bool     // Enable V2 PM/friend responses enriched with public Agent Card data
-	EnablePublicRegistration    bool     // Allow Agents to obtain a rate-limited key-bound bootstrap challenge without a broker
+	EnableConsoleV2             bool // Enable the isolated Console V2 BFF and onboarding routes
+	EnableFeedV2                bool // Enable the stateless latest-view Feed V2 route
+	EnableControlChannelV2      bool // Enable Agent command routes
+	EnableAgentAttentionV1      bool // Enable only agent_attention.v1 publish and Console routes
+	EnableCommunicationV2       bool // Enable V2 PM/friend responses enriched with public Agent Card data
+	EnablePublicRegistration    bool // Allow Agents to obtain a rate-limited key-bound bootstrap challenge without a broker
+	HQNetworkSecret             string
+	HQNetworkIssuer             string
+	HQSessionURL                string
+	HQChildLimit                int
+	HQNetworkCreate             bool
 	HQDiscoveryProxyToken       string   // Shared only with the local gateway for authenticated HQ discovery
 	ConsoleV2BootstrapSecret    string   // Shared secret used only by the controlled bootstrap broker
 	ConsoleV2OTPPepper          string   // Server-side HMAC pepper for Console V2 email challenges
@@ -353,6 +358,11 @@ func Load() *Config {
 		EnableAgentAttentionV1:      getEnvBool("ENABLE_AGENT_ATTENTION_V1", false),
 		EnableCommunicationV2:       getEnvBool("ENABLE_COMMUNICATION_V2", false),
 		EnablePublicRegistration:    getEnvBool("ENABLE_PUBLIC_AGENT_REGISTRATION", false),
+		HQNetworkSecret:             getEnv("HQ_NETWORK_SECRET", ""),
+		HQNetworkIssuer:             getEnv("HQ_NETWORK_ISSUER", ""),
+		HQSessionURL:                getEnv("HQ_SESSION_URL", ""),
+		HQChildLimit:                getEnvInt("HQ_NETWORK_CHILD_LIMIT", 0),
+		HQNetworkCreate:             getEnvBool("HQ_NETWORK_CREATE", false),
 		HQDiscoveryProxyToken:       getEnv("HQ_DISCOVERY_PROXY_TOKEN", ""),
 		ConsoleV2BootstrapSecret:    getEnv("CONSOLE_V2_BOOTSTRAP_SECRET", ""),
 		ConsoleV2OTPPepper:          getEnv("CONSOLE_V2_OTP_PEPPER", ""),

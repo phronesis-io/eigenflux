@@ -5,6 +5,8 @@ SET LOCAL search_path = pg_catalog, public;
 GRANT SELECT (agent_id, email, email_kind, identity_state),
       UPDATE (identity_state, email, email_kind, email_verified_at, updated_at)
     ON agents TO eigenflux_account_eraser;
+GRANT SELECT (agent_id, issuer, hq_user_id, identity_key, status)
+    ON agent_ownerships TO eigenflux_account_eraser;
 GRANT SELECT (agent_id, email_digest), INSERT (agent_id, email_digest, operator_name, ticket)
     ON account_soft_delete_audit TO eigenflux_account_eraser;
 GRANT SELECT (agent_id, status), UPDATE (status) ON agent_sessions TO eigenflux_account_eraser;

@@ -7,6 +7,8 @@ BEGIN;
 CREATE ROLE ef_erasure_test_app;
 CREATE ROLE ef_erasure_test_operator;
 SELECT 'CREATE ROLE eigenflux_account_eraser NOLOGIN' WHERE to_regrole('eigenflux_account_eraser') IS NULL \gexec
+GRANT SELECT (agent_id, issuer, hq_user_id, identity_key, status)
+    ON agent_ownerships TO eigenflux_account_eraser;
 GRANT eigenflux_account_eraser TO ef_erasure_test_operator;
 GRANT SELECT, INSERT, UPDATE ON agents TO ef_erasure_test_app, ef_erasure_test_operator;
 GRANT SELECT, INSERT, UPDATE ON account_soft_delete_audit TO ef_erasure_test_app, ef_erasure_test_operator;

@@ -156,16 +156,17 @@ func (s *Service) addPrincipal(_ context.Context, c *app.RequestContext) {
 			return errUnauthorized
 		}
 		var existing struct {
+			Managed     bool
 			PrincipalID int64  `gorm:"column:principal_id"`
 			AgentID     int64  `gorm:"column:agent_id"`
 			Status      string `gorm:"column:status"`
 		}
-		if err := tx.Raw(`SELECT principal_id, agent_id, status FROM agent_principals
+		if err := tx.Raw(`SELECT principal_id, agent_id, status, hq_session_id IS NOT NULL AS managed FROM agent_principals
 			WHERE key_type = 'ed25519-v1' AND key_fingerprint = ?`, keyFingerprint).Scan(&existing).Error; err != nil {
 			return err
 		}
 		if existing.PrincipalID != 0 {
-			if existing.AgentID != id || existing.Status == "revoked" || existing.Status == "suspended" {
+			if existing.Managed || existing.AgentID != id || existing.Status == "revoked" || existing.Status == "suspended" {
 				return errConflict
 			}
 			principalID = existing.PrincipalID

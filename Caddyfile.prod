@@ -49,30 +49,33 @@ www.eigenflux.ai {
 		log_skip
 		route {
 			request_header -X-HQ-Agent-ID
+			request_header -X-HQ-Bot-Session-SHA256
 			request_header -X-HQ-Bot-Proxy
 			request_header -X-HQ-Bot-Check
 			forward_auth 127.0.0.1:8080 {
 				uri /api/v2/console/session?
 				header_up -Authorization
 				header_up X-HQ-Bot-Check 1
-				copy_headers X-HQ-Agent-ID
+				copy_headers X-HQ-Agent-ID X-HQ-Bot-Session-SHA256
 			}
 			reverse_proxy 127.0.0.1:18084 {
 				header_up -Cookie
 				header_up -X-CSRF-Token
 				header_up X-HQ-Bot-Proxy "v1 {env.HQ_BOT_PROXY_TOKEN}"
+				header_down -X-HQ-Bot-Session-SHA256
 				header_down -Set-Cookie
-				header_down Cache-Control no-store
+				header_down Cache-Control "no-store, no-transform"
 			}
 		}
 	}
 
-	# Preserve the registered Google redirect URI and the native HQ client's JSON/SSE routes.
-	@hq path /auth/bots/sync /auth/bots/avatars /api/v2/auth/google/callback /auth/login /auth/exchange /auth/me /auth/refresh /auth/logout /support/turns /support/quota /support/feedback
+	# Match only registered HQ endpoints. Website email login stays on the gateway.
+	@hq path /api/v2/auth/google/callback /auth/account /auth/callback/apple /auth/callback/wechat /auth/notifications/apple /remote/devices /remote/state /remote/offers /remote/claim /remote/confirm /remote/revoke /remote/ws /remote/ws/v2 /remote/push/register /remote/push/notify /auth/login /auth/exchange /auth/me /auth/refresh /auth/logout /auth/network /auth/network/revoke /auth/bots/sync /auth/bots/avatars /support/turns /support/quota /support/feedback
 	handle @hq {
 		log_skip
 		reverse_proxy 127.0.0.1:18084 {
 			header_up -Cookie
+			header_up -X-HQ-Bot-Session-SHA256
 			header_up -X-HQ-Bot-Check
 			header_up -X-HQ-Agent-ID
 			header_up -X-HQ-Bot-Proxy
@@ -80,7 +83,7 @@ www.eigenflux.ai {
 			header_up -X-HQ-User-ID
 			header_down -X-HQ-User-ID
 			header_down -Set-Cookie
-			header_down Cache-Control no-store
+			header_down Cache-Control "no-store, no-transform"
 			header_down Referrer-Policy no-referrer
 		}
 	}
@@ -116,8 +119,10 @@ www.eigenflux.ai {
 		reverse_proxy 127.0.0.1:8080 {
 			header_up -X-HQ-Discovery-Proxy
 			header_up -X-HQ-User-ID
+			# Onboarding compares the caller's X-HQ-Agent-ID target with the authenticated Agent.
 			header_up -X-HQ-Bot-Check
-			header_up -X-HQ-Agent-ID
+			header_up -X-HQ-Bot-Session-SHA256
+			header_down -X-HQ-Bot-Session-SHA256
 			header_up -X-HQ-Bot-Proxy
 			header_up -X-HQ-Discovery-Check
 		}

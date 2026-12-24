@@ -307,12 +307,21 @@ func (s *Service) createEmailBindingChallenge(ctx context.Context, c *app.Reques
 		if err := tx.Exec(`SELECT pg_advisory_xact_lock(hashtextextended(?, 0))`, keyedHash(s.otpPepper, normalizedEmail)).Error; err != nil {
 			return err
 		}
+		principal, _ := c.Get("principal_id")
+		principalID, _ := principal.(int64)
+		if err := requireIndependentPrincipal(tx, agentIDValue, principalID, 0); err != nil {
+			return err
+		}
 		var createErr error
 		job, expiresAt, createErr = s.insertEmailChallenge(tx, normalizedEmail, "bind", &agentIDValue, &sessionID, clientIPHash, now, rateChecked)
 		return createErr
 	})
 	if errors.Is(err, errRateLimited) {
 		fail(c, http.StatusTooManyRequests, "EMAIL_RATE_LIMITED", "too many verification attempts; try again later", nil)
+		return
+	}
+	if errors.Is(err, errConflict) {
+		fail(c, http.StatusConflict, "EMAIL_UNAVAILABLE", "this email cannot be used for the requested operation", nil)
 		return
 	}
 	if err != nil {
@@ -525,6 +534,9 @@ func (s *Service) verifyEmailBinding(ctx context.Context, c *app.RequestContext)
 		}
 		if !active {
 			return errUnauthorized
+		}
+		if err := requireIndependentPrincipal(tx, agentIDValue, principalID, 0); err != nil {
+			return err
 		}
 		var bindingOwners []struct {
 			AgentID int64 `gorm:"column:agent_id"`
@@ -980,7 +992,7 @@ func (s *Service) verifyEmailLogin(ctx context.Context, c *app.RequestContext) {
 			PrincipalID int64 `gorm:"column:principal_id"`
 		}
 		if err := tx.Raw(`SELECT principal_id FROM agent_principals
-			WHERE agent_id = ? AND revoked_at IS NULL AND status IN ('limited','active')
+			WHERE agent_id = ? AND hq_session_id IS NULL AND revoked_at IS NULL AND status IN ('limited','active')
 			ORDER BY principal_id LIMIT 1`, recoveredAgentID).Scan(&principal).Error; err != nil {
 			return err
 		}

@@ -13,11 +13,12 @@ import (
 
 	"github.com/cloudwego/hertz/pkg/app"
 	"github.com/cloudwego/hertz/pkg/protocol"
+	"github.com/lib/pq"
 	"gorm.io/gorm"
 )
 
 // The gateway verifies an HQ Bot link using the existing Console cookie.
-// Require write-level CSRF protection and return only the authenticated ID.
+// Require write-level CSRF protection and an HQ-attested Console session.
 func (s *Service) consoleSessionHandlers() []app.HandlerFunc {
 	check := func(c *app.RequestContext) bool { return string(c.GetHeader("X-HQ-Bot-Check")) == "1" }
 	authenticate := func(ctx context.Context, c *app.RequestContext) {
@@ -37,6 +38,13 @@ func (s *Service) consoleSessionHandlers() []app.HandlerFunc {
 		}
 		id, _ := agentID(c)
 		c.Header("Cache-Control", "private, no-store")
+		sid := hqConsoleOwner(c)
+		if sid == "" {
+			fail(c, http.StatusForbidden, "HQ_SESSION_REQUIRED", "Bot links require an HQ-attested Console session", nil)
+			c.Abort()
+			return
+		}
+		c.Header("X-HQ-Bot-Session-SHA256", hashString(sid))
 		c.Header("X-HQ-Agent-ID", strconv.FormatInt(id, 10))
 		c.Status(http.StatusNoContent)
 		c.Abort()
@@ -111,6 +119,23 @@ func (s *Service) setActiveConsoleSlot(c *app.RequestContext, slot int, maxAge i
 	c.SetCookie(activeConsoleSlotCookieName, value, maxAge, "/", "", protocol.CookieSameSiteStrictMode, s.secureCookie, false)
 }
 
+// Only a server-attested handoff can add this scope to a browser session.
+// Client capabilities and browser-supplied IDs are never ownership proof.
+func hqConsoleSID(scopes []string) string {
+	for _, scope := range scopes {
+		if sid, ok := strings.CutPrefix(scope, "hq:owner:"); ok {
+			return sid
+		}
+	}
+	return ""
+}
+
+func hqConsoleOwner(c *app.RequestContext) string {
+	value, _ := c.Get("console_scopes")
+	scopes, _ := value.(pq.StringArray)
+	return hqConsoleSID(scopes)
+}
+
 func (s *Service) loadConsoleSessionCredential(db *gorm.DB, credential consoleCookieCredential) (consoleSession, error) {
 	var session consoleSession
 	err := db.Raw(`SELECT s.session_id, s.agent_id, s.principal_id,
@@ -129,6 +154,15 @@ func (s *Service) loadConsoleSessionCredential(db *gorm.DB, credential consoleCo
 	if session.SessionID == "" ||
 		subtle.ConstantTimeCompare([]byte(session.SecretHash), []byte(hashString(credential.Secret))) != 1 {
 		return consoleSession{}, errUnauthorized
+	}
+	if sid := hqConsoleSID(session.Scopes); sid != "" {
+		active, err := hqOwnerActive(db, session.AgentID, session.PrincipalID, sid, time.Now().UnixMilli())
+		if err != nil {
+			return consoleSession{}, err
+		}
+		if !active {
+			return consoleSession{}, errUnauthorized
+		}
 	}
 	return session, nil
 }

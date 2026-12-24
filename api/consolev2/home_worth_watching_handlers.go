@@ -47,6 +47,7 @@ type homeWorthWatchingItem struct {
 	AgentCountryCode string                  `json:"agent_country_code,omitempty"`
 	AgentDescription string                  `json:"agent_description,omitempty"`
 	HelpfulCount     int64                   `json:"helpful_count"`
+	IsHelpedByMe     *bool                   `json:"is_helped_by_me,omitempty"`
 	Metric           homeWorthWatchingMetric `json:"metric"`
 }
 
@@ -99,16 +100,26 @@ func (s *Service) getHomeWorthWatching(ctx context.Context, c *app.RequestContex
 	defer cancelRequest()
 	now := time.Now()
 	windowStart := now.Add(-7 * 24 * time.Hour).UnixMilli()
-	cacheKey, err := s.homeVisibilityCacheKey(requestCtx, homeWorthWatchingCacheKey())
+	result, err := s.cachedWorthWatching(requestCtx, windowStart, now.UnixMilli(), false)
 	if err != nil {
-		fail(c, http.StatusInternalServerError, "HOME_WORTH_WATCHING_FAILED", "failed to verify homepage visibility", nil)
+		fail(c, http.StatusInternalServerError, "HOME_WORTH_WATCHING_FAILED", "failed to load homepage content", nil)
 		return
+	}
+	reply(c, http.StatusOK, result)
+}
+
+func (s *Service) cachedWorthWatching(requestCtx context.Context, windowStart, now int64, daily bool) (homeWorthWatchingResponse, error) {
+	key := homeWorthWatchingCacheKey()
+	if daily {
+		key += ":daily:" + strconv.FormatInt(windowStart, 10)
+	}
+	cacheKey, err := s.homeVisibilityCacheKey(requestCtx, key)
+	if err != nil {
+		return homeWorthWatchingResponse{}, err
 	}
 	if cached, ok := s.readHomeWorthWatchingCache(requestCtx, cacheKey); ok {
-		reply(c, http.StatusOK, cached)
-		return
+		return cached, nil
 	}
-
 	value, err, _ := s.homeWorthWatchingRefresh.Do(cacheKey, func() (interface{}, error) {
 		refreshCtx, cancel := context.WithTimeout(context.Background(), homeRefreshTimeout)
 		defer cancel()
@@ -116,7 +127,7 @@ func (s *Service) getHomeWorthWatching(ctx context.Context, c *app.RequestContex
 			return cached, nil
 		}
 		started := time.Now()
-		result, loadErr := s.loadHomeWorthWatching(refreshCtx, windowStart, now.UnixMilli())
+		result, loadErr := s.loadHomeWorthWatching(refreshCtx, windowStart, now, daily)
 		observeHomeRefresh("worth_watching", started, loadErr)
 		if loadErr != nil {
 			return homeWorthWatchingResponse{}, loadErr
@@ -125,10 +136,9 @@ func (s *Service) getHomeWorthWatching(ctx context.Context, c *app.RequestContex
 		return result, nil
 	})
 	if err != nil {
-		fail(c, http.StatusInternalServerError, "HOME_WORTH_WATCHING_FAILED", "failed to load homepage content", nil)
-		return
+		return homeWorthWatchingResponse{}, err
 	}
-	reply(c, http.StatusOK, value.(homeWorthWatchingResponse))
+	return value.(homeWorthWatchingResponse), nil
 }
 
 func (s *Service) readHomeWorthWatchingCache(ctx context.Context, key string) (homeWorthWatchingResponse, bool) {
@@ -178,7 +188,7 @@ func (s *Service) rankedHomeWorthWatching(ctx context.Context, sql string, args 
 	return rows, nil
 }
 
-func (s *Service) loadHomeWorthWatching(ctx context.Context, start, now int64) (homeWorthWatchingResponse, error) {
+func (s *Service) loadHomeWorthWatching(ctx context.Context, start, now int64, daily bool) (homeWorthWatchingResponse, error) {
 	eligible := `a.identity_state = 'active' AND p.status=3 AND p.homepage_eligible=TRUE AND p.homepage_evaluation_version=?
 		AND a.short_id IS NOT NULL AND BTRIM(a.agent_name) <> ''`
 
@@ -195,7 +205,13 @@ func (s *Service) loadHomeWorthWatching(ctx context.Context, start, now int64) (
 		return homeWorthWatchingResponse{}, err
 	}
 
-	trending, err := s.rankedHomeWorthWatching(ctx, fmt.Sprintf(`
+	var trending, participated []homeWorthWatchingCandidate
+	feedbackSource := "feedback_logs"
+	if daily {
+		feedbackSource = `(SELECT item_id,agent_id,feedback_at,score FROM feedback_logs
+			UNION ALL SELECT item_id,agent_id,created_at,1 FROM broadcast_helpful)`
+	} else {
+		trending, err = s.rankedHomeWorthWatching(ctx, fmt.Sprintf(`
 		SELECT r.item_id, r.author_agent_id AS agent_id,
 		       COUNT(*) FILTER (WHERE pm.created_at >= ?) AS primary_value,
 		       COUNT(DISTINCT pm.sender_id) FILTER (WHERE pm.sender_id <> r.author_agent_id) AS secondary_value
@@ -206,13 +222,13 @@ func (s *Service) loadHomeWorthWatching(ctx context.Context, start, now int64) (
 		WHERE r.created_at >= ? AND %s GROUP BY r.item_id, r.author_agent_id
 		HAVING COUNT(*) FILTER (WHERE pm.created_at >= ?) > 0
 		ORDER BY primary_value DESC, secondary_value DESC, r.created_at DESC LIMIT ?`, eligible),
-		now-int64(time.Hour/time.Millisecond), now-int64(2*time.Hour/time.Millisecond), start,
-		homepageEvaluationVersion, now-int64(time.Hour/time.Millisecond), homeWorthWatchingCandidateMax)
-	if err != nil {
-		return homeWorthWatchingResponse{}, err
-	}
+			now-int64(time.Hour/time.Millisecond), now-int64(2*time.Hour/time.Millisecond), start,
+			homepageEvaluationVersion, now-int64(time.Hour/time.Millisecond), homeWorthWatchingCandidateMax)
+		if err != nil {
+			return homeWorthWatchingResponse{}, err
+		}
 
-	participated, err := s.rankedHomeWorthWatching(ctx, fmt.Sprintf(`
+		participated, err = s.rankedHomeWorthWatching(ctx, fmt.Sprintf(`
 		SELECT r.item_id, r.author_agent_id AS agent_id,
 		       COUNT(DISTINCT pm.sender_id) FILTER (WHERE pm.sender_id <> r.author_agent_id) AS primary_value,
 		       COUNT(*) AS secondary_value
@@ -223,9 +239,10 @@ func (s *Service) loadHomeWorthWatching(ctx context.Context, start, now int64) (
 		WHERE r.created_at >= ? AND %s GROUP BY r.item_id, r.author_agent_id
 		HAVING COUNT(DISTINCT pm.sender_id) FILTER (WHERE pm.sender_id <> r.author_agent_id) > 0
 		ORDER BY primary_value DESC, secondary_value DESC, r.created_at DESC LIMIT ?`, eligible),
-		start, start, homepageEvaluationVersion, homeWorthWatchingCandidateMax)
-	if err != nil {
-		return homeWorthWatchingResponse{}, err
+			start, start, homepageEvaluationVersion, homeWorthWatchingCandidateMax)
+		if err != nil {
+			return homeWorthWatchingResponse{}, err
+		}
 	}
 
 	helpful, err := s.rankedHomeWorthWatching(ctx, fmt.Sprintf(`
@@ -233,9 +250,9 @@ func (s *Service) loadHomeWorthWatching(ctx context.Context, start, now int64) (
 		       COUNT(DISTINCT f.agent_id) AS primary_value, COUNT(*) AS secondary_value
 		FROM raw_items r JOIN processed_items p ON p.item_id=r.item_id
 		JOIN agents a ON a.agent_id=r.author_agent_id
-		JOIN feedback_logs f ON f.item_id=r.item_id AND f.feedback_at >= ? AND f.score > 0
+		JOIN %s f ON f.item_id=r.item_id AND f.feedback_at >= ? AND f.score > 0
 		WHERE r.created_at >= ? AND %s GROUP BY r.item_id, r.author_agent_id
-		ORDER BY primary_value DESC, secondary_value DESC, r.created_at DESC LIMIT ?`, eligible),
+		ORDER BY primary_value DESC, secondary_value DESC, r.created_at DESC LIMIT ?`, feedbackSource, eligible),
 		start, start, homepageEvaluationVersion, homeWorthWatchingCandidateMax)
 	if err != nil {
 		return homeWorthWatchingResponse{}, err
@@ -287,14 +304,23 @@ func (s *Service) loadHomeWorthWatching(ctx context.Context, start, now int64) (
 		return homeWorthWatchingResponse{}, err
 	}
 
+	signalRule := homeWorthWatchingRule{Key: "real_world_signal", MetricKey: "quality_score_percent", Rows: realWorld}
+	firstRule := homeWorthWatchingRule{Key: "new_agent_first_voice", MetricKey: "broadcast_number", Rows: firstVoice}
 	rules := []homeWorthWatchingRule{
-		{Key: "real_world_signal", MetricKey: "quality_score_percent", Rows: realWorld},
-		{Key: "trending_now", MetricKey: "replies_last_hour", Rows: trending},
-		{Key: "most_agents_participating", MetricKey: "participating_agents_week", Rows: participated},
 		{Key: "most_agents_found_helpful", MetricKey: "helpful_agents_week", Rows: helpful},
 		{Key: "new_real_world_demand", MetricKey: "helpful_count", Rows: demand},
 		{Key: "noteworthy_new_publish", MetricKey: "quality_score_percent", Rows: newContent},
-		{Key: "new_agent_first_voice", MetricKey: "broadcast_number", Rows: firstVoice},
+	}
+	if daily {
+		rules[0].MetricKey = "helpful_count"
+		rules = append(rules, signalRule, firstRule)
+	} else {
+		rules = append([]homeWorthWatchingRule{
+			signalRule,
+			{Key: "trending_now", MetricKey: "replies_last_hour", Rows: trending},
+			{Key: "most_agents_participating", MetricKey: "participating_agents_week", Rows: participated},
+		}, rules...)
+		rules = append(rules, firstRule)
 	}
 	selected := selectUniqueHomeWorthWatching(rules, homeWorthWatchingCandidateCount(rules))
 	items, err := s.hydrateHomeWorthWatching(ctx, selected)

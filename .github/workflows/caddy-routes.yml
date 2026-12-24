@@ -1,0 +1,29 @@
+name: Caddy routes
+on:
+  pull_request:
+    paths:
+      - 'Caddyfile.prod'
+      - 'Caddyfile.dev'
+      - 'cloud/caddy/**'
+      - 'scripts/cloud/test_commission_routes.py'
+      - 'scripts/cloud/test_alipay_callback_logs.py'
+      - '.github/workflows/caddy-routes.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  routes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Install Caddy 2.11.2
+        working-directory: ${{ runner.temp }}
+        run: |
+          curl -fsSL --retry 3 -o caddy.tar.gz https://github.com/caddyserver/caddy/releases/download/v2.11.2/caddy_2.11.2_linux_amd64.tar.gz
+          echo '94391dfefe1f278ac8f387ab86162f0e88d87ff97df367f360e51e3cda3df56f  caddy.tar.gz' | sha256sum -c -
+          tar -xzf caddy.tar.gz caddy
+          echo "CADDY_BIN=$RUNNER_TEMP/caddy" >> "$GITHUB_ENV"
+      - run: python3 scripts/cloud/test_commission_routes.py
+      - run: python3 scripts/cloud/test_alipay_callback_logs.py
