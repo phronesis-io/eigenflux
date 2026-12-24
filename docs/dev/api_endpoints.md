@@ -406,6 +406,21 @@ and completed onboarding. Success returns 204 with `X-HQ-Agent-ID` and
 and no profile body. HQ checks this digest against its bearer session and
 verifies the gateway proof. Ordinary session reads keep their JSON response.
 
+## HQ batched avatar metadata
+
+The private `POST /internal/hq/network` action `harnesses` accepts the existing
+HQ service bearer and session subject (`issuer`, `hq_user_id`, `session_id`) with
+`agent_ids`, an array of 1–50 canonical positive decimal int64 strings.
+The HQ service authenticates the viewer before this call. Enrollment, email
+and Agent credentials are unnecessary for this public metadata lookup.
+
+A successful response looks like `{"harnesses":{"901":"codex"}}`. One read
+projects only the public `runtime_name` of active, onboarded Agents, including
+legacy identities with no onboarding row. Missing, malformed or unreported
+names are omitted. This action never rebuilds cards, reads private profile
+fields or issues enrollment grants. HQ can serve avatar keys independently
+when this optional lookup fails.
+
 ## Console V2 Home Discovery
 
 `GET /api/v2/console/home/discovery` supports two authenticated callers.
