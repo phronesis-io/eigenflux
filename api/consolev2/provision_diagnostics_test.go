@@ -36,10 +36,13 @@ func TestProvisionBadRequestDiagnostics(t *testing.T) {
 	for _, tt := range []struct {
 		name, draft, code, field, reason string
 		body                             json.RawMessage
+		provenance                       map[string]string
+		messageField                     string
 	}{
-		{name: "unknown JSON key", body: json.RawMessage(`{"private-test-input":true}`), code: "INVALID_REQUEST", field: "request_body", reason: "unknown_json_field"},
+		{name: "unknown JSON key", body: json.RawMessage(`{"unexpected_option":"private-test-input"}`), code: "INVALID_REQUEST", field: "request_body", reason: "unknown_json_field", messageField: "unexpected_option"},
 		{name: "wrong top-level type", body: json.RawMessage(`{"public_key":["private-test-input"]}`), code: "INVALID_REQUEST", field: "public_key", reason: "invalid_json_type"},
 		{name: "bad key", body: json.RawMessage(`{"public_key":"private-test-input"}`), code: "INVALID_PROOF", field: "public_key", reason: "invalid_public_key"},
+		{name: "bad field provenance", draft: `{}`, provenance: map[string]string{"identity_card.offering": privateInput}, code: "INVALID_FIELD_PROVENANCE", field: "field_provenance", reason: "invalid_field_provenance", messageField: "identity_card.offering"},
 		{name: "wrong draft type", draft: `["private-test-input"]`, code: "INVALID_DRAFT", field: "onboarding_draft", reason: "invalid_object"},
 		{name: "bad location", draft: `{"identity_card":{"geo":"private-test-input"}}`, code: "INVALID_DRAFT", field: "identity_card.geo", reason: "invalid_country_code"},
 		{name: "bad timezone", draft: `{"identity_card":{"timezone":"private-test-input"}}`, code: "INVALID_DRAFT", field: "identity_card.timezone", reason: "invalid_timezone"},
@@ -54,7 +57,7 @@ func TestProvisionBadRequestDiagnostics(t *testing.T) {
 			if tt.body == nil {
 				req := provisionRequest{
 					PublicKey: base64.RawURLEncoding.EncodeToString(publicKey), Nonce: "nonce", BootstrapGrant: "grant",
-					IdempotencyKey: "provision-validation-test", IssuedAt: time.Now().UnixMilli(), Draft: json.RawMessage(tt.draft),
+					IdempotencyKey: "provision-validation-test", IssuedAt: time.Now().UnixMilli(), Draft: json.RawMessage(tt.draft), FieldProvenance: tt.provenance,
 				}
 				transcript, err := provisionTranscript(req)
 				if err != nil {
@@ -71,10 +74,11 @@ func TestProvisionBadRequestDiagnostics(t *testing.T) {
 			details, _ := response["details"].(map[string]interface{})
 			message, _ := response["message"].(string)
 			if details["field"] != tt.field || details["reason"] != tt.reason ||
-				!strings.Contains(message, tt.field) || strings.Contains(message, privateInput) {
+				!strings.Contains(message, tt.field) || !strings.Contains(message, tt.messageField) || strings.Contains(message, privateInput) {
 				t.Fatalf("wrong diagnostics: %#v", response)
 			}
-			if strings.Contains(output.String(), privateInput) || strings.Contains(output.String(), base64.RawURLEncoding.EncodeToString(publicKey)) {
+			if strings.Contains(output.String(), privateInput) || strings.Contains(output.String(), "unexpected_option") ||
+				strings.Contains(output.String(), base64.RawURLEncoding.EncodeToString(publicKey)) {
 				t.Fatal("request data leaked into logs")
 			}
 			var event map[string]interface{}

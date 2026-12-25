@@ -295,7 +295,7 @@ func (s *Service) provision(ctx context.Context, c *app.RequestContext) {
 				message = field + " has an invalid JSON type"
 			}
 		case strings.HasPrefix(err.Error(), "json: unknown field "):
-			reason, message = "unknown_json_field", "request_body contains an unsupported JSON field"
+			reason, message = "unknown_json_field", "request_body: "+err.Error()
 		}
 		rejectInput("INVALID_REQUEST", field, reason, message)
 		return
@@ -378,7 +378,7 @@ func (s *Service) provision(ctx context.Context, c *app.RequestContext) {
 		return
 	}
 	if err := validateRequestedAgentProvenance(req.FieldProvenance); err != nil {
-		rejectInput("INVALID_FIELD_PROVENANCE", "field_provenance", "invalid_field_provenance", "field_provenance must use supported fields and Agent sources")
+		rejectInput("INVALID_FIELD_PROVENANCE", "field_provenance", "invalid_field_provenance", "field_provenance: "+err.Error())
 		return
 	}
 	req.Draft = normalizedDraft

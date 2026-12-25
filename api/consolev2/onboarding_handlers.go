@@ -1157,9 +1157,9 @@ func (s *Service) confirmOnboardingStep(ctx context.Context, c *app.RequestConte
 			var itemError *agentcard.PublicContentItemError
 			if errors.As(err, &fieldError) && fieldError.field == "offering" && errors.As(err, &itemError) {
 				rejectionDetails = map[string]interface{}{
-					"field": "identity_card.offering", "reason": fieldError.reason, "item_index": itemError.Index,
+					"field": "identity_card.offering", "reason": fieldError.reason,
+					"selection_start": itemError.Start, "selection_end": itemError.End,
 				}
-				diagnostics = append(diagnostics, "item_index", itemError.Index)
 			}
 		}
 		reject(http.StatusBadRequest, "CONFIRM_FAILED", err.Error(), diagnostics...)

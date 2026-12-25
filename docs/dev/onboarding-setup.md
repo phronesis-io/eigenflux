@@ -81,8 +81,8 @@ indices. The corresponding logs record the field, reason, and trace without
 request values or raw decoder errors.
 
 An offering rejected by the public content rules in Step 2 also returns a
-zero-based `error.details.item_index`. Console uses that index to guide the
-owner to the entry to edit.
+UTF-16 selection offsets in `error.details.selection_start` and
+`error.details.selection_end`. Console uses them to select the matching text.
 
 ## Registration preparation failures
 
