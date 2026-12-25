@@ -69,7 +69,10 @@ var externalDependencies = []struct{ table, where string }{
 	{"trading_services", "seller_agent_id = $1 AND status <> 2"},
 	{"trade_orders", "buyer_agent_id = $1 OR seller_agent_id = $1"},
 	{"integration_agents", target},
-	{"raw_items", "author_agent_id = $1"},
+	// A retracted broadcast retains its source row. Missing projections still block.
+	{"raw_items", `author_agent_id = $1 AND NOT EXISTS (
+		SELECT 1 FROM processed_items p WHERE p.item_id = raw_items.item_id AND p.status = 5
+	)`},
 }
 
 func deactivate(ctx context.Context, db *sql.DB, req request) (report, error) {
