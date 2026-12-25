@@ -274,24 +274,58 @@ func normalizeDeviceName(value string) (string, bool) {
 
 func (s *Service) provision(ctx context.Context, c *app.RequestContext) {
 	ctx = reqinfo.WithRequestStart(ctx)
-	failure := refreshFailure{authenticationFailure: authenticationFailure{ctx: ctx, stage: "provision"}, c: c}
-	db := s.authenticationDB(ctx)
+	failure := refreshFailure{authenticationFailure: authenticationFailure{ctx: ctx, stage: "provision", route: "/api/v2/agent-identities/provision"}, c: c}
+	rejectInput := func(code, field, reason, message string) {
+		rejection := failure
+		rejection.field = field
+		rejection.reject(http.StatusBadRequest, code, reason, message, nil,
+			map[string]interface{}{"field": field, "reason": reason})
+	}
 	var req provisionRequest
 	if err := decodeBody(c, &req); err != nil {
-		fail(c, http.StatusBadRequest, "INVALID_REQUEST", err.Error(), nil)
+		field, reason, message := "request_body", "invalid_request_body", "request_body must be a valid provisioning JSON object"
+		var typeErr *json.UnmarshalTypeError
+		switch {
+		case errors.As(err, &typeErr):
+			reason = "invalid_json_type"
+			switch typeErr.Field {
+			case "bootstrap_grant", "idempotency_key", "nonce", "public_key", "issued_at", "agent_name",
+				"expected_agent_id", "signature", "onboarding_draft", "field_provenance", "ref":
+				field = typeErr.Field
+				message = field + " has an invalid JSON type"
+			}
+		case strings.HasPrefix(err.Error(), "json: unknown field "):
+			reason, message = "unknown_json_field", "request_body: "+err.Error()
+		}
+		rejectInput("INVALID_REQUEST", field, reason, message)
 		return
 	}
 	publicKey, err := decodePublicKey(req.PublicKey)
-	if err != nil || req.BootstrapGrant == "" || req.Nonce == "" || req.Signature == "" ||
-		len(req.IdempotencyKey) < 16 || len(req.IdempotencyKey) > 128 {
-		fail(c, http.StatusBadRequest, "INVALID_PROOF", "bootstrap grant, idempotency key, nonce, public key, and signature are required", nil)
+	switch {
+	case req.PublicKey == "":
+		rejectInput("INVALID_PROOF", "public_key", "required", "public_key is required")
+		return
+	case err != nil:
+		rejectInput("INVALID_PROOF", "public_key", "invalid_public_key", "public_key must be a valid Ed25519 public key")
+		return
+	case req.BootstrapGrant == "":
+		rejectInput("INVALID_PROOF", "bootstrap_grant", "required", "bootstrap_grant is required")
+		return
+	case req.Nonce == "":
+		rejectInput("INVALID_PROOF", "nonce", "required", "nonce is required")
+		return
+	case req.Signature == "":
+		rejectInput("INVALID_PROOF", "signature", "required", "signature is required")
+		return
+	case len(req.IdempotencyKey) < 16 || len(req.IdempotencyKey) > 128:
+		rejectInput("INVALID_PROOF", "idempotency_key", "invalid_length", "idempotency_key must be 16 to 128 bytes")
 		return
 	}
 	expectedAgentID := int64(0)
 	if req.ExpectedAgentID != "" {
 		expectedAgentID, err = strconv.ParseInt(req.ExpectedAgentID, 10, 64)
 		if err != nil || expectedAgentID <= 0 {
-			fail(c, http.StatusBadRequest, "INVALID_PROOF", "expected_agent_id must be a positive Agent ID", nil)
+			rejectInput("INVALID_PROOF", "expected_agent_id", "invalid_agent_id", "expected_agent_id must be a positive Agent ID")
 			return
 		}
 	}
@@ -310,11 +344,11 @@ func (s *Service) provision(ctx context.Context, c *app.RequestContext) {
 		return
 	}
 	if req.Ref != "" && !install.ValidTokenFormat(req.Ref) {
-		fail(c, http.StatusBadRequest, "INVALID_REF", "ref must be an EF-xxxxxxxx install token", nil)
+		rejectInput("INVALID_REF", "ref", "invalid_format", "ref must be an EF-xxxxxxxx install token")
 		return
 	}
 	if utf8.RuneCountInString(req.AgentName) > onboardingAgentNameMaxChars {
-		fail(c, http.StatusBadRequest, "INVALID_AGENT_NAME", "agent_name exceeds 100 characters", nil)
+		rejectInput("INVALID_AGENT_NAME", "agent_name", "too_long", "agent_name exceeds 100 characters")
 		return
 	}
 	if strings.TrimSpace(req.AgentName) == "" {
@@ -322,7 +356,7 @@ func (s *Service) provision(ctx context.Context, c *app.RequestContext) {
 	}
 	deviceName, validDeviceName := normalizeDeviceName(string(c.GetHeader("X-Client-Device-Name")))
 	if !validDeviceName {
-		fail(c, http.StatusBadRequest, "INVALID_DEVICE_NAME", "device name is invalid", nil)
+		rejectInput("INVALID_DEVICE_NAME", "X-Client-Device-Name", "invalid_device_name", "X-Client-Device-Name is invalid")
 		return
 	}
 	hasDraft := len(req.Draft) != 0
@@ -331,7 +365,7 @@ func (s *Service) provision(ctx context.Context, c *app.RequestContext) {
 	}
 	if len(req.Draft) > 64<<10 {
 		rejectOnboardingDraft(ctx, c, "provision", "draft_too_large",
-			errors.New("onboarding_draft must be a JSON object no larger than 64KB"))
+			&onboardingDraftWriteError{"onboarding_draft", "draft_too_large", "onboarding_draft must be no larger than 64KB"})
 		return
 	}
 	normalizedDraft, draftObject, err := normalizeOnboardingDraftJSON(req.Draft)
@@ -344,7 +378,7 @@ func (s *Service) provision(ctx context.Context, c *app.RequestContext) {
 		return
 	}
 	if err := validateRequestedAgentProvenance(req.FieldProvenance); err != nil {
-		fail(c, http.StatusBadRequest, "INVALID_FIELD_PROVENANCE", err.Error(), nil)
+		rejectInput("INVALID_FIELD_PROVENANCE", "field_provenance", "invalid_field_provenance", "field_provenance: "+err.Error())
 		return
 	}
 	req.Draft = normalizedDraft
@@ -362,7 +396,7 @@ func (s *Service) provision(ctx context.Context, c *app.RequestContext) {
 
 	requestHash, receiptHashErr := provisionReceiptHash(req)
 	if receiptHashErr != nil {
-		fail(c, http.StatusBadRequest, "INVALID_REQUEST", "could not canonicalize provision receipt", nil)
+		rejectInput("INVALID_REQUEST", "request_body", "receipt_canonicalization_failed", "could not canonicalize provision receipt")
 		return
 	}
 	// Preserve receipt hashes for retries of previously accepted requests.
@@ -391,6 +425,7 @@ func (s *Service) provision(ctx context.Context, c *app.RequestContext) {
 	var attribution install.ProvisionAttribution
 	var hq hqRequest
 	reason := "transaction_failed"
+	db := s.authenticationDB(ctx)
 	err = db.Transaction(func(tx *gorm.DB) error {
 		if err := tx.Exec(`SELECT pg_advisory_xact_lock(hashtextextended(?, 0))`, keyFingerprint).Error; err != nil {
 			reason = "identity_lock_failed"

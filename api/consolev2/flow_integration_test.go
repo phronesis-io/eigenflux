@@ -633,6 +633,7 @@ func TestConsoleV2ProvisionHandoffAndOnboardingFlow(t *testing.T) {
 	correctedName := "Corrected Agent Name"
 	identity := maps.Clone(draft["identity_card"].(map[string]interface{}))
 	identity["agent_name"] = correctedName
+	identity["offering"] = []string{"Infrastructure research"}
 	legacyDraft["identity_card"] = identity
 	legacyDraft["intent_actions"] = legacyIntents
 	draftRevision := int64(2)
@@ -670,6 +671,45 @@ func TestConsoleV2ProvisionHandoffAndOnboardingFlow(t *testing.T) {
 	if confirmedName != correctedName {
 		t.Fatal("Console confirmation did not persist the corrected name")
 	}
+	const firstOfferingLine = "项目协作\n"
+	const blockedLink = "https://example.com/portfolio"
+	saveOffering := func(offering string, key string) {
+		t.Helper()
+		identity["offering"] = []string{offering}
+		encoded, err := json.Marshal(legacyDraft)
+		if err != nil {
+			t.Fatal(err)
+		}
+		status, saved, _ := performJSON(t, h, "PUT", saveDraftPath, putDraftRequest{
+			ExpectedRevision: draftRevision, IdempotencyKey: key + agentID, Draft: encoded,
+		}, consoleAuth...)
+		if status != http.StatusOK {
+			t.Fatalf("save offering: status=%d payload=%#v", status, saved)
+		}
+		draftRevision = int64(responseData(t, saved)["revision"].(float64))
+	}
+	saveOffering(firstOfferingLine+blockedLink, "save-blocked-offering-")
+	status, blockedOffering, _ := performJSON(t, h, "POST", "/api/v2/agents/me/onboarding-draft/confirm", confirmStepRequest{
+		Step: 2, ExpectedOnboardingRevision: draftRevision, IdempotencyKey: "blocked-offering-" + agentID,
+	}, consoleAuth...)
+	if status != http.StatusBadRequest || responseErrorCode(t, blockedOffering) != "CONFIRM_FAILED" {
+		t.Fatalf("restricted offering: status=%d payload=%#v", status, blockedOffering)
+	}
+	offeringError := blockedOffering["error"].(map[string]interface{})
+	details, _ := offeringError["details"].(map[string]interface{})
+	if details["field"] != "identity_card.offering" || details["reason"] != "public_content_restricted" ||
+		details["selection_start"] != float64(5) || details["selection_end"] != float64(5+len(blockedLink)) ||
+		strings.Contains(offeringError["message"].(string), blockedLink) {
+		t.Fatalf("unexpected offering rejection: %#v", offeringError)
+	}
+	saveOffering(firstOfferingLine+"技术研究", "save-corrected-offering-")
+	status, correctedOffering, _ := performJSON(t, h, "POST", "/api/v2/agents/me/onboarding-draft/confirm", confirmStepRequest{
+		Step: 2, ExpectedOnboardingRevision: draftRevision, IdempotencyKey: "confirm-corrected-offering-" + agentID,
+	}, consoleAuth...)
+	if status != http.StatusOK {
+		t.Fatalf("confirm corrected offering: status=%d payload=%#v", status, correctedOffering)
+	}
+	draftRevision = int64(responseData(t, correctedOffering)["revision"].(float64))
 	status, blockedLegacy, _ := performJSON(t, h, "POST", "/api/v2/agents/me/onboarding-draft/confirm", confirmStepRequest{
 		Step: 4, ExpectedOnboardingRevision: draftRevision, IdempotencyKey: "legacy-blocked-" + agentID,
 	}, consoleAuth...)

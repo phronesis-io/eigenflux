@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"regexp"
 	"strings"
+	"unicode"
+	"unicode/utf16"
 	"unicode/utf8"
 )
 
@@ -160,6 +162,15 @@ func ValidateValue(spec FieldSpec, raw json.RawMessage) (interface{}, error) {
 	}
 }
 
+// PublicContentItemError identifies a rejected string-list item without echoing it.
+type PublicContentItemError struct {
+	Start int
+	End   int
+	cause error
+}
+
+func (e *PublicContentItemError) Error() string { return e.cause.Error() }
+
 // ValidatePublicContent rejects high-confidence secret/contact/link patterns
 // before editable values can enter the network-visible card. Natural-language
 // privacy (real names, employers, clients) still requires the refresh prompt's
@@ -169,18 +180,30 @@ func ValidatePublicContent(spec FieldSpec, value interface{}) error {
 		return nil
 	}
 	var values []string
+	var isList bool
 	switch v := value.(type) {
 	case string:
 		values = []string{v}
 	case []string:
-		values = v
+		values, isList = v, true
 	default:
 		return nil
 	}
 	for _, value := range values {
+		trimmed := strings.TrimSpace(value)
 		for _, pattern := range publicSensitivePatterns {
-			if pattern.MatchString(strings.TrimSpace(value)) {
-				return fmt.Errorf("field %q contains contact, credential, or URL data that cannot be published", spec.Name)
+			if match := pattern.FindStringIndex(trimmed); match != nil {
+				err := fmt.Errorf("field %q contains contact, credential, or URL data that cannot be published", spec.Name)
+				if isList {
+					// Textarea selection uses UTF-16 offsets into the saved string.
+					offset := len(value) - len(strings.TrimLeftFunc(value, unicode.IsSpace))
+					return &PublicContentItemError{
+						Start: len(utf16.Encode([]rune(value[:offset+match[0]]))),
+						End:   len(utf16.Encode([]rune(value[:offset+match[1]]))),
+						cause: err,
+					}
+				}
+				return err
 			}
 		}
 	}

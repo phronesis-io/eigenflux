@@ -590,13 +590,15 @@ func draftSizeRejection(size int) string {
 
 func rejectOnboardingDraft(ctx context.Context, c *app.RequestContext, stage, reason string, err error) {
 	fields := []interface{}{"status", http.StatusBadRequest, "code", "INVALID_DRAFT", "stage", stage}
+	var details interface{}
 	var validation *onboardingDraftWriteError
 	if errors.As(err, &validation) {
 		reason = validation.reason
 		fields = append(fields, "field", validation.field)
+		details = map[string]string{"field": validation.field, "reason": reason}
 	}
 	logger.Ctx(ctx).Warn("onboarding_draft_rejected", append(fields, "reason", reason)...)
-	fail(c, http.StatusBadRequest, "INVALID_DRAFT", err.Error(), nil)
+	fail(c, http.StatusBadRequest, "INVALID_DRAFT", err.Error(), details)
 }
 
 func sameOnboardingDraftIntents(previous, incoming map[string]interface{}) bool {
@@ -932,6 +934,7 @@ func (s *Service) confirmOnboardingStep(ctx context.Context, c *app.RequestConte
 	var req confirmStepRequest
 	stage := "request"
 	var currentRevision int64
+	var rejectionDetails interface{}
 	reject := func(status int, code, message string, diagnostics ...interface{}) {
 		fields := []interface{}{"status", status, "code", code, "stage", stage,
 			"step", req.Step, "expected_revision", req.ExpectedOnboardingRevision}
@@ -939,7 +942,7 @@ func (s *Service) confirmOnboardingStep(ctx context.Context, c *app.RequestConte
 			fields = append(fields, "current_revision", currentRevision)
 		}
 		logger.Ctx(ctx).Warn("onboarding_confirm_failed", append(fields, diagnostics...)...)
-		fail(c, status, code, message, nil)
+		fail(c, status, code, message, rejectionDetails)
 	}
 	if err := decodeBody(c, &req); err != nil || req.Step < 2 || req.Step > 5 || req.ExpectedOnboardingRevision <= 0 || req.IdempotencyKey == "" {
 		reject(http.StatusBadRequest, "INVALID_REQUEST", "step, expected_onboarding_revision, and idempotency_key are required")
@@ -1150,6 +1153,14 @@ func (s *Service) confirmOnboardingStep(ctx context.Context, c *app.RequestConte
 			diagnostics = onboardingDraftDecodeLogFields(err)
 		} else if stage == "validate_draft" {
 			diagnostics = onboardingDraftValidationLogFields(err)
+			var fieldError *identityCardValidationError
+			var itemError *agentcard.PublicContentItemError
+			if errors.As(err, &fieldError) && fieldError.field == "offering" && errors.As(err, &itemError) {
+				rejectionDetails = map[string]interface{}{
+					"field": "identity_card.offering", "reason": fieldError.reason,
+					"selection_start": itemError.Start, "selection_end": itemError.End,
+				}
+			}
 		}
 		reject(http.StatusBadRequest, "CONFIRM_FAILED", err.Error(), diagnostics...)
 		return

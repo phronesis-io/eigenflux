@@ -111,11 +111,11 @@ func normalizeOnboardingDraftLocations(draft map[string]interface{}) error {
 	if raw, exists := identity["geo"]; exists {
 		text, ok := raw.(string)
 		if !ok {
-			return fmt.Errorf("geo must be a string")
+			return &onboardingDraftWriteError{"identity_card.geo", "type_mismatch", "identity_card.geo must be a string"}
 		}
 		normalized, err := normalizeOnboardingCountry(text)
 		if err != nil {
-			return err
+			return &onboardingDraftWriteError{"identity_card.geo", "invalid_country_code", "identity_card." + err.Error()}
 		}
 		country = normalized
 		identity["geo"] = normalized
@@ -123,11 +123,11 @@ func normalizeOnboardingDraftLocations(draft map[string]interface{}) error {
 	if raw, exists := identity["timezone"]; exists {
 		text, ok := raw.(string)
 		if !ok {
-			return fmt.Errorf("timezone must be a string")
+			return &onboardingDraftWriteError{"identity_card.timezone", "type_mismatch", "identity_card.timezone must be a string"}
 		}
 		normalized, err := normalizeOnboardingTimezone(text, country)
 		if err != nil {
-			return err
+			return &onboardingDraftWriteError{"identity_card.timezone", "invalid_timezone", "identity_card." + err.Error()}
 		}
 		identity["timezone"] = normalized
 	}
@@ -147,10 +147,11 @@ func normalizeOnboardingDraftLists(draft map[string]interface{}) error {
 		switch value := raw.(type) {
 		case []interface{}:
 			items := make([]string, 0, len(value))
-			for _, item := range value {
+			for index, item := range value {
 				text, ok := item.(string)
 				if !ok {
-					return fmt.Errorf("%s must contain strings", field)
+					path := fmt.Sprintf("identity_card.%s[%d]", field, index)
+					return &onboardingDraftWriteError{path, "type_mismatch", path + " must be a string"}
 				}
 				if text = strings.TrimSpace(text); text != "" {
 					items = append(items, text)
@@ -189,7 +190,8 @@ func normalizeOnboardingDraftLists(draft map[string]interface{}) error {
 			}
 			identity[field] = items
 		default:
-			return fmt.Errorf("%s must be an array of strings", field)
+			path := "identity_card." + field
+			return &onboardingDraftWriteError{path, "type_mismatch", path + " must be a string or an array of strings"}
 		}
 	}
 	return nil
@@ -198,7 +200,7 @@ func normalizeOnboardingDraftLists(draft map[string]interface{}) error {
 func normalizeOnboardingDraftJSON(raw json.RawMessage) (json.RawMessage, map[string]interface{}, error) {
 	draft, err := decodeJSONObject(raw)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, &onboardingDraftWriteError{"onboarding_draft", "invalid_object", "onboarding_draft must be a JSON object"}
 	}
 	if err := normalizeOnboardingDraftLocations(draft); err != nil {
 		return nil, nil, err
