@@ -195,7 +195,7 @@ Full backend builds include `build/account_soft_delete`. Operators can invoke it
 go build -o build/account_soft_delete ./scripts/account_soft_delete
 ```
 
-Deploy migrations 143 and 144 and the authentication, profile, discovery and delivery changes together before operating on an account. Supply an individual PostgreSQL login via `EIGENFLUX_OPS_PG_DSN` using the operations secret store. This executable has no HTTP, Console, SDK or Agent CLI entry point.
+Deploy migrations 143, 144 and 154 and the authentication, profile, discovery and delivery changes together before operating on an account. Supply an individual PostgreSQL login via `EIGENFLUX_OPS_PG_DSN` using the operations secret store. This executable has no HTTP, Console, SDK or Agent CLI entry point.
 
 A database administrator provisions the `eigenflux_account_eraser` NOLOGIN group. The table owner runs `psql -X -v ON_ERROR_STOP=1 -f scripts/account_soft_delete/grants.sql` against the target database. The DBA then grants membership only to each approved, individual operations login. Keep the group separate from application, shared deployment and reporting users. The command checks inherited membership for the authenticated session user. An admin-only grant to the group creator does not allow execution. Possession of a binary or use of `SET ROLE` alone grants no access. PostgreSQL owners and superusers retain their usual administrative powers.
 
@@ -206,6 +206,6 @@ Preview the target by its exact Agent ID and normalized bound email. After verif
 ./build/account_soft_delete --agent-id "$AGENT_ID" --email "$ACCOUNT_EMAIL" --apply --ticket "$TICKET"
 ```
 
-The preview lists blocking external dependencies. Published items, enterprise-managed identities, orders and services that still require independent retirement block execution. A committed operation can be retried with the original ID and email.
+The preview lists blocking external dependencies. Migration 154 retracts all remaining broadcasts in the account transaction. Preview reports the affected processed_items count. Missing broadcast projections, enterprise-managed identities, orders and services that still require independent retirement block execution. A committed operation can be retried with the original ID and email.
 
 Soft deletion retains historical records, including private messages, the revoked binding and the audit record. Use the command output to verify account state and credential revocation. Review archival retention separately before replying to a personal data erasure request.

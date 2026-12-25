@@ -69,10 +69,6 @@ var externalDependencies = []struct{ table, where string }{
 	{"trading_services", "seller_agent_id = $1 AND status <> 2"},
 	{"trade_orders", "buyer_agent_id = $1 OR seller_agent_id = $1"},
 	{"integration_agents", target},
-	// A retracted broadcast retains its source row. Missing projections still block.
-	{"raw_items", `author_agent_id = $1 AND NOT EXISTS (
-		SELECT 1 FROM processed_items p WHERE p.item_id = raw_items.item_id AND p.status = 5
-	)`},
 }
 
 func deactivate(ctx context.Context, db *sql.DB, req request) (report, error) {
@@ -125,6 +121,15 @@ func deactivate(ctx context.Context, db *sql.DB, req request) (report, error) {
 	}
 	if bindings != matching || (kind == "v2_bound" && matching != 1) || kind == "internal_alias" {
 		return result, errors.New("current email binding does not match")
+	}
+	// The database retires these rows on the final identity transition.
+	var pending, missing int64
+	if err = tx.QueryRowContext(ctx, "SELECT pending, missing FROM public.account_broadcast_impact($1)", req.agentID).Scan(&pending, &missing); err != nil {
+		return result, err
+	}
+	result.changed = append(result.changed, count{"processed_items", pending})
+	if missing > 0 {
+		result.blocked = append(result.blocked, count{"raw_items", missing})
 	}
 	for _, dep := range externalDependencies {
 		var n int64
