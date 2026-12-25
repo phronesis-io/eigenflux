@@ -51,15 +51,16 @@ type hqProof struct {
 }
 type hqRequest struct {
 	hqProof
-	Action     string `json:"action"`
-	Email      string `json:"email"`
-	Agent      string `json:"agent_id"`
-	PublicKey  string `json:"public_key"`
-	RequestID  string `json:"request_id"`
-	TicketHash string `json:"ticket_hash"`
-	Create     bool   `json:"create"`
-	Challenge  string `json:"challenge_id"`
-	OTP        string `json:"otp"`
+	Action     string   `json:"action"`
+	AgentIDs   []string `json:"agent_ids,omitempty"`
+	Email      string   `json:"email"`
+	Agent      string   `json:"agent_id"`
+	PublicKey  string   `json:"public_key"`
+	RequestID  string   `json:"request_id"`
+	TicketHash string   `json:"ticket_hash"`
+	Create     bool     `json:"create"`
+	Challenge  string   `json:"challenge_id"`
+	OTP        string   `json:"otp"`
 }
 
 func hqUUID(s string) bool {
@@ -107,6 +108,16 @@ func (s *Service) hqNetwork(ctx context.Context, c *app.RequestContext) {
 	}
 	var r hqRequest
 	if decodeBody(c, &r) != nil || r.Issuer != s.hq.issuer || !hqUUID(r.User) || !hqUUID(r.Session) {
+		c.JSON(400, map[string]string{"error": "HQ_INVALID_REQUEST"})
+		return
+	}
+	// This read only needs the authenticated HQ service and session subject.
+	// Do not acquire the enrollment lock or require a Google ownership proof.
+	if r.Action == "harnesses" {
+		s.hqHarnesses(ctx, c, r.AgentIDs)
+		return
+	}
+	if r.AgentIDs != nil {
 		c.JSON(400, map[string]string{"error": "HQ_INVALID_REQUEST"})
 		return
 	}
