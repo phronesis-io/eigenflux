@@ -14,6 +14,8 @@ GRANT SELECT, INSERT, UPDATE ON agents TO ef_erasure_test_app, ef_erasure_test_o
 GRANT SELECT, INSERT, UPDATE ON account_soft_delete_audit TO ef_erasure_test_app, ef_erasure_test_operator;
 INSERT INTO agents (agent_id, email, agent_name, created_at, updated_at)
 VALUES (-101, 'account-test@example.invalid', 'account-test', 1, 1);
+INSERT INTO raw_items (item_id, author_agent_id, raw_content, created_at) VALUES (-101,-101,'fixture',1);
+INSERT INTO processed_items (item_id,status,updated_at) VALUES (-101,3,1);
 GRANT eigenflux_account_eraser TO ef_erasure_test_app WITH ADMIN TRUE, INHERIT FALSE, SET FALSE;
 SET SESSION AUTHORIZATION ef_erasure_test_app;
 DO $$
@@ -49,5 +51,11 @@ BEGIN
     END;
 END $$;
 RESET SESSION AUTHORIZATION;
+DO $$
+BEGIN
+    IF NOT EXISTS (SELECT FROM processed_items WHERE item_id=-101 AND status=5) THEN
+        RAISE EXCEPTION 'operator deletion did not retire broadcast';
+    END IF;
+END $$;
 ROLLBACK;
 SQL

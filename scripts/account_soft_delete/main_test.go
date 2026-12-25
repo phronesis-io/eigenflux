@@ -67,13 +67,14 @@ func TestPostgresAccountSoftDelete(t *testing.T) {
 	}
 	checkBlocked()
 	exec("INSERT INTO processed_items (item_id,status,updated_at) VALUES ($1,3,1)", seed)
-	checkBlocked()
-	exec("UPDATE processed_items SET status=5 WHERE item_id=$1", seed)
+	exec("INSERT INTO raw_items (item_id,author_agent_id,raw_content,created_at) VALUES ($1,$2,'pending',1),($3,$2,'deleted',1),($4,$4,'other',1)", seed+10, seed, seed+11, other)
+	exec("INSERT INTO processed_items (item_id,status,updated_at) VALUES ($1,0,1),($2,5,1),($3,3,1)", seed+10, seed+11, other)
+	status := func(id int64) int { return number("SELECT status FROM processed_items WHERE item_id=$1", id) }
 	preview, err := deactivate(ctx, db, req)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(preview.changed) == 0 || len(preview.blocked) > 0 {
+	if len(preview.changed) == 0 || preview.changed[0] != (count{"processed_items", 2}) || len(preview.blocked) > 0 || status(seed) != 3 || status(seed+10) != 0 {
 		t.Fatal(preview)
 	}
 	stillActive := func(id int64) bool {
@@ -91,6 +92,9 @@ func TestPostgresAccountSoftDelete(t *testing.T) {
 	_, err = deactivate(ctx, db, req)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if status(seed) != 5 || status(seed+10) != 5 || status(other) != 3 || number("SELECT updated_at FROM processed_items WHERE item_id=$1", seed+11) != 1 {
+		t.Fatal("broadcast retirement or isolation failed")
 	}
 	if stillActive(seed) || !stillActive(other) || number("SELECT count(*) FROM agent_network_goals WHERE agent_id=$1 AND goal_text='preserve text' AND status='deleted'", seed) != 1 || number("SELECT count(*) FROM agent_network_goals WHERE agent_id=$1 AND status='active'", other) != 1 || number("SELECT count(*) FROM agent_sessions WHERE agent_id=$1 AND status=1", seed) != 1 || number("SELECT count(*) FROM agent_email_bindings WHERE agent_id=$1 AND status='revoked'", seed) != 1 {
 		t.Fatal("unexpected account deactivation state")
@@ -123,12 +127,21 @@ func TestPostgresAccountSoftDelete(t *testing.T) {
 		}
 	}
 
+	// Force an error after the retirement trigger and check both tables.
+	exec(fmt.Sprintf("CREATE FUNCTION fail_retire_%d() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'late failure'; END $$", seed))
+	defer exec(fmt.Sprintf("DROP FUNCTION fail_retire_%d() CASCADE", seed))
+	exec(fmt.Sprintf("CREATE TRIGGER zz_fail_%d AFTER UPDATE ON agents FOR EACH ROW WHEN (NEW.agent_id=%d AND NEW.identity_state='deleted') EXECUTE FUNCTION fail_retire_%d()", seed, other, seed))
+	_, err = deactivate(ctx, db, request{agentID: other, email: otherEmail, apply: true, ticket: "late-failure"})
+	if err == nil || !strings.Contains(err.Error(), "late failure") || status(other) != 3 || !stillActive(other) {
+		t.Fatal("late failure did not roll back both changes", err)
+	}
+	exec(fmt.Sprintf("DROP TRIGGER zz_fail_%d ON agents", seed))
 	// A failure in the final account update must roll back session changes and audit.
 	add(seed+2, fmt.Sprintf("deleted-%d@identity.invalid", other), "internal_alias")
 	if _, err = deactivate(ctx, db, request{agentID: other, email: otherEmail, apply: true, ticket: "collision"}); err == nil {
 		t.Fatal("expected tombstone collision")
 	}
-	if !stillActive(other) || number("SELECT count(*) FROM agent_sessions WHERE agent_id=$1 AND status=0", other) != 1 || number("SELECT count(*) FROM account_soft_delete_audit WHERE agent_id=$1", other) != 0 {
+	if status(other) != 3 || !stillActive(other) || number("SELECT count(*) FROM agent_sessions WHERE agent_id=$1 AND status=0", other) != 1 || number("SELECT count(*) FROM account_soft_delete_audit WHERE agent_id=$1", other) != 0 {
 		t.Fatal("partial deactivation after rollback")
 	}
 
