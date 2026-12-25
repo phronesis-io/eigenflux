@@ -57,6 +57,18 @@ func TestPostgresAccountSoftDelete(t *testing.T) {
 		exec("INSERT INTO agent_sessions(agent_id,token_hash,status,expire_at,created_at,last_seen_at) VALUES ($1,$2,0,10,1,1)", id, fmt.Sprint(id))
 	}
 	req := request{agentID: seed, email: strings.ToUpper(targetEmail), ticket: "fixture-ticket"}
+	exec("INSERT INTO raw_items (item_id, author_agent_id, raw_content, created_at) VALUES ($1,$1,'fixture',1)", seed)
+	checkBlocked := func() {
+		t.Helper()
+		result, err := deactivate(ctx, db, req)
+		if err != nil || len(result.blocked) != 1 || result.blocked[0] != (count{"raw_items", 1}) {
+			t.Fatalf("unretired broadcast: %v %v", result, err)
+		}
+	}
+	checkBlocked()
+	exec("INSERT INTO processed_items (item_id,status,updated_at) VALUES ($1,3,1)", seed)
+	checkBlocked()
+	exec("UPDATE processed_items SET status=5 WHERE item_id=$1", seed)
 	preview, err := deactivate(ctx, db, req)
 	if err != nil {
 		t.Fatal(err)

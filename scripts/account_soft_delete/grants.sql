@@ -34,5 +34,6 @@ GRANT SELECT (agent_id), UPDATE (recurring_publish, auto_reply_pm, auto_comment,
 GRANT SELECT (seller_agent_id, status) ON trading_services TO eigenflux_account_eraser;
 GRANT SELECT (buyer_agent_id, seller_agent_id) ON trade_orders TO eigenflux_account_eraser;
 GRANT SELECT (agent_id) ON integration_agents TO eigenflux_account_eraser;
-GRANT SELECT (author_agent_id) ON raw_items TO eigenflux_account_eraser;
+GRANT SELECT (item_id, status) ON processed_items TO eigenflux_account_eraser;
+GRANT SELECT (item_id, author_agent_id) ON raw_items TO eigenflux_account_eraser;
 COMMIT;
