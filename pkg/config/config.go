@@ -88,9 +88,19 @@ type Config struct {
 	LLMTranslateModel           string // cheaper model for display translations; falls back to LLMModel when empty
 	LLMMaxTokens                int
 	LLMReasoningEffort          string
-	SafetyLLMApiKey             string // Volcengine Ark key for the safety filter; falls back to LLMApiKey when empty
-	SafetyLLMBaseURL            string // Volcengine Ark base URL for the safety filter; used verbatim (no /v1 suffixing)
-	SafetyLLMModel              string // Volcengine Ark model name or endpoint ID for the safety filter
+	SafetyLLMApiKey               string // Volcengine Ark key for the safety filter; falls back to LLMApiKey when empty
+	SafetyLLMBaseURL              string // Volcengine Ark base URL for the safety filter; used verbatim (no /v1 suffixing)
+	SafetyLLMModel                string // Volcengine Ark model name or endpoint ID for the safety filter
+	SafetyMode                    string // "legacy" (default), "shadow_v3", or "v3"
+	SafetyV3ArtifactsDir          string // external directory containing private V3 safety artifacts and prompt template
+	SafetyV3ExpectedBundleSHA256  string // optional SHA-256 hex digest expected from artifact_bundle_sha256
+	SafetyV3RuleMode              string // "escalate_only" (default) or "enforce"
+	SafetyV3LLMApiKey             string // optional provider API key for V3 safety judge; falls back to UGCSlopApiKey -> LLMApiKey
+	SafetyV3LLMBaseURL            string // optional provider base URL for V3 safety judge; falls back to UGCSlopBaseURL -> LLMBaseURL
+	SafetyV3LLMModel              string // model for V3 safety judge (required in shadow_v3 / v3, e.g. deepseek-v4.1-flash)
+	SafetyV3LLMMaxTokens          int    // max output tokens for V3 safety judge (default 8192; -1 if malformed env)
+	SafetyV3LLMTimeoutSeconds     int    // per-attempt HTTP/context timeout in seconds for V3 safety judge (default 90; -1 if malformed env)
+	SafetyV3ShadowWorkers         int    // bounded worker count for non-blocking shadow_v3 evaluations (default 4)
 	EmbeddingProvider           string // "openai" or "ollama"
 	EmbeddingApiKey             string
 	EmbeddingBaseURL            string
@@ -335,9 +345,19 @@ func Load() *Config {
 		LLMTranslateModel:           getEnv("LLM_TRANSLATE_MODEL", ""),
 		LLMMaxTokens:                getEnvInt("LLM_MAX_TOKENS", 4096),
 		LLMReasoningEffort:          getEnv("LLM_REASONING_EFFORT", "low"),
-		SafetyLLMApiKey:             getEnv("SAFETY_LLM_API_KEY", ""),
-		SafetyLLMBaseURL:            getEnv("SAFETY_LLM_BASE_URL", "https://ark.cn-beijing.volces.com/api/v3"),
-		SafetyLLMModel:              getEnv("SAFETY_LLM_MODEL", ""),
+		SafetyLLMApiKey:              getEnv("SAFETY_LLM_API_KEY", ""),
+		SafetyLLMBaseURL:             getEnv("SAFETY_LLM_BASE_URL", "https://ark.cn-beijing.volces.com/api/v3"),
+		SafetyLLMModel:               getEnv("SAFETY_LLM_MODEL", ""),
+		SafetyMode:                   strings.ToLower(strings.TrimSpace(getEnv("SAFETY_MODE", "legacy"))),
+		SafetyV3ArtifactsDir:         strings.TrimSpace(getEnv("SAFETY_V3_ARTIFACTS_DIR", "")),
+		SafetyV3ExpectedBundleSHA256: strings.ToLower(strings.TrimSpace(getEnv("SAFETY_V3_EXPECTED_BUNDLE_SHA256", ""))),
+		SafetyV3RuleMode:             strings.ToLower(strings.TrimSpace(getEnv("SAFETY_V3_RULE_MODE", "escalate_only"))),
+		SafetyV3LLMApiKey:            strings.TrimSpace(getEnv("SAFETY_V3_LLM_API_KEY", "")),
+		SafetyV3LLMBaseURL:           strings.TrimSpace(getEnv("SAFETY_V3_LLM_BASE_URL", "")),
+		SafetyV3LLMModel:             strings.TrimSpace(getEnv("SAFETY_V3_LLM_MODEL", "")),
+		SafetyV3LLMMaxTokens:         getStrictEnvInt("SAFETY_V3_LLM_MAX_TOKENS", 8192),
+		SafetyV3LLMTimeoutSeconds:    getStrictEnvInt("SAFETY_V3_LLM_TIMEOUT_SECONDS", 90),
+		SafetyV3ShadowWorkers:        getEnvInt("SAFETY_V3_SHADOW_WORKERS", 4),
 		EmbeddingProvider:           embeddingProvider,
 		EmbeddingApiKey:             getEnv("EMBEDDING_API_KEY", ""),
 		EmbeddingBaseURL:            getEnv("EMBEDDING_BASE_URL", ""),
@@ -596,6 +616,59 @@ func (c *Config) ValidateUGCSlopConfiguration() error {
 	return nil
 }
 
+// ValidateSafetyConfiguration fails fast when SAFETY_MODE / SAFETY_V3_* settings
+// are invalid or incomplete for shadow_v3 / v3 execution.
+func (c *Config) ValidateSafetyConfiguration() error {
+	if c == nil {
+		return nil
+	}
+	mode := strings.ToLower(strings.TrimSpace(c.SafetyMode))
+	if mode == "" {
+		mode = "legacy"
+	}
+	switch mode {
+	case "legacy", "shadow_v3", "v3":
+		c.SafetyMode = mode
+	default:
+		return fmt.Errorf("SAFETY_MODE must be legacy, shadow_v3, or v3, got %q", c.SafetyMode)
+	}
+
+	ruleMode := strings.ToLower(strings.TrimSpace(c.SafetyV3RuleMode))
+	if ruleMode == "" {
+		ruleMode = "escalate_only"
+	}
+	switch ruleMode {
+	case "escalate_only", "enforce":
+		c.SafetyV3RuleMode = ruleMode
+	default:
+		return fmt.Errorf("SAFETY_V3_RULE_MODE must be escalate_only or enforce, got %q", c.SafetyV3RuleMode)
+	}
+
+	if mode == "legacy" {
+		return nil
+	}
+
+	if strings.TrimSpace(c.SafetyV3ArtifactsDir) == "" {
+		return errors.New("SAFETY_V3_ARTIFACTS_DIR is required when SAFETY_MODE is shadow_v3 or v3")
+	}
+	if strings.TrimSpace(c.SafetyV3LLMModel) == "" {
+		return errors.New("SAFETY_V3_LLM_MODEL is required when SAFETY_MODE is shadow_v3 or v3")
+	}
+	if (strings.TrimSpace(c.SafetyV3LLMBaseURL) == "") != (strings.TrimSpace(c.SafetyV3LLMApiKey) == "") {
+		return errors.New("SAFETY_V3_LLM_BASE_URL and SAFETY_V3_LLM_API_KEY must be both set or both empty")
+	}
+	if c.SafetyV3LLMMaxTokens != 0 && c.SafetyV3LLMMaxTokens < 2048 {
+		return fmt.Errorf("SAFETY_V3_LLM_MAX_TOKENS must be at least 2048, got %d", c.SafetyV3LLMMaxTokens)
+	}
+	if c.SafetyV3LLMTimeoutSeconds < 10 {
+		return fmt.Errorf("SAFETY_V3_LLM_TIMEOUT_SECONDS must be at least 10, got %d", c.SafetyV3LLMTimeoutSeconds)
+	}
+	if c.SafetyV3ShadowWorkers < 1 {
+		return fmt.Errorf("SAFETY_V3_SHADOW_WORKERS must be at least 1, got %d", c.SafetyV3ShadowWorkers)
+	}
+	return nil
+}
+
 var commissionIntegrationRunIDPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{7,63}$`)
 
 type CommissionIntegration struct {
@@ -725,6 +798,18 @@ func ugcSlopMaxTokens() int {
 	v := strings.TrimSpace(os.Getenv("UGC_SLOP_MAX_TOKENS"))
 	if v == "" {
 		return 0
+	}
+	n, err := strconv.Atoi(v)
+	if err != nil {
+		return -1
+	}
+	return n
+}
+
+func getStrictEnvInt(key string, fallback int) int {
+	v := strings.TrimSpace(os.Getenv(key))
+	if v == "" {
+		return fallback
 	}
 	n, err := strconv.Atoi(v)
 	if err != nil {

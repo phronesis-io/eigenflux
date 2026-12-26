@@ -114,6 +114,41 @@ func NewUGCSlopClient(cfg *config.Config, prompts *PromptRegistry) *Client {
 	}
 }
 
+// NewSafetyV3Client builds a Chat Completions client dedicated to the V3 static
+// safety monitor. Credentials fall back from SAFETY_V3_LLM_* -> UGC_SLOP_* -> LLM_*.
+func NewSafetyV3Client(cfg *config.Config) *Client {
+	apiKey := strings.TrimSpace(cfg.SafetyV3LLMApiKey)
+	baseURL := strings.TrimSpace(cfg.SafetyV3LLMBaseURL)
+	if apiKey == "" && baseURL == "" {
+		apiKey = strings.TrimSpace(cfg.UGCSlopApiKey)
+		baseURL = strings.TrimSpace(cfg.UGCSlopBaseURL)
+	}
+	if apiKey == "" {
+		apiKey = strings.TrimSpace(cfg.LLMApiKey)
+	}
+	if baseURL == "" {
+		baseURL = strings.TrimSpace(cfg.LLMBaseURL)
+	}
+	model := strings.TrimSpace(cfg.SafetyV3LLMModel)
+	if model == "" {
+		model = strings.TrimSpace(cfg.LLMModel)
+	}
+	maxTokens := cfg.SafetyV3LLMMaxTokens
+	if maxTokens <= 0 {
+		maxTokens = 8192
+	}
+	opts := []option.RequestOption{
+		option.WithAPIKey(apiKey),
+		option.WithBaseURL(normalizeBaseURL(baseURL)),
+	}
+	return &Client{
+		client:    openai.NewClient(opts...),
+		model:     model,
+		maxTokens: maxTokens,
+		apiMode:   "chat_completions",
+	}
+}
+
 type ExtractResult struct {
 	SummaryOrigin    string   `json:"-"`
 	Summary          string   `json:"summary"`
@@ -430,11 +465,18 @@ func (c *Client) callRaw(ctx context.Context, prompt string, promptName string, 
 // (/v1/chat/completions) for providers such as DeepSeek that expose thinking
 // models over chat completions rather than the Responses API.
 func (c *Client) callChatRaw(ctx context.Context, prompt string, promptName string, requestOptions ...option.RequestOption) (string, error) {
+	return c.callChatMessagesRaw(ctx, "", prompt, promptName, requestOptions...)
+}
+
+func (c *Client) callChatMessagesRaw(ctx context.Context, systemPrompt, userPrompt, promptName string, requestOptions ...option.RequestOption) (string, error) {
+	messages := make([]openai.ChatCompletionMessageParamUnion, 0, 2)
+	if systemPrompt != "" {
+		messages = append(messages, openai.SystemMessage(systemPrompt))
+	}
+	messages = append(messages, openai.UserMessage(userPrompt))
 	params := openai.ChatCompletionNewParams{
-		Model: shared.ChatModel(c.model),
-		Messages: []openai.ChatCompletionMessageParamUnion{
-			openai.UserMessage(prompt),
-		},
+		Model:    shared.ChatModel(c.model),
+		Messages: messages,
 	}
 	opts := append([]option.RequestOption{option.WithJSONSet("max_tokens", c.maxTokens)}, requestOptions...)
 	start := time.Now()
