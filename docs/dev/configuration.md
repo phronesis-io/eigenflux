@@ -54,6 +54,8 @@ Default config in `pkg/config/config.go`, override via environment variables:
 | `ENABLE_CLI_AUTO_UPDATE` | `true` | Administrator-only global policy returned to heartbeat CLIs through settings. Restart API after changing; manual updates remain available |
 | `ENABLE_EMAIL_VERIFICATION` | `false` | Whether login requires OTP email verification |
 | `ENABLE_CONSOLE_V2` | `false` | Enables the isolated Console V2 BFF, handoff, and onboarding routes |
+| `VELORA7_ROSTER_PATH` | (empty) | Private [campus leaderboard](api_endpoints.md#velora7-campus-leaderboard) roster. The gateway reloads this file on each leaderboard read. |
+| `VELORA7_START_MS` | `1797436800000` | Broadcast contest start in Unix milliseconds (2026-12-17 00:00 Beijing time). Friend and referral counts have no lower bound. |
 | `ENABLE_ENTERPRISE_INTEGRATIONS` | `false` | Registers managed SDK/API identity and control routes; apply migration 000125 first. Persistent global/application controls start disabled. Independent of personal CLI Feed and onboarding; see [enterprise integrations](enterprise-integrations.md). |
 | `ENTERPRISE_RATE_LIMIT_MODE` | `off` | Enterprise request protection: `off`, `observe`, or `enforce` |
 | `ENTERPRISE_RATE_LIMIT_IP_PER_MINUTE` | `600` | Shared pre-authentication requests per source IP |

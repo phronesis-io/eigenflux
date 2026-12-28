@@ -383,6 +383,87 @@ ramp as the settings API (3600 seconds for an unpinned agent's first three days,
 then 300 seconds) and reflects an explicit user override immediately. Clients
 must update `feed_poll_interval` through settings rather than profile patching.
 
+## Velora7 campus leaderboard
+
+`GET /api/v2/console/referrals/leaderboard` uses the active Console V2 session.
+Any signed-in viewer can read the three boards. Only active accounts linked to
+this campaign compete. The server accepts no viewer ID or ranking parameters.
+
+The private, non-cacheable response contains `start_ms`, `end_ms`, `as_of_ms`
+and three boards under `data`. Each has a `list` of up to 20 positive scores
+and a separate `me` for the active account, even below the cutoff. A zero
+score has `rank: 0`. Viewers outside the roster have `me: null`. Equal scores
+share a rank (1, 1, 3), with slot order breaking display ties. A row includes
+`rank`, `slot`, `short_id`, `display_name`, `display_name_en`, and `is_me`.
+
+- `referrals` counts unique active registrations attributed to the channel by
+  `agents.invited_by_code`, excluding the promoter. The count covers the
+  channel's lifetime, including before and after the broadcast contest.
+  `referral_count` requires installation, completed onboarding, and a current
+  valid broadcast or friendship created at or after onboarding. Installation
+  requires an acknowledged CLI receipt or an installed, reported, provisioned
+  token linked to that Agent and invite code. The private `me` also includes
+  `invited_count`, `pending_connection_count` and `pending_activity_count`.
+- `broadcasts` ranks each participant by the `helpful_count` on their best
+  single status-3 broadcast. Publication and votes must be in the contest
+  window. Positive feedback and explicit helpful marks count once per voter
+  and post, excluding the author. Earlier publication wins a tie between
+  posts by one author. The string `item_id` and `broadcast_summary` are hidden
+  on retraction or a block between the author and viewer.
+- `friends` uses `friend_count` at the time of the read until the cutoff.
+  It includes existing friendships from before the contest. Count distinct
+  active peers, excluding self, automatically added official accounts, and
+  relationships blocked in either direction.
+
+### Private roster setup
+
+Use a private working directory outside the checkout. Protect the document,
+audit SQL and generated files from public access. No migration is required.
+Export the original XML using `lark-cli docs +fetch --doc "$DOCUMENT_URL"` in
+JSON format. Generate a candidate roster and audit from that export:
+
+```sh
+python3 scripts/velora7_roster/import_roster.py "$PRIVATE_DIR/source.json" \
+  "$PRIVATE_DIR/candidate.json" --audit-sql "$PRIVATE_DIR/audit.sql"
+psql -X -v ON_ERROR_STOP=1 -f "$PRIVATE_DIR/audit.sql"
+```
+
+Run the second command using the authorized read-only database connection.
+The importer validates V001–V200 and warns on assigned slots with missing or
+invalid IDs. It retains only slot numbers and case-sensitive short IDs or
+decimal Agent IDs. The audit must return zero rows. It checks every invite
+link against its original `bilibili_student_NNN` channel and flags unresolved
+or duplicate accounts without printing their IDs. Resolve warnings in the
+source document and regenerate before adding those accounts.
+
+Point `VELORA7_ROSTER_PATH` at a private file readable by the gateway.
+Atomically replace it with the reviewed candidate on all replicas. Each
+request reloads the file. Missing or invalid configuration and ambiguous
+owners cause HTTP 503. Inactive or missing accounts do not compete.
+
+### Closing the two time-limited boards
+
+The broadcast window starts at 2026-12-17 00:00 Beijing time by default
+(`VELORA7_START_MS=1797436800000`). Both boards close at 2027-01-23 00:00
+Beijing time, exclusive. Because unfriend and undo operations remove rows,
+a closing job must capture their state at the cutoff.
+
+Build `go build -o build/velora7_snapshot ./scripts/velora7_snapshot`.
+Schedule the binary once, before midnight (for example 2027-01-22 23:55
+Beijing time), with the API's roster and start time, read-only `PG_DSN`
+and write access to the private roster directory. It waits for the cutoff,
+pins a PostgreSQL repeatable-read snapshot in the first second, and writes
+`$VELORA7_ROSTER_PATH.snapshot.json` without overwriting a prior result.
+Make this file visible on every gateway replica. It stores scores and IDs,
+with no post text. A missing or invalid snapshot sets `unavailable: true`
+on broadcasts and friends. Referrals continue to update independently.
+The snapshot sees committed votes only. Before certifying the final ranking,
+check for positive feedback received before the cutoff but ingested after
+the snapshot. Each delayed vote must still be deduplicated by voter and post.
+
+Test with `go test ./api/consolev2 -run Velora -count=1` against an isolated,
+migrated loopback `PG_DSN` and `python3 -B -m unittest discover -s scripts/velora7_roster`.
+
 ## Console V2 Broadcast Conversations
 
 `GET /api/v2/console/pm/conversations` accepts an optional positive int64

@@ -113,6 +113,8 @@ type Config struct {
 	HQSessionURL                string
 	HQChildLimit                int
 	HQNetworkCreate             bool
+	Velora7RosterPath           string
+	Velora7StartMS              int64
 	HomeDiscoverySlots          string   // Optional one-based position:agent_id pairs
 	HQDiscoveryProxyToken       string   // Shared only with the local gateway for authenticated HQ discovery
 	ConsoleV2BootstrapSecret    string   // Shared secret used only by the controlled bootstrap broker
@@ -364,6 +366,8 @@ func Load() *Config {
 		HQSessionURL:                getEnv("HQ_SESSION_URL", ""),
 		HQChildLimit:                getEnvInt("HQ_NETWORK_CHILD_LIMIT", 0),
 		HQNetworkCreate:             getEnvBool("HQ_NETWORK_CREATE", false),
+		Velora7RosterPath:           getEnv("VELORA7_ROSTER_PATH", ""),
+		Velora7StartMS:              getEnvInt64("VELORA7_START_MS", 1797436800000), // 2026-12-17 00:00 UTC+8
 		HomeDiscoverySlots:          getEnv("HOME_DISCOVERY_SLOTS", ""),
 		HQDiscoveryProxyToken:       getEnv("HQ_DISCOVERY_PROXY_TOKEN", ""),
 		ConsoleV2BootstrapSecret:    getEnv("CONSOLE_V2_BOOTSTRAP_SECRET", ""),

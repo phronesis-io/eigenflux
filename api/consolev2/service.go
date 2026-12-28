@@ -81,6 +81,8 @@ type Service struct {
 	dashboardProfile         dashboardProfileClient
 	db                       *gorm.DB
 	idgen                    IDGenerator
+	veloraRosterPath         string
+	veloraStartMS            int64
 	homeDiscoverySlots       []homeDiscoverySlot
 	hqDiscoveryProxyToken    string
 	hq                       hqNetwork
@@ -206,6 +208,8 @@ func NewService(gdb *gorm.DB, idgen IDGenerator, cfg *config.Config) (*Service, 
 		return nil, err
 	}
 	service := &Service{
+		veloraRosterPath:         cfg.Velora7RosterPath,
+		veloraStartMS:            cfg.Velora7StartMS,
 		homeDiscoverySlots:       slots,
 		hq:                       hq,
 		db:                       gdb,
@@ -410,6 +414,7 @@ func (s *Service) Register(h *server.Hertz) {
 	h.POST("/api/v2/console/handoffs/status", s.requireSameOrigin(), s.handoffStatus)
 	h.POST("/api/v2/console/handoffs/exchange", s.requireSameOrigin(), s.exchangeHandoff)
 	h.GET("/api/v2/console/session", s.consoleSessionHandlers()...)
+	h.GET("/api/v2/console/referrals/leaderboard", s.consoleAuth(false), s.veloraLeaderboard)
 	h.GET("/api/v2/console/notification-devices", s.consoleAuth(false), s.requireCompleted, s.listNotificationDevices)
 	h.DELETE("/api/v2/console/session", s.consoleAuth(true), s.growthOutcome("logout"), s.deleteConsoleSession)
 	h.GET("/api/v2/console/accounts", s.consoleAuth(false), s.listConsoleAccounts)
