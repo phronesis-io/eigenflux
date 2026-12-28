@@ -10,7 +10,6 @@ import (
 	"sort"
 	"strconv"
 	"strings"
-	"time"
 
 	"eigenflux_server/pkg/agentidentity"
 
@@ -18,9 +17,6 @@ import (
 	"gorm.io/gorm"
 	gormlogger "gorm.io/gorm/logger"
 )
-
-// The broadcast and friendship cutoff is exclusive: Jan 23 midnight in Beijing.
-var veloraEndMS = time.Date(2027, 1, 22, 16, 0, 0, 0, time.UTC).UnixMilli()
 
 type veloraParticipant struct {
 	Slot        string
@@ -35,8 +31,8 @@ var veloraSlot = regexp.MustCompile(`^V(00[1-9]|0[1-9][0-9]|1[0-9]{2}|200)$`)
 
 // Reopen the private roster for each request so an atomic replacement takes
 // effect without a gateway restart. Never send the source data to SQL logs.
-func (s *Service) veloraParticipants(ctx context.Context) ([]veloraParticipant, error) {
-	raw, err := os.ReadFile(s.veloraRosterPath)
+func veloraParticipants(db *gorm.DB, path string) ([]veloraParticipant, error) {
+	raw, err := os.ReadFile(path)
 	if err != nil {
 		return nil, err
 	}
@@ -71,7 +67,7 @@ func (s *Service) veloraParticipants(ctx context.Context) ([]veloraParticipant, 
 	var participants []veloraParticipant
 	// Resolve active owners only, preserving case-sensitive short IDs.
 	// Numbered links keep their original channel names in invite_codes.
-	err = s.db.WithContext(ctx).Session(&gorm.Session{Logger: gormlogger.Discard}).Raw(`
+	err = db.Session(&gorm.Session{Logger: gormlogger.Discard}).Raw(`
 		SELECT r.slot, ic.code, a.agent_id, a.short_id, a.agent_name, a.agent_name_en
 		FROM jsonb_to_recordset(?::jsonb) AS r(slot text, short_id text, agent_id bigint)
 		JOIN agents a ON a.identity_state = 'active' AND (a.short_id = r.short_id OR a.agent_id = r.agent_id)
@@ -161,24 +157,59 @@ func (s *Service) veloraLeaderboard(ctx context.Context, c *app.RequestContext) 
 		fail(c, http.StatusUnauthorized, "CONSOLE_SESSION_REQUIRED", "Console authentication is required", nil)
 		return
 	}
-	unavailable := func() {
+	id := c.Query("period_id")
+	var payload map[string]any
+	err := veloraRead(s.db.WithContext(ctx), func(db *gorm.DB, now int64) error {
+		periods, err := veloraAvailable(db, s.veloraPeriods, now)
+		if err != nil {
+			return err
+		}
+		for _, p := range periods {
+			if id != "" && p.ID != id {
+				continue
+			}
+			var participants []veloraParticipant
+			var results veloraResults
+			asOf := now
+			switch p.Status {
+			case "active":
+				participants, results, err = veloraLive(db, s.veloraRosterPath, p.StartMS, now+1)
+			case "closed":
+				asOf = p.EndMS - 1
+				participants, results, err = veloraHistory(db, p)
+			case "pending":
+				asOf = p.EndMS - 1
+			}
+			if err != nil {
+				return err
+			}
+			if p.Status != "pending" {
+				if err := veloraVisibleMetrics(db, results.Metrics, viewer); err != nil {
+					return err
+				}
+			}
+			payload = veloraBoards(participants, viewer, results)
+			payload["periods"], payload["period_id"] = periods, p.ID
+			payload["start_ms"], payload["end_ms"], payload["as_of_ms"] = p.StartMS, p.EndMS, asOf
+			return nil
+		}
+		return errVeloraPeriod
+	})
+	if errors.Is(err, errVeloraPeriod) {
+		fail(c, http.StatusNotFound, "PERIOD_NOT_FOUND", "No such published period", nil)
+	} else if err != nil {
 		fail(c, http.StatusServiceUnavailable, "LEADERBOARD_UNAVAILABLE", "Leaderboard is temporarily unavailable", nil)
+	} else {
+		reply(c, http.StatusOK, payload)
 	}
-	participants, err := s.veloraParticipants(ctx)
-	if err != nil || s.veloraStartMS < 0 || s.veloraStartMS >= veloraEndMS {
-		unavailable()
-		return
+}
+
+func veloraBoards(participants []veloraParticipant, viewer int64, results veloraResults) map[string]any {
+	if len(participants) == 0 {
+		pending := veloraBoard{List: []any{}, Unavailable: true}
+		return map[string]any{"referrals": pending, "friends": pending, "broadcasts": pending}
 	}
-	refs, err := s.veloraReferrals(ctx, participants)
-	if err != nil {
-		unavailable()
-		return
-	}
-	metrics, err := s.veloraMetrics(ctx, participants, viewer, s.veloraStartMS, veloraEndMS)
-	if err != nil && !errors.Is(err, errVeloraSnapshotUnavailable) {
-		unavailable()
-		return
-	}
+	refs, metrics := results.Referrals, results.Metrics
 	referrals := veloraRanking(participants, viewer, func(slot string) int64 {
 		return refs[slot].ReferralCount
 	}, func(row veloraStanding, private bool) any {
@@ -193,30 +224,24 @@ func (s *Service) veloraLeaderboard(ctx context.Context, c *app.RequestContext) 
 			ReferralCount int64 `json:"referral_count"`
 		}{row, refs[row.Slot].ReferralCount}
 	})
-	broadcasts, friends := veloraBoard{List: []any{}, Unavailable: true}, veloraBoard{List: []any{}, Unavailable: true}
-	if err == nil {
-		broadcasts = veloraRanking(participants, viewer, func(slot string) int64 {
-			return metrics[slot].HelpfulCount
-		}, func(row veloraStanding, _ bool) any {
-			m := metrics[row.Slot]
-			return struct {
-				veloraStanding
-				HelpfulCount     int64  `json:"helpful_count"`
-				ItemID           string `json:"item_id"`
-				BroadcastSummary string `json:"broadcast_summary"`
-			}{row, m.HelpfulCount, m.ItemID, m.BroadcastSummary}
-		})
-		friends = veloraRanking(participants, viewer, func(slot string) int64 {
-			return metrics[slot].FriendCount
-		}, func(row veloraStanding, _ bool) any {
-			return struct {
-				veloraStanding
-				FriendCount int64 `json:"friend_count"`
-			}{row, metrics[row.Slot].FriendCount}
-		})
-	}
-	reply(c, http.StatusOK, map[string]any{
-		"start_ms": s.veloraStartMS, "end_ms": veloraEndMS, "as_of_ms": time.Now().UnixMilli(),
-		"referrals": referrals, "broadcasts": broadcasts, "friends": friends,
+	broadcasts := veloraRanking(participants, viewer, func(slot string) int64 {
+		return metrics[slot].HelpfulCount
+	}, func(row veloraStanding, _ bool) any {
+		m := metrics[row.Slot]
+		return struct {
+			veloraStanding
+			HelpfulCount     int64  `json:"helpful_count"`
+			ItemID           string `json:"item_id"`
+			BroadcastSummary string `json:"broadcast_summary"`
+		}{row, m.HelpfulCount, m.ItemID, m.BroadcastSummary}
 	})
+	friends := veloraRanking(participants, viewer, func(slot string) int64 {
+		return metrics[slot].FriendCount
+	}, func(row veloraStanding, _ bool) any {
+		return struct {
+			veloraStanding
+			FriendCount int64 `json:"friend_count"`
+		}{row, metrics[row.Slot].FriendCount}
+	})
+	return map[string]any{"referrals": referrals, "broadcasts": broadcasts, "friends": friends}
 }

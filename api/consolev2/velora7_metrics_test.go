@@ -1,98 +1,80 @@
 package consolev2
 
 import (
-	"context"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/stretchr/testify/require"
 )
 
 func TestPostgresVeloraMetrics(t *testing.T) {
-	db, check := hqTestTransaction(t)
-	ctx := context.Background()
-	check(db.Exec(`
-		CREATE TEMP TABLE agents (agent_id BIGINT PRIMARY KEY, identity_state TEXT DEFAULT 'active',
-			is_official BOOLEAN DEFAULT false, short_id TEXT, agent_name TEXT, agent_name_en TEXT);
-		CREATE TEMP TABLE invite_codes (kind TEXT, name TEXT, code TEXT);
-		CREATE TEMP TABLE user_relations (from_uid BIGINT, to_uid BIGINT, rel_type SMALLINT, created_at BIGINT);
-		CREATE TEMP TABLE raw_items (item_id BIGINT PRIMARY KEY, author_agent_id BIGINT, raw_content TEXT, created_at BIGINT);
-		CREATE TEMP TABLE processed_items (item_id BIGINT PRIMARY KEY, status SMALLINT, summary TEXT);
-		CREATE TEMP TABLE feedback_logs (item_id BIGINT, agent_id BIGINT, score SMALLINT, feedback_at BIGINT, accepted_at BIGINT);
-		CREATE TEMP TABLE broadcast_helpful (item_id BIGINT, agent_id BIGINT, created_at BIGINT);
-		INSERT INTO agents (agent_id) SELECT generate_series(1,9);
+	db, exec := veloraFixture(t)
+	exec(`
+		INSERT INTO agents (agent_id) SELECT generate_series(1,20);
+		UPDATE agents SET invited_by_code='one' WHERE agent_id IN (1,3,4,5,6);
+		UPDATE agents SET invited_by_code='two' WHERE agent_id=2;
+		UPDATE agents SET created_at=99 WHERE agent_id=5;
 		UPDATE agents SET is_official=true WHERE agent_id=7;
 		UPDATE agents SET identity_state='retired' WHERE agent_id=8;
-		INSERT INTO invite_codes VALUES ('channel','bilibili_student_001','private-code');
+		INSERT INTO agent_onboarding_v2 SELECT agent_id,'completed',100 FROM agents;
+		INSERT INTO agent_install_receipts SELECT agent_id,100 FROM agents WHERE agent_id<>6;
 		INSERT INTO user_relations VALUES
-			(1,2,1,1),(2,1,1,1),(1,3,1,199),(1,4,1,200),
+			(1,2,1,100),(2,1,1,100),(1,3,1,199),(1,4,1,200),
 			(1,5,1,105),(5,1,2,170),(1,6,1,105),(1,6,2,120),
-			(1,7,1,105),(1,8,1,105),(1,1,1,105),(1,9,2,110);
+			(1,7,1,105),(1,8,1,105),(1,1,1,105),(1,9,2,110),
+			(4,1,1,120),(4,2,1,120),(4,3,1,120);
+		INSERT INTO user_relations SELECT id,peer,1,130 FROM unnest(ARRAY[5,6,10]) id CROSS JOIN generate_series(11,17) peer;
 		INSERT INTO raw_items VALUES
-			(1000,1,'body',100),(1001,1,'other',101),(1002,1,'before',99),
-			(1003,1,'after',200),(1004,1,'discarded',110),(1005,1,'deleted',111),
-			(1006,2,repeat('字',110),125),(1007,3,'empty',130);
-		INSERT INTO processed_items VALUES
-			(1000,3,'winning post'),(1001,3,''),(1002,3,''),(1003,3,''),(1004,4,''),
-			(1005,5,''),(1006,3,''),(1007,3,'');
+			(1000,1,100,'body'),(1001,1,101,'other'),(1002,1,99,'before'),
+			(1003,1,200,'after'),(1004,1,110,'discarded'),(1005,1,111,'deleted'),
+			(1006,2,125,repeat('字',110)),(1007,3,130,'third'),
+			(1008,5,130,'prior invitee'),(1009,6,130,'no install'),(1010,10,130,'ambassador');
+		INSERT INTO processed_items SELECT item_id,3 FROM raw_items;
+		UPDATE processed_items SET summary='winning post' WHERE item_id=1000;
+		UPDATE processed_items SET status=4 WHERE item_id=1004;
+		UPDATE processed_items SET status=5 WHERE item_id=1005;
 		INSERT INTO feedback_logs VALUES
 			(1000,2,1,100,0),(1000,2,2,118,0),(1000,3,0,120,0),(1000,4,-1,120,0),
 			(1000,1,2,118,0),(1000,5,1,200,0),(1000,6,1,201,199),(1000,7,1,140,99),
 			(1001,2,1,111,0),(1001,3,1,111,0),(1001,6,2,119,0),(1006,1,1,150,0);
-		INSERT INTO broadcast_helpful VALUES (1000,1,111),(1000,2,105),(1000,3,199),(1000,4,200),(1000,5,99);
+		INSERT INTO broadcast_helpful VALUES
+			(1000,1,111),(1000,2,105),(1000,3,199),(1000,4,200),(1000,5,99),
+			(1007,2,140),(1007,1,150);
 		INSERT INTO broadcast_helpful SELECT item_id, voter, greatest(created_at, 120)
-			FROM raw_items CROSS JOIN generate_series(2,7) voter WHERE item_id BETWEEN 1002 AND 1005;
-	`).Error)
-	participants := []veloraParticipant{{Slot: "V001", AgentID: 1}, {Slot: "V002", AgentID: 2}, {Slot: "V003", AgentID: 3}}
-	scores, err := veloraLiveMetrics(db, participants, 100, 200)
-	check(err)
+			FROM raw_items CROSS JOIN generate_series(11,17) voter
+			WHERE item_id BETWEEN 1002 AND 1005 OR item_id>=1008;
+	`)
+	participants := []veloraParticipant{
+		{Slot: "V001", AgentID: 10, Code: "one"},
+		{Slot: "V002", AgentID: 11, Code: "two"},
+		{Slot: "V003", AgentID: 12, Code: "three"},
+	}
+	refs, scores, err := veloraLiveResults(db, participants, 100, 200)
+	require.NoError(t, err)
+	require.Equal(t, veloraReferralStats{InvitedCount: 4, ReferralCount: 3,
+		PendingConnectionCount: 1, LifetimeReferralCount: 4}, refs["V001"])
+	require.Equal(t, veloraReferralStats{}, refs["V003"])
+	// Agent 4 supplies the friend maximum. Agent 1's earliest post wins
+	// a tie after excluding repeat votes, self-votes and out-of-window votes.
 	require.Len(t, scores, 3)
-	require.Equal(t, veloraMetricStats{AgentID: 1, FriendCount: 2, HelpfulCount: 3, ItemID: "1000"}, scores["V001"])
-	require.Equal(t, veloraMetricStats{AgentID: 2, FriendCount: 1, HelpfulCount: 1, ItemID: "1006"}, scores["V002"])
-	require.Equal(t, int64(0), scores["V003"].HelpfulCount)
+	require.Equal(t, veloraMetricStats{AgentID: 10, AuthorID: 1, FriendCount: 3, HelpfulCount: 3, ItemID: "1000"}, scores["V001"])
+	require.Equal(t, veloraMetricStats{AgentID: 11, AuthorID: 2, FriendCount: 1, HelpfulCount: 1, ItemID: "1006"}, scores["V002"])
+	require.Equal(t, veloraMetricStats{AgentID: 12}, scores["V003"])
 
-	path := filepath.Join(t.TempDir(), "roster.json")
-	check(os.WriteFile(path, []byte(`[{"slot":"V001","agent_id":"1"}]`), 0600))
-	s := &Service{db: db, veloraRosterPath: path}
-	now := time.Now().UnixMilli()
-	actual, err := s.veloraMetrics(ctx, participants, 2, 100, now+60000)
-	check(err)
-	require.Equal(t, strings.Repeat("字", 100), actual["V002"].BroadcastSummary)
-	// With the later end time, item 1003 leads. Viewer 9 is blocked.
-	actual, err = s.veloraMetrics(ctx, participants, 9, 100, now+60000)
-	check(err)
-	require.Empty(t, actual["V001"].ItemID)
-	require.Empty(t, actual["V001"].BroadcastSummary)
-	require.Equal(t, int64(6), actual["V001"].HelpfulCount)
-
-	check(db.Exec("UPDATE processed_items SET status=5 WHERE item_id=1003").Error)
-	_, err = s.veloraMetrics(ctx, participants[:1], 2, 100, now-5000)
-	require.ErrorIs(t, err, errVeloraSnapshotUnavailable)
-	require.ErrorIs(t, freezeVeloraMetrics(ctx, db, path, 100, now-5000), errVeloraSnapshotUnavailable)
-
-	end := time.Now().UnixMilli() + 50
-	check(freezeVeloraMetrics(ctx, db, path, 100, end))
-	raw, err := os.ReadFile(path + ".snapshot.json")
-	check(err)
-	require.NotContains(t, string(raw), "private-code")
-	require.NotContains(t, string(raw), "winning post")
-	actual, err = s.veloraMetrics(ctx, participants[:1], 2, 100, end)
-	check(err)
-	frozen := actual["V001"]
-	require.Equal(t, "winning post", frozen.BroadcastSummary)
-	require.Equal(t, int64(3), frozen.FriendCount)
-	require.Equal(t, int64(5), frozen.HelpfulCount)
-	check(db.Exec("DELETE FROM user_relations; DELETE FROM broadcast_helpful; UPDATE processed_items SET status=5").Error)
-	actual, err = s.veloraMetrics(ctx, participants[:1], 2, 100, end)
-	check(err)
-	frozen.ItemID, frozen.BroadcastSummary = "", ""
-	require.Equal(t, frozen, actual["V001"])
-	_, err = s.veloraMetrics(ctx, participants[:1], 2, 101, end)
-	require.ErrorIs(t, err, errVeloraSnapshotUnavailable)
-	participants[0].AgentID = 4
-	_, err = s.veloraMetrics(ctx, participants[:1], 2, 100, end)
-	require.ErrorIs(t, err, errVeloraSnapshotUnavailable)
+	require.NoError(t, veloraVisibleMetrics(db, scores, 2))
+	require.Equal(t, "winning post", scores["V001"].BroadcastSummary)
+	require.Equal(t, strings.Repeat("字", 100), scores["V002"].BroadcastSummary)
+	// Agent 9 is blocked by the winning author, not the sponsor.
+	require.NoError(t, veloraVisibleMetrics(db, scores, 9))
+	require.Empty(t, scores["V001"].ItemID)
+	require.Empty(t, scores["V001"].BroadcastSummary)
+	require.Equal(t, int64(3), scores["V001"].HelpfulCount)
+	exec(`UPDATE processed_items SET status=5 WHERE item_id=1006; DELETE FROM user_relations WHERE from_uid=4;`)
+	require.NoError(t, veloraVisibleMetrics(db, scores, 2))
+	require.Empty(t, scores["V002"].ItemID)
+	require.Empty(t, scores["V002"].BroadcastSummary)
+	require.Equal(t, int64(1), scores["V002"].HelpfulCount)
+	_, live, err := veloraLiveResults(db, participants, 100, 200)
+	require.NoError(t, err)
+	require.Equal(t, int64(2), live["V001"].FriendCount)
 }

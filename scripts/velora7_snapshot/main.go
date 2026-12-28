@@ -1,5 +1,5 @@
 // Command velora7_snapshot waits for the Beijing closing bell, then records
-// only the immutable friend and broadcast scores alongside the private roster.
+// the next full set of campus standings in PostgreSQL.
 package main
 
 import (

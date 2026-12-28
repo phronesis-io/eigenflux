@@ -82,7 +82,7 @@ type Service struct {
 	db                       *gorm.DB
 	idgen                    IDGenerator
 	veloraRosterPath         string
-	veloraStartMS            int64
+	veloraPeriods            []veloraPeriod
 	homeDiscoverySlots       []homeDiscoverySlot
 	hqDiscoveryProxyToken    string
 	hq                       hqNetwork
@@ -207,9 +207,13 @@ func NewService(gdb *gorm.DB, idgen IDGenerator, cfg *config.Config) (*Service, 
 	if err != nil {
 		return nil, err
 	}
+	periods, err := veloraSchedule(cfg)
+	if err != nil {
+		return nil, err
+	}
 	service := &Service{
 		veloraRosterPath:         cfg.Velora7RosterPath,
-		veloraStartMS:            cfg.Velora7StartMS,
+		veloraPeriods:            periods,
 		homeDiscoverySlots:       slots,
 		hq:                       hq,
 		db:                       gdb,

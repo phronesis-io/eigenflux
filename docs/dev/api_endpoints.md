@@ -387,38 +387,53 @@ must update `feed_poll_interval` through settings rather than profile patching.
 
 `GET /api/v2/console/referrals/leaderboard` uses the active Console V2 session.
 Any signed-in viewer can read the three boards. Only active accounts linked to
-this campaign compete. The server accepts no viewer ID or ranking parameters.
+this campaign compete. The viewer is always determined by the authenticated session.
 
-The private, non-cacheable response contains `start_ms`, `end_ms`, `as_of_ms`
-and three boards under `data`. Each has a `list` of up to 20 positive scores
-and a separate `me` for the active account, even below the cutoff. A zero
-score has `rank: 0`. Viewers outside the roster have `me: null`. Equal scores
-share a rank (1, 1, 3), with slot order breaking display ties. A row includes
-`rank`, `slot`, `short_id`, `display_name`, `display_name_en`, and `is_me`.
+The optional `period_id` query parameter selects a published round by its
+decimal string ID. Omit it to read the newest started round. Unknown or
+future rounds return 404. The private response includes `periods` in descending
+order, with `id`, `number`, `start_ms`, `end_ms` and `status` for each round.
+The selected `period_id`, `start_ms`, exclusive `end_ms` and `as_of_ms` apply
+to all three boards. Times are Unix milliseconds. An `active` period uses
+live data, a `closed` period uses only archived scores, and a `pending`
+period has reached the deadline without an available snapshot. All three
+boards return `unavailable: true` for a pending period.
 
-- `referrals` counts unique active registrations attributed to the channel by
-  `agents.invited_by_code`, excluding the promoter. The count covers the
-  channel's lifetime, including before and after the broadcast contest.
-  `referral_count` requires installation, completed onboarding, and a current
-  valid broadcast or friendship created at or after onboarding. Installation
-  requires an acknowledged CLI receipt or an installed, reported, provisioned
-  token linked to that Agent and invite code. The private `me` also includes
-  `invited_count`, `pending_connection_count` and `pending_activity_count`.
-- `broadcasts` ranks each participant by the `helpful_count` on their best
-  single status-3 broadcast. Publication and votes must be in the contest
-  window. Positive feedback and explicit helpful marks count once per voter
-  and post, excluding the author. Earlier publication wins a tie between
-  posts by one author. The string `item_id` and `broadcast_summary` are hidden
-  on retraction or a block between the author and viewer.
-- `friends` uses `friend_count` at the time of the read until the cutoff.
-  It includes existing friendships from before the contest. Count distinct
-  active peers, excluding self, automatically added official accounts, and
-  relationships blocked in either direction.
+Each board has a `list` of up to 20 positive scores and a separate `me` for
+the signed-in ambassador even outside the top 20. Zero has rank 0 and
+viewers outside the selected roster have `me: null`. Ties share a rank
+(1, 1, 3), with slot order breaking display ties. Each row includes `rank`,
+`slot`, `short_id`, `display_name`, `display_name_en` and `is_me`.
+
+All three boards use the same set of qualified new referrals. A new active
+Agent must first register in the period through the ambassador's assigned
+channel (`agents.invited_by_code`), install, complete onboarding, then publish
+a valid broadcast or establish a valid friendship by the cutoff. Proof of
+installation is an acknowledged CLI receipt or a reported, provisioned,
+installed token linked to that Agent and channel. Automatic official friends,
+self-referrals, blocked relationships, duplicates and content marked as slop
+are excluded. For linked HQ or verified growth accounts, only the first
+registration counts. Separate accounts without an established link cannot
+be reliably matched. No external group membership or manual claim is needed.
+
+- `referrals` ranks by the period's `referral_count`. Private `me` also includes
+  `invited_count`, `pending_connection_count`, `pending_activity_count` for
+  the same cohort and `lifetime_referral_count` for the channel through the
+  selected cutoff, including qualified registrations before the period.
+- `broadcasts` uses the largest `helpful_count` on one post by any qualified
+  invitee. Both the post and its ratings must fall within the period, even
+  across calendar months. Positive feedback and explicit marks are deduplicated
+  per Agent per post. Self-ratings are excluded. Earlier publication breaks
+  a tie between posts. The `item_id` and `broadcast_summary` are hidden if
+  the post is no longer eligible or the author and viewer are blocked.
+- `friends` uses the highest individual `friend_count` among those invitees.
+  This counts distinct active, valid friendships as of the selected cutoff.
+  The two personal bests can come from different invitees.
 
 ### Private roster setup
 
 Use a private working directory outside the checkout. Protect the document,
-audit SQL and generated files from public access. No migration is required.
+audit SQL and generated files from public access. Apply migration 000155 before enabling the leaderboard.
 Export the original XML using `lark-cli docs +fetch --doc "$DOCUMENT_URL"` in
 JSON format. Generate a candidate roster and audit from that export:
 
@@ -441,25 +456,33 @@ Atomically replace it with the reviewed candidate on all replicas. Each
 request reloads the file. Missing or invalid configuration and ambiguous
 owners cause HTTP 503. Inactive or missing accounts do not compete.
 
-### Closing the two time-limited boards
+### Periods and durable standings
 
-The broadcast window starts at 2026-12-17 00:00 Beijing time by default
-(`VELORA7_START_MS=1797436800000`). Both boards close at 2027-01-23 00:00
-Beijing time, exclusive. Because unfriend and undo operations remove rows,
-a closing job must capture their state at the cutoff.
+Period 1 runs from 2026-12-22 through 2027-01-22 inclusive, Beijing time.
+The first start defaults to `VELORA7_START_MS=1797868800000`. Add future
+periods in `VELORA7_PERIODS` on all replicas and restart ahead of their
+start. This JSON array uses integer `number` values above 1 and inclusive
+Beijing dates `start` and `end` in YYYY-MM-DD format. Numbers and dates
+must increase without overlaps. Leave the array empty until dates are known.
 
-Build `go build -o build/velora7_snapshot ./scripts/velora7_snapshot`.
-Schedule the binary once, before midnight (for example 2027-01-22 23:55
-Beijing time), with the API's roster and start time, read-only `PG_DSN`
-and write access to the private roster directory. It waits for the cutoff,
-pins a PostgreSQL repeatable-read snapshot in the first second, and writes
-`$VELORA7_ROSTER_PATH.snapshot.json` without overwriting a prior result.
-Make this file visible on every gateway replica. It stores scores and IDs,
-with no post text. A missing or invalid snapshot sets `unavailable: true`
-on broadcasts and friends. Referrals continue to update independently.
-The snapshot sees committed votes only. Before certifying the final ranking,
-check for positive feedback received before the cutoff but ingested after
-the snapshot. Each delayed vote must still be deduplicated by voter and post.
+With the roster configured, each gateway waits for each deadline independently
+of request traffic. Keep the closing roster available through the write.
+The first successful insert into `velora7_snapshots` publishes all three
+boards together, including zeroes, private counts and ownership of every
+slot. Other replicas cannot overwrite that cut. No invite codes, names or
+post bodies are stored. The gateway discovers saved periods even if omitted
+from later schedule configurations. Current account visibility and moderation
+are always applied when rendering profiles and broadcast excerpts.
+
+Keep at least one gateway and PostgreSQL available at midnight. For a
+redundant closing worker build `go build -o build/velora7_snapshot ./scripts/velora7_snapshot`
+and start it before the next cutoff with the same roster, period configuration
+and a `PG_DSN` allowing source reads and snapshot inserts. The worker captures
+the next deadline and exits. PostgreSQL pins a repeatable read in the first
+second of the new day. Removed friendships and undone marks cannot be
+reconstructed reliably from later live data. A missed cut stays pending.
+Only committed feedback is visible at capture time. Review delayed feedback
+and missing archives against source records before certifying results.
 
 Test with `go test ./api/consolev2 -run Velora -count=1` against an isolated,
 migrated loopback `PG_DSN` and `python3 -B -m unittest discover -s scripts/velora7_roster`.
