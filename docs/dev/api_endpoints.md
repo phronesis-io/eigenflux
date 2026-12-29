@@ -437,11 +437,16 @@ be reliably matched. No external group membership or manual claim is needed.
 Use a private working directory outside the checkout. Protect the document,
 audit SQL and generated files from public access. Apply migration 000155 before enabling the leaderboard.
 Export the original XML using `lark-cli docs +fetch --as user --doc "$DOCUMENT_URL" --format json` in
-JSON format. Generate a candidate roster and audit from that export:
+JSON format. Keep the current period's exclusions in a private
+`excluded.txt`, one slot per line. Use an empty file for a period with no
+exclusions. Pass it on every import, including after correcting account IDs.
+Excluded channels are still audited but their owners and referrals cannot
+enter any of the three boards. Closed periods keep their original roster.
 
 ```sh
 python3 scripts/velora7_roster/import_roster.py "$PRIVATE_DIR/source.json" \
-  "$PRIVATE_DIR/candidate.json" --audit-sql "$PRIVATE_DIR/audit.sql"
+  "$PRIVATE_DIR/candidate.json" --exclude-file "$PRIVATE_DIR/excluded.txt" \
+  --audit-sql "$PRIVATE_DIR/audit.sql"
 psql -X -v ON_ERROR_STOP=1 -f "$PRIVATE_DIR/audit.sql"
 ```
 
