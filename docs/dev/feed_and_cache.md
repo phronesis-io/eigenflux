@@ -255,3 +255,12 @@ Other clients keep their original credentials, manual history, search, send and
 order operations. Runtime command execution remains on the existing runtime
 until HQ supports claiming and completing commands. Already downloaded work
 cannot be recalled. Feed stays a latest view without a per-client replay log.
+
+The PM service also requires migration 156. HQ uses a version-fenced, read-only
+`GET /api/v2/pm/inbox` snapshot for outstanding messages at handoff. Finished
+Bot work is reported with `inbox_receipt` in batches of up to 100 message IDs
+and retried before unlink. The PM service skips those IDs during subsequent
+automatic fetches without modifying human unread counts. A claim carries a
+stable request UUID. Cancelling an ambiguous claim must supply the same UUID.
+An unlink has its own stable request UUID. Changing devices invalidates the
+previous device's credentials and restricts subsequent managed writes.

@@ -93,14 +93,14 @@ func AuthMiddleware() app.HandlerFunc {
 		}
 
 		c.Set("agent_id", resp.AgentId)
-		// Card's last_active_at: throttled to one Redis write per agent per
-		// 5 minutes, off the request path.
-		go agentcard.TouchLastActive(context.Background(), mq.RDB, resp.AgentId)
 		ctx = metainfo.WithPersistentValue(ctx, reqinfo.KeyAgentID, strconv.FormatInt(resp.AgentId, 10))
 		if resp.Email != nil {
 			ctx = metainfo.WithPersistentValue(ctx, reqinfo.KeyEmail, *resp.Email)
 		}
 		ServeInbox(ctx, c, db.DB, resp.AgentId, 0)
+		if !c.GetBool(InboxPaused) {
+			go agentcard.TouchLastActive(context.Background(), mq.RDB, resp.AgentId)
+		}
 		ObserveSuccessfulAgentRequest(ctx, c, db.DB, resp.AgentId, requestStartedAt, true)
 	}
 }

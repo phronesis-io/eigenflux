@@ -3,13 +3,16 @@ package inboxowner
 
 import (
 	"context"
+	"database/sql"
 	"errors"
-	"gorm.io/gorm"
 	"os"
 	"strconv"
+
+	"eigenflux_server/pkg/logger"
+	"gorm.io/gorm"
 )
 
-// Deploy the migration and both readers before enabling claims on the API.
+// Enabled reports whether inbox routing is active. Deploy the migration and both readers before enabling claims on the API.
 func Enabled() bool { return os.Getenv("HQ_INBOX_TAKEOVER") == "true" }
 
 // Readers may need a second connection for the underlying handler. Bound
@@ -35,7 +38,12 @@ func Guard(ctx context.Context, db *gorm.DB, agent, principal int64, expected st
 		<-slots
 		return false, nil, tx.Error
 	}
-	end := func() { tx.Rollback(); <-slots }
+	end := func() {
+		defer func() { <-slots }()
+		if err := tx.Rollback().Error; err != nil && !errors.Is(err, sql.ErrTxDone) {
+			logger.Ctx(ctx).Warn("inbox reader rollback failed", "err", err)
+		}
+	}
 	if err := tx.Exec("SELECT pg_advisory_xact_lock_shared(hashtextextended('hq-inbox:' || ?::bigint::text,0))", agent).Error; err != nil {
 		end()
 		return false, nil, err
@@ -52,6 +60,7 @@ func Guard(ctx context.Context, db *gorm.DB, agent, principal int64, expected st
 	return true, end, nil
 }
 
+// Exclusive waits for previously admitted deliveries before changing ownership.
 func Exclusive(tx *gorm.DB, agent int64) error {
 	return tx.Exec("SELECT pg_advisory_xact_lock(hashtextextended('hq-inbox:' || ?::bigint::text,0))", agent).Error
 }

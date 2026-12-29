@@ -14,6 +14,8 @@ import (
 	"testing"
 	"time"
 
+	pmdal "eigenflux_server/rpc/pm/dal"
+	"github.com/cloudwego/hertz/pkg/app"
 	"github.com/cloudwego/hertz/pkg/app/server"
 	"github.com/cloudwego/hertz/pkg/common/ut"
 	"github.com/google/uuid"
@@ -287,6 +289,26 @@ func TestHQNetworkPostgres(t *testing.T) {
 			t.Fatal("claim was not idempotent")
 		}
 	}
+	check(tx.Exec("INSERT INTO conversations(conv_id,participant_a,participant_b,initiator_id,last_sender_id,updated_at) VALUES(7001,19,?,19,19,?)", main, now).Error)
+	check(tx.Exec("INSERT INTO private_messages(msg_id,conv_id,sender_id,receiver_id,content,created_at) VALUES(91001,7001,19,?,'done',?),(91002,7001,19,?,'pending',?)", main, now, main, now).Error)
+	receipt := ma
+	receipt.ConsumerVersion = &one
+	receipt.ProcessedIDs = []string{"91001"}
+	for i := 0; i < 2; i++ {
+		call(receipt, "inbox_receipt", 200)
+	}
+	count(2, "private_messages WHERE receiver_id=? AND NOT is_read", main)
+	unread, err := pmdal.FetchUnreadMessages(tx, main, 0, 10)
+	check(err)
+	if len(unread) != 1 || unread[0].MsgID != 91002 {
+		t.Fatal("processed PM redelivered or pending PM hidden")
+	}
+	snap := server.New()
+	snap.GET("/inbox", func(ctx context.Context, c *app.RequestContext) { c.Set("agent_id", main); s.hqUnread(ctx, c) })
+	code, page, _ := performJSON(t, snap, "GET", "/inbox", nil)
+	if code != 200 || len(page["data"].(map[string]any)["messages"].([]any)) != 1 {
+		t.Fatal("bad unread handoff", page)
+	}
 	replacement.Agent = a.Agent
 	next, signer := device(replacement)
 	provision(issue(next, signer), 200)
@@ -296,6 +318,12 @@ func TestHQNetworkPostgres(t *testing.T) {
 	next.ConsumerVersion = &one
 	call(next, "inbox_takeover", 409)
 	call(next, "inbox_transfer", 200)
+	old, err := displacedDevice(tx, mainPID)
+	check(err)
+	if !old {
+		t.Fatal("displaced managed device still writable")
+	}
+	count(0, "agent_credential_sessions WHERE principal_id=? AND revoked_at IS NULL", mainPID)
 	ma.ConsumerVersion = &one
 	call(ma, "inbox_release", 200)
 	call(ma, "inbox_takeover", 409)
@@ -310,6 +338,10 @@ func TestHQNetworkPostgres(t *testing.T) {
 	check(tx.Exec("ROLLBACK TO SAVEPOINT before_inbox").Error)
 	ma.ConsumerVersion = &zero
 	call(ma, "inbox_takeover", 200)
+	stale := ma
+	stale.RequestID = uuid.NewString()
+	call(stale, "inbox_cancel", 200)
+	count(1, "agent_ownerships WHERE agent_id=? AND consumer_version=1 AND consumer_principal_id=?", main, mainPID)
 	call(ma, "inbox_cancel", 200)
 	count(1, "agent_ownerships WHERE agent_id=? AND consumer_principal_id IS NULL AND consumer_version=2", main)
 	check(tx.Exec("ROLLBACK TO SAVEPOINT before_inbox").Error)

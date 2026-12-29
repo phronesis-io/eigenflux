@@ -3,6 +3,7 @@ package consolev2
 import (
 	"context"
 	"eigenflux_server/api/commissionaccess"
+	"eigenflux_server/api/middleware"
 	sortapi "eigenflux_server/kitex_gen/eigenflux/sort"
 	"eigenflux_server/pkg/inboxowner"
 	"eigenflux_server/rpc/sort/discovery"
@@ -59,10 +60,30 @@ func (s *Service) RegisterDiscovery(h *server.Hertz, access *commissionaccess.Al
 						return
 					}
 					if !allowed {
-						discoveryHTTP(c, transport.Response(discovery.PublicResponse(discovery.Response{Mode: discovery.Recommendation, PipelineVersion: discovery.PipelineVersion, Status: "exhausted", Items: []discovery.ResultItem{}}), nil))
-						return
+						c.Set(middleware.InboxPaused, true)
+						kinds := r.SourceKinds
+						if len(kinds) == 0 {
+							kinds = discovery.AllKinds
+						}
+						r.SourceKinds = nil
+						for _, kind := range kinds {
+							if kind != discovery.Broadcast {
+								r.SourceKinds = append(r.SourceKinds, kind)
+							}
+						}
+						if len(r.SourceKinds) == 0 {
+							discoveryHTTP(c, transport.Response(discovery.PublicResponse(discovery.Response{Mode: discovery.Recommendation, PipelineVersion: discovery.PipelineVersion, Status: "exhausted", Items: []discovery.ResultItem{}}), nil))
+							return
+						}
+						var marshalErr error
+						raw, marshalErr = json.Marshal(r)
+						if marshalErr != nil {
+							discoveryHTTP(c, transport.Response(nil, discovery.Failure(400, "invalid_request")))
+							return
+						}
+					} else {
+						defer done()
 					}
-					defer done()
 				}
 			}
 			key := string(c.GetHeader("Idempotency-Key"))
