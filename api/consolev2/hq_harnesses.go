@@ -11,23 +11,24 @@ import (
 	"github.com/lib/pq"
 )
 
-// Keep the public projection independent of the HQ workspace roster. An
-// Agent can report a runtime without ever choosing a bundled HQ avatar.
-func (s *Service) hqHarnesses(ctx context.Context, c *app.RequestContext, raw []string) {
+func hqBatchIDs(raw []string) ([]int64, bool) {
 	if len(raw) == 0 || len(raw) > 50 {
-		c.JSON(http.StatusBadRequest, map[string]string{"error": "HQ_INVALID_REQUEST"})
-		return
+		return nil, false
 	}
 	ids := make([]int64, len(raw))
 	for i, value := range raw {
 		id, err := strconv.ParseInt(value, 10, 64)
 		if err != nil || id <= 0 || strconv.FormatInt(id, 10) != value {
-			c.JSON(http.StatusBadRequest, map[string]string{"error": "HQ_INVALID_REQUEST"})
-			return
+			return nil, false
 		}
 		ids[i] = id
 	}
+	return ids, true
+}
 
+// Keep the public projection independent of the HQ workspace roster. An
+// Agent can report a runtime without ever choosing a bundled HQ avatar.
+func (s *Service) hqHarnesses(ctx context.Context, c *app.RequestContext, ids []int64) {
 	var rows []struct {
 		AgentID     int64
 		RuntimeName string

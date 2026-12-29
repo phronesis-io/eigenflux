@@ -111,10 +111,19 @@ func (s *Service) hqNetwork(ctx context.Context, c *app.RequestContext) {
 		c.JSON(400, map[string]string{"error": "HQ_INVALID_REQUEST"})
 		return
 	}
-	// This read only needs the authenticated HQ service and session subject.
-	// Do not acquire the enrollment lock or require a Google ownership proof.
-	if r.Action == "harnesses" {
-		s.hqHarnesses(ctx, c, r.AgentIDs)
+	// Neither batch read can issue credentials. Identity UUIDs are private
+	// to the owner and require a live HQ session.
+	if r.Action == "harnesses" || r.Action == "bot_identities" {
+		ids, ok := hqBatchIDs(r.AgentIDs)
+		if !ok {
+			c.JSON(http.StatusBadRequest, map[string]string{"error": "HQ_INVALID_REQUEST"})
+			return
+		}
+		if r.Action == "bot_identities" {
+			s.hqBotIdentities(ctx, c, r.hqProof, ids)
+		} else {
+			s.hqHarnesses(ctx, c, ids)
+		}
 		return
 	}
 	if r.AgentIDs != nil {
