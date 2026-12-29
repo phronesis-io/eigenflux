@@ -1,10 +1,6 @@
 {
   "permissions": {
-    "defaultMode": "bypassPermissions",
-    "allow": [
-      "Bash(*)",
-      "Edit(*)"
-    ],
+    "defaultMode": "default",
     "ask": [
       "Bash(git push *)"
     ]
