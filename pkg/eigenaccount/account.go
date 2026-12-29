@@ -68,7 +68,7 @@ func Attach(tx *gorm.DB, agent int64, issuer, subject string) (Account, error) {
 		return Account{}, ErrDenied
 	}
 	var existing string
-	if err := tx.Exec("SELECT pg_advisory_xact_lock(hashtextextended('eigen-agent:'||?::bigint::text,0))", agent).Error; err != nil {
+	if err := lockAgent(tx, agent); err != nil {
 		return Account{}, err
 	}
 	if err := tx.Raw("SELECT eigen_account_id FROM eigen_account_agents WHERE agent_id=?", agent).Scan(&existing).Error; err != nil {
@@ -117,7 +117,9 @@ func Resolve(db *gorm.DB, agent int64) (Account, error) {
 			Allowed             bool
 		}
 		q := tx.Raw(`SELECT m.eigen_account_id AS id,o.issuer,o.hq_user_id AS subject,
-  a.identity_state='active' AND (o.agent_id IS NULL OR (o.status='active' AND root.status='active' AND ma.identity_state='active'))
+  a.identity_state='active' AND NOT EXISTS(SELECT FROM eigen_account_identities i
+      WHERE i.eigen_account_id=m.eigen_account_id AND o.agent_id IS NOT NULL AND (i.issuer<>o.issuer OR i.subject<>o.hq_user_id))
+  AND (o.agent_id IS NULL OR (o.status='active' AND root.status='active' AND ma.identity_state='active'))
   AND NOT EXISTS(SELECT FROM agent_principals p WHERE p.agent_id IN (a.agent_id,root.agent_id) AND p.status='suspended') AS allowed
   FROM agents a LEFT JOIN eigen_account_agents m USING(agent_id) LEFT JOIN agent_ownerships o USING(agent_id)
   LEFT JOIN agent_ownerships root ON root.issuer=o.issuer AND root.hq_user_id=o.hq_user_id AND root.identity_key='main'
@@ -137,4 +139,24 @@ func Resolve(db *gorm.DB, agent int64) (Account, error) {
 		return err
 	})
 	return a, err
+}
+
+func lockAgent(tx *gorm.DB, agent int64) error {
+	return tx.Exec("SELECT pg_advisory_xact_lock(hashtextextended('eigen-agent:'||?::bigint::text,0))", agent).Error
+}
+
+// LegacyAgents returns the complete cutover group only if every original
+// binding is still live. Fresh claims never qualify for implicit transfers.
+func LegacyAgents(db *gorm.DB, id string) ([]int64, error) {
+	var agents []int64
+	err := db.Raw(`SELECT l.agent_id FROM eigen_legacy_owners l JOIN eigen_account_identities i USING(issuer,subject)
+ WHERE i.eigen_account_id=? AND NOT EXISTS(
+ SELECT FROM eigen_legacy_owners other
+ LEFT JOIN agent_ownerships o ON o.agent_id=other.agent_id
+ LEFT JOIN agents live ON live.agent_id=other.agent_id
+ WHERE other.issuer=i.issuer AND other.subject=i.subject
+ AND (o.status IS DISTINCT FROM 'active' OR o.issuer<>other.issuer OR o.hq_user_id<>other.subject
+ OR live.identity_state IS DISTINCT FROM 'active' OR EXISTS(SELECT FROM agent_principals p WHERE p.agent_id=other.agent_id AND p.status='suspended')))
+ ORDER BY l.agent_id`, id).Scan(&agents).Error
+	return agents, err
 }

@@ -80,6 +80,7 @@ struct ResolveEigenAccountResp {
     1: optional string eigen_account_id
     2: optional i64 account_version
     3: optional bool shared
+    4: optional list<i64> legacy_agents
     255: required base.BaseResp base_resp
 }
 

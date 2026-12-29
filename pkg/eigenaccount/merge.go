@@ -18,8 +18,11 @@ type Merge struct {
 
 // Offer is reached only through a recent, independent Console email challenge
 // or a fresh HQ session managing this same verified Agent. Never match email.
-func Offer(db *gorm.DB, agent int64, target string, managed bool) (Merge, error) {
+func Offer(db *gorm.DB, agent int64, target string, managed bool, proof string) (Merge, error) {
 	var out Merge
+	if proof == "" {
+		return out, ErrDenied
+	}
 	a, err := Resolve(db, agent)
 	if err != nil {
 		return out, err
@@ -36,9 +39,13 @@ func Offer(db *gorm.DB, agent int64, target string, managed bool) (Merge, error)
 		if !ok || a.Shared && a.ID != target {
 			return ErrDenied
 		}
+		dest, err := active(tx, target)
+		if err != nil {
+			return err
+		}
 		now := time.Now()
-		return tx.Raw(`INSERT INTO eigen_account_merges(agent_id,source_id,target_id,state,expires_at,created_at,updated_at)
- VALUES(?,?,?,'offered',?,?,?) RETURNING *`, agent, a.ID, target, now.Add(5*time.Minute).UnixMilli(), now.UnixMilli(), now.UnixMilli()).Scan(&out).Error
+		return tx.Raw(`INSERT INTO eigen_account_merges(agent_id,source_id,target_id,source_version,target_version,proof_ref,managed,state,expires_at,created_at,updated_at)
+ VALUES(?,?,?,?,?,?,?,'offered',?,?,?) RETURNING *`, agent, a.ID, target, a.Version, dest.Version, proof, managed, now.Add(5*time.Minute).UnixMilli(), now.UnixMilli(), now.UnixMilli()).Scan(&out).Error
 	})
 	return out, err
 }
@@ -63,14 +70,26 @@ func Confirm(db *gorm.DB, target, merge string, agent int64, commit Commit) (Mer
 		if m.ExpiresAt <= time.Now().UnixMilli() {
 			return ErrDenied
 		}
+		// Use the same lock ordering as network binding before rechecking ownership.
+		if err := tx.Exec("SELECT agent_id FROM agents WHERE agent_id=? FOR UPDATE", agent).Error; err != nil {
+			return err
+		}
+		if err := lockAgent(tx, agent); err != nil {
+			return err
+		}
+		if err := tx.Exec("SELECT eigen_account_id FROM eigen_accounts WHERE eigen_account_id IN (?,?) ORDER BY eigen_account_id FOR UPDATE", m.SourceID, target).Error; err != nil {
+			return err
+		}
 		var valid bool
 		if err := tx.Raw(`SELECT EXISTS(SELECT FROM eigen_account_agents a
  JOIN agents live USING(agent_id) JOIN eigen_account_identities i ON i.eigen_account_id=?
+ JOIN eigen_account_merges proposal ON proposal.merge_id=?
+ JOIN eigen_accounts src ON src.eigen_account_id=a.eigen_account_id AND src.version=proposal.source_version AND src.status='active'
  JOIN eigen_accounts t ON t.eigen_account_id=i.eigen_account_id
- LEFT JOIN agent_ownerships o USING(agent_id)
- WHERE a.agent_id=? AND a.eigen_account_id=? AND t.status='active' AND live.identity_state='active'
+ LEFT JOIN agent_ownerships o ON o.agent_id=a.agent_id
+ WHERE a.agent_id=? AND a.eigen_account_id=? AND t.status='active' AND t.version=proposal.target_version AND live.identity_state='active'
  AND NOT EXISTS(SELECT FROM agent_principals p WHERE p.agent_id=a.agent_id AND p.status='suspended')
- AND (o.agent_id IS NULL OR (o.issuer=i.issuer AND o.hq_user_id=i.subject AND o.status='active')))`, target, agent, m.SourceID).Row().Scan(&valid); err != nil {
+ AND (o.agent_id IS NULL OR (o.issuer=i.issuer AND o.hq_user_id=i.subject AND o.status='active')))`, target, merge, agent, m.SourceID).Row().Scan(&valid); err != nil {
 			return err
 		}
 		if !valid {
@@ -128,6 +147,11 @@ func Confirm(db *gorm.DB, target, merge string, agent int64, commit Commit) (Mer
 				if err := tx.Exec("UPDATE eigen_accounts SET status='merged',merged_into=?,version=version+1 WHERE eigen_account_id=?", target, m.SourceID).Error; err != nil {
 					return err
 				}
+			}
+		}
+		if !conflict {
+			if err := tx.Exec("UPDATE eigen_accounts SET version=version+1 WHERE eigen_account_id=?", target).Error; err != nil {
+				return err
 			}
 		}
 		return tx.Exec("UPDATE eigen_account_merges SET state=?,updated_at=? WHERE merge_id=?", m.State, time.Now().UnixMilli(), merge).Error

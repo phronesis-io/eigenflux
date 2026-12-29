@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"log"
 	"net"
 	"net/http"
 	"net/url"
@@ -26,6 +27,7 @@ type accountBridge struct {
 	issuer, hqKey, url, valueKey string
 }
 type valueRequest struct {
+	Legacy []int64         `json:"legacy_agents,omitempty"`
 	Owner  string          `json:"owner"`
 	Source string          `json:"source,omitempty"`
 	Action string          `json:"action"`
@@ -65,8 +67,8 @@ func (b accountBridge) call(ctx context.Context, r valueRequest) ([]byte, int) {
 		return nil, 503
 	}
 	defer res.Body.Close()
-	if res.StatusCode == 409 {
-		return nil, 409
+	if res.StatusCode == 402 || res.StatusCode == 400 || res.StatusCode == 403 || res.StatusCode == 409 {
+		return nil, res.StatusCode
 	}
 	body, err := io.ReadAll(io.LimitReader(res.Body, 256<<10))
 	if err != nil || res.StatusCode != 200 || !json.Valid(body) {
@@ -85,12 +87,18 @@ func (b accountBridge) offer(ctx context.Context, c *app.RequestContext) {
 		return
 	}
 	if decodeBody(c, &r) != nil || !hqUUID(r.Target) {
-		c.Status(400)
+		fail(c, 400, "INVALID_TARGET", "invalid target account", nil)
 		return
 	}
-	m, err := eigenaccount.Offer(b.db.WithContext(ctx), agent, r.Target, false)
+	session, _ := c.Get("console_session_id")
+	sid, _ := session.(string)
+	if sid == "" {
+		fail(c, 403, "SESSION_REQUIRED", "verify the original account", nil)
+		return
+	}
+	m, err := eigenaccount.Offer(b.db.WithContext(ctx), agent, r.Target, false, hashString(sid))
 	if err != nil {
-		c.Status(409)
+		fail(c, 409, "ACCOUNT_CONFLICT", "account claim unavailable", nil)
 		return
 	}
 	reply(c, 200, m)
@@ -102,7 +110,7 @@ func (b accountBridge) finish(ctx context.Context, target, id string, agent int6
 		if source == target {
 			source = ""
 		}
-		data, status := b.call(ctx, valueRequest{target, source, "merge", input})
+		data, status := b.call(ctx, valueRequest{Owner: target, Source: source, Action: "merge", Input: input})
 		if status == 409 {
 			return true, nil
 		}
@@ -118,11 +126,17 @@ func (b accountBridge) finish(ctx context.Context, target, id string, agent int6
 func (b accountBridge) recover() {
 	for range time.Tick(20 * time.Second) {
 		var pending []eigenaccount.Merge
-		if b.db.Raw("SELECT * FROM eigen_account_merges WHERE state='committing' AND updated_at<? ORDER BY updated_at LIMIT 32", time.Now().Add(-20*time.Second).UnixMilli()).Scan(&pending).Error != nil {
+		now := time.Now().UnixMilli()
+		if err := b.db.Raw(`UPDATE eigen_account_merges SET updated_at=? WHERE merge_id IN (
+         SELECT merge_id FROM eigen_account_merges WHERE state='committing' AND updated_at<? ORDER BY updated_at LIMIT 32 FOR UPDATE SKIP LOCKED)
+         RETURNING *`, now, now-20000).Scan(&pending).Error; err != nil {
+			log.Print("account recovery query failed")
 			continue
 		}
 		for _, m := range pending {
-			_, _ = b.finish(context.Background(), m.TargetID, m.MergeID, m.AgentID)
+			if _, err := b.finish(context.Background(), m.TargetID, m.MergeID, m.AgentID); err != nil {
+				log.Printf("account recovery pending merge_id=%s", m.MergeID)
+			}
 		}
 	}
 }
@@ -135,6 +149,7 @@ func (b accountBridge) account(ctx context.Context, c *app.RequestContext) {
 	}
 	var r struct {
 		Issuer  string          `json:"issuer"`
+		Proof   string          `json:"proof_ref,omitempty"`
 		Subject string          `json:"subject"`
 		Action  string          `json:"action"`
 		Input   json.RawMessage `json:"input"`
@@ -160,7 +175,7 @@ func (b accountBridge) account(ctx context.Context, c *app.RequestContext) {
 	}
 	switch r.Action {
 	case "offer":
-		m, e := eigenaccount.Offer(db, in.AgentID, a.ID, true)
+		m, e := eigenaccount.Offer(db, in.AgentID, a.ID, true, r.Proof)
 		if e != nil {
 			c.Status(409)
 			return
@@ -200,7 +215,12 @@ func (b accountBridge) account(ctx context.Context, c *app.RequestContext) {
 		c.Status(400)
 		return
 	}
-	data, status := b.call(ctx, valueRequest{a.ID, "", r.Action, r.Input})
+	legacy, err := eigenaccount.LegacyAgents(db, a.ID)
+	if err != nil {
+		c.Status(503)
+		return
+	}
+	data, status := b.call(ctx, valueRequest{Owner: a.ID, Action: r.Action, Input: r.Input, Legacy: legacy})
 	if status != 200 {
 		c.Status(status)
 		return

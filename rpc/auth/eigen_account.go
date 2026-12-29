@@ -25,6 +25,13 @@ func (s *AuthServiceImpl) ResolveEigenAccount(ctx context.Context, r *auth.Resol
 		out.BaseResp.Msg = "payment identity unavailable"
 		return out, nil
 	}
+	if a.Shared {
+		out.LegacyAgents, err = eigenaccount.LegacyAgents(db.DB.WithContext(ctx), a.ID)
+		if err != nil {
+			out.BaseResp.Code = 503
+			return out, nil
+		}
+	}
 	out.EigenAccountId = &a.ID
 	out.AccountVersion = &a.Version
 	out.Shared = &a.Shared

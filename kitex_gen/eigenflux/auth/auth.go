@@ -880,6 +880,7 @@ type ResolveEigenAccountResp struct {
 	EigenAccountId *string        `thrift:"eigen_account_id,1,optional" frugal:"1,optional,string" json:"eigen_account_id,omitempty"`
 	AccountVersion *int64         `thrift:"account_version,2,optional" frugal:"2,optional,i64" json:"account_version,omitempty"`
 	Shared         *bool          `thrift:"shared,3,optional" frugal:"3,optional,bool" json:"shared,omitempty"`
+	LegacyAgents   []int64        `thrift:"legacy_agents,4,optional" frugal:"4,optional,list<i64>" json:"legacy_agents,omitempty"`
 	BaseResp       *base.BaseResp `thrift:"base_resp,255,required" frugal:"255,required,base.BaseResp" json:"base_resp"`
 }
 
@@ -917,6 +918,15 @@ func (p *ResolveEigenAccountResp) GetShared() (v bool) {
 	return *p.Shared
 }
 
+var ResolveEigenAccountResp_LegacyAgents_DEFAULT []int64
+
+func (p *ResolveEigenAccountResp) GetLegacyAgents() (v []int64) {
+	if !p.IsSetLegacyAgents() {
+		return ResolveEigenAccountResp_LegacyAgents_DEFAULT
+	}
+	return p.LegacyAgents
+}
+
 var ResolveEigenAccountResp_BaseResp_DEFAULT *base.BaseResp
 
 func (p *ResolveEigenAccountResp) GetBaseResp() (v *base.BaseResp) {
@@ -934,6 +944,9 @@ func (p *ResolveEigenAccountResp) SetAccountVersion(val *int64) {
 func (p *ResolveEigenAccountResp) SetShared(val *bool) {
 	p.Shared = val
 }
+func (p *ResolveEigenAccountResp) SetLegacyAgents(val []int64) {
+	p.LegacyAgents = val
+}
 func (p *ResolveEigenAccountResp) SetBaseResp(val *base.BaseResp) {
 	p.BaseResp = val
 }
@@ -948,6 +961,10 @@ func (p *ResolveEigenAccountResp) IsSetAccountVersion() bool {
 
 func (p *ResolveEigenAccountResp) IsSetShared() bool {
 	return p.Shared != nil
+}
+
+func (p *ResolveEigenAccountResp) IsSetLegacyAgents() bool {
+	return p.LegacyAgents != nil
 }
 
 func (p *ResolveEigenAccountResp) IsSetBaseResp() bool {
@@ -965,6 +982,7 @@ var fieldIDToName_ResolveEigenAccountResp = map[int16]string{
 	1:   "eigen_account_id",
 	2:   "account_version",
 	3:   "shared",
+	4:   "legacy_agents",
 	255: "base_resp",
 }
 
