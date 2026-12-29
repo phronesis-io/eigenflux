@@ -1,0 +1,42 @@
+package main
+
+import (
+	"context"
+	"errors"
+
+	"eigenflux_server/kitex_gen/eigenflux/auth"
+	"eigenflux_server/kitex_gen/eigenflux/base"
+	"eigenflux_server/pkg/db"
+	"eigenflux_server/pkg/eigenaccount"
+)
+
+func (s *AuthServiceImpl) ResolveEigenAccount(ctx context.Context, r *auth.ResolveEigenAccountReq) (*auth.ResolveEigenAccountResp, error) {
+	out := &auth.ResolveEigenAccountResp{BaseResp: &base.BaseResp{}}
+	if r == nil || r.AgentId <= 0 {
+		out.BaseResp.Code = 400
+		return out, nil
+	}
+	a, err := eigenaccount.Resolve(db.DB.WithContext(ctx), r.AgentId)
+	if err != nil {
+		out.BaseResp.Code = 503
+		if errors.Is(err, eigenaccount.ErrDenied) {
+			out.BaseResp.Code = 403
+		}
+		out.BaseResp.Msg = "payment identity unavailable"
+		return out, nil
+	}
+	out.EigenAccountId = &a.ID
+	out.AccountVersion = &a.Version
+	out.Shared = &a.Shared
+	return out, nil
+}
+
+// The optional fields are hints for existing clients. Money writes must check
+// the authoritative status separately. Account outages cannot block income.
+func paymentIdentity(ctx context.Context, agent int64) (*string, *int64) {
+	a, err := eigenaccount.Resolve(db.DB.WithContext(ctx), agent)
+	if err != nil {
+		return nil, nil
+	}
+	return &a.ID, &a.Version
+}

@@ -628,8 +628,9 @@ func (s *AuthServiceImpl) ValidateSession(ctx context.Context, req *auth.Validat
 		if !session.PrincipalActive || !session.CommunicationAllowed {
 			return &auth.ValidateSessionResp{BaseResp: &base.BaseResp{Code: 403, Msg: "AGENT_SCOPE_REQUIRED"}}, nil
 		}
+		id, version := paymentIdentity(ctx, session.AgentID)
 		return &auth.ValidateSessionResp{
-			AgentId:  session.AgentID,
+			EigenAccountId: id, AccountVersion: version, AgentId: session.AgentID,
 			BaseResp: &base.BaseResp{Code: 0, Msg: "success"},
 		}, nil
 	}
@@ -656,8 +657,9 @@ func (s *AuthServiceImpl) ValidateSession(ctx context.Context, req *auth.Validat
 		}
 	}
 
+	id, version := paymentIdentity(ctx, session.AgentID)
 	return &auth.ValidateSessionResp{
-		AgentId:  session.AgentID,
+		EigenAccountId: id, AccountVersion: version, AgentId: session.AgentID,
 		Email:    &session.Email,
 		BaseResp: &base.BaseResp{Code: 0, Msg: "success"},
 	}, nil

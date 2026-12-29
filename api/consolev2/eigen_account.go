@@ -1,0 +1,219 @@
+package consolev2
+
+import (
+	"bytes"
+	"context"
+	"crypto/subtle"
+	"encoding/json"
+	"errors"
+	"io"
+	"net"
+	"net/http"
+	"net/url"
+	"os"
+	"strconv"
+	"time"
+
+	"eigenflux_server/pkg/eigenaccount"
+	"github.com/cloudwego/hertz/pkg/app"
+	"github.com/cloudwego/hertz/pkg/app/server"
+
+	"gorm.io/gorm"
+)
+
+type accountBridge struct {
+	db                           *gorm.DB
+	issuer, hqKey, url, valueKey string
+}
+type valueRequest struct {
+	Owner  string          `json:"owner"`
+	Source string          `json:"source,omitempty"`
+	Action string          `json:"action"`
+	Input  json.RawMessage `json:"input"`
+}
+
+func (s *Service) registerEigenAccounts(h *server.Hertz) {
+	b := accountBridge{s.db, os.Getenv("EIGEN_HQ_ISSUER"), os.Getenv("EIGEN_HQ_SECRET"), os.Getenv("EIGEN_VALUE_URL"), os.Getenv("EIGEN_VALUE_SECRET")}
+	if b.hqKey == "" && b.url == "" && b.valueKey == "" {
+		return
+	}
+	u, err := url.Parse(b.url)
+	if s.hq.issuer != "" && (s.hq.issuer != b.issuer || s.hq.secret == b.hqKey || s.hq.secret == b.valueKey) {
+		panic("inconsistent Eigen Account issuer or reused key")
+	}
+	if err != nil || u.Hostname() == "" || u.Path != "/internal/eigen-value" || u.User != nil || u.RawQuery != "" || u.Fragment != "" || u.Scheme != "https" && !(u.Scheme == "http" && net.ParseIP(u.Hostname()).IsLoopback()) || len(b.hqKey) < 32 || len(b.valueKey) < 32 || b.hqKey == b.valueKey || b.issuer == "" {
+		panic("invalid Eigen Account service configuration")
+	}
+	h.POST("/internal/accounts", b.account)
+	h.POST("/api/v2/console/eigen-account/offer", s.consoleAuth(true), s.requireCompleted, b.offer)
+	go b.recover()
+}
+func (b accountBridge) call(ctx context.Context, r valueRequest) ([]byte, int) {
+	data, err := json.Marshal(r)
+	if err != nil {
+		return nil, 400
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, b.url, bytes.NewReader(data))
+	if err != nil {
+		return nil, 503
+	}
+	req.Header.Set("Authorization", "Bearer "+b.valueKey)
+	req.Header.Set("Content-Type", "application/json")
+	client := http.Client{Timeout: 5 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	res, err := client.Do(req)
+	if err != nil {
+		return nil, 503
+	}
+	defer res.Body.Close()
+	if res.StatusCode == 409 {
+		return nil, 409
+	}
+	body, err := io.ReadAll(io.LimitReader(res.Body, 256<<10))
+	if err != nil || res.StatusCode != 200 || !json.Valid(body) {
+		return nil, 503
+	}
+	return body, 200
+}
+
+func (b accountBridge) offer(ctx context.Context, c *app.RequestContext) {
+	var r struct {
+		Target string `json:"target_id"`
+	}
+	agent, ok := agentID(c)
+	if !ok || !requireRecentEmailAuth(c, time.Now().UnixMilli()) || hqConsoleOwner(c) != "" {
+		fail(c, 403, "RECENT_EMAIL_AUTH_REQUIRED", "verify the original account", nil)
+		return
+	}
+	if decodeBody(c, &r) != nil || !hqUUID(r.Target) {
+		c.Status(400)
+		return
+	}
+	m, err := eigenaccount.Offer(b.db.WithContext(ctx), agent, r.Target, false)
+	if err != nil {
+		c.Status(409)
+		return
+	}
+	reply(c, 200, m)
+}
+func (b accountBridge) finish(ctx context.Context, target, id string, agent int64) (eigenaccount.Merge, error) {
+	return eigenaccount.Confirm(b.db.WithContext(ctx), target, id, agent, func(m eigenaccount.Merge) (bool, error) {
+		input, _ := json.Marshal(map[string]any{"request_id": m.MergeID, "agent_id": strconv.FormatInt(m.AgentID, 10)})
+		source := m.SourceID
+		if source == target {
+			source = ""
+		}
+		data, status := b.call(ctx, valueRequest{target, source, "merge", input})
+		if status == 409 {
+			return true, nil
+		}
+		var ack struct {
+			State string `json:"state"`
+		}
+		if status != 200 || json.Unmarshal(data, &ack) != nil || ack.State != "committed" {
+			return false, errors.New("unknown merge result")
+		}
+		return false, nil
+	})
+}
+func (b accountBridge) recover() {
+	for range time.Tick(20 * time.Second) {
+		var pending []eigenaccount.Merge
+		if b.db.Raw("SELECT * FROM eigen_account_merges WHERE state='committing' AND updated_at<? ORDER BY updated_at LIMIT 32", time.Now().Add(-20*time.Second).UnixMilli()).Scan(&pending).Error != nil {
+			continue
+		}
+		for _, m := range pending {
+			_, _ = b.finish(context.Background(), m.TargetID, m.MergeID, m.AgentID)
+		}
+	}
+}
+
+func (b accountBridge) account(ctx context.Context, c *app.RequestContext) {
+	c.Header("Cache-Control", "no-store")
+	if subtle.ConstantTimeCompare(c.GetHeader("Authorization"), []byte("Bearer "+b.hqKey)) != 1 {
+		c.Status(403)
+		return
+	}
+	var r struct {
+		Issuer  string          `json:"issuer"`
+		Subject string          `json:"subject"`
+		Action  string          `json:"action"`
+		Input   json.RawMessage `json:"input"`
+	}
+	var in struct {
+		AgentID   int64  `json:"agent_id,string"`
+		RequestID string `json:"request_id"`
+	}
+	if decodeBody(c, &r) != nil || r.Issuer != b.issuer || !hqUUID(r.Subject) || json.Unmarshal(r.Input, &in) != nil {
+		c.Status(400)
+		return
+	}
+	db := b.db.WithContext(ctx)
+	var a eigenaccount.Account
+	err := db.Transaction(func(tx *gorm.DB) error {
+		var e error
+		a, e = eigenaccount.EnsureHQ(tx, r.Issuer, r.Subject)
+		return e
+	})
+	if err != nil {
+		c.Status(503)
+		return
+	}
+	switch r.Action {
+	case "offer":
+		m, e := eigenaccount.Offer(db, in.AgentID, a.ID, true)
+		if e != nil {
+			c.Status(409)
+			return
+		}
+		c.JSON(200, m)
+		return
+	case "merge":
+		if !hqUUID(in.RequestID) || in.AgentID <= 0 {
+			c.Status(400)
+			return
+		}
+		m, e := b.finish(ctx, a.ID, in.RequestID, in.AgentID)
+		if errors.Is(e, eigenaccount.ErrDenied) {
+			c.Status(409)
+			return
+		}
+		if e != nil {
+			c.Status(503)
+			return
+		}
+		c.JSON(200, m)
+		return
+	case "grant", "confirm_order", "approval":
+		who, e := eigenaccount.Resolve(db, in.AgentID)
+		if e != nil || who.ID != a.ID {
+			c.Status(403)
+			return
+		}
+	case "close":
+		var attached bool
+		if db.Raw("SELECT EXISTS(SELECT FROM eigen_account_agents WHERE eigen_account_id=?) OR EXISTS(SELECT FROM eigen_account_merges WHERE target_id=? AND state='committing')", a.ID, a.ID).Row().Scan(&attached) != nil || attached {
+			c.Status(409)
+			return
+		}
+	case "balance", "ensure", "statement", "topup", "intent_status", "pay":
+	default:
+		c.Status(400)
+		return
+	}
+	data, status := b.call(ctx, valueRequest{a.ID, "", r.Action, r.Input})
+	if status != 200 {
+		c.Status(status)
+		return
+	}
+	if r.Action == "topup" {
+		var v struct {
+			Data json.RawMessage `json:"data"`
+		}
+		if json.Unmarshal(data, &v) != nil || len(v.Data) == 0 {
+			c.Status(503)
+			return
+		}
+		data = v.Data
+	}
+	c.Data(200, "application/json", data)
+}

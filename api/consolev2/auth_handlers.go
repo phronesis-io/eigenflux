@@ -25,6 +25,7 @@ import (
 	"eigenflux_server/pkg/activity"
 	"eigenflux_server/pkg/agentcard"
 	"eigenflux_server/pkg/agentidentity"
+	"eigenflux_server/pkg/eigenaccount"
 	"eigenflux_server/pkg/logger"
 	"eigenflux_server/pkg/reqinfo"
 	"eigenflux_server/pkg/runtimeidentity"
@@ -713,6 +714,15 @@ func (s *Service) provision(ctx context.Context, c *app.RequestContext) {
 					onboardingState, nextStep = "completed", 5
 					initialScopes = principalScopesForOnboarding(onboardingState)
 				}
+			}
+		}
+		if created || grant.Channel == hqChannel {
+			var issuer, subject string
+			if grant.Channel == hqChannel {
+				issuer, subject = hq.Issuer, hq.User
+			}
+			if _, err := eigenaccount.Attach(tx, agentID, issuer, subject); err != nil {
+				return err
 			}
 		}
 		grantUpdate := tx.Exec(`UPDATE agent_bootstrap_grants
