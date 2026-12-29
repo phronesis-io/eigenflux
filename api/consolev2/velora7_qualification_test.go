@@ -114,8 +114,10 @@ func TestVeloraCohortBoundariesPostgres(t *testing.T) {
 	require.Equal(t, veloraMetricStats{AgentID: 1}, scores["V001"])
 	refs, _, err = veloraLiveResults(tx, participants, 100, 201)
 	require.NoError(t, err)
-	require.Equal(t, veloraReferralStats{InvitedCount: 9, ReferralCount: 4, LifetimeReferralCount: 5,
-		PendingConnectionCount: 1, PendingActivityCount: 4}, refs["V001"])
+	// The two late installs are now connected. Their only posts predate
+	// installation, so both still need a qualifying action.
+	require.Equal(t, veloraReferralStats{InvitedCount: 9, ReferralCount: 2, LifetimeReferralCount: 3,
+		PendingConnectionCount: 1, PendingActivityCount: 6}, refs["V001"])
 }
 
 func TestVeloraSameAccountPostgres(t *testing.T) {
@@ -148,4 +150,31 @@ func TestVeloraSameAccountPostgres(t *testing.T) {
 	require.Equal(t, veloraReferralStats{InvitedCount: 1, ReferralCount: 1, LifetimeReferralCount: 1}, refs["V002"])
 	require.Equal(t, veloraMetricStats{AgentID: 1}, scores["V001"])
 	require.Equal(t, veloraMetricStats{AgentID: 2}, scores["V002"])
+}
+
+func TestVeloraActivityAfterInstallAndOnboarding(t *testing.T) {
+	tx, exec := veloraFixture(t)
+	exec(`
+		INSERT INTO agents(agent_id, invited_by_code)
+			VALUES (1, ''), (2, ''), (10, 'one'), (11, 'one'), (12, 'one'), (13, 'one');
+		INSERT INTO agent_onboarding_v2 SELECT agent_id, 'completed', 130 FROM agents;
+		INSERT INTO agent_install_receipts VALUES (10, 150), (12, 180), (13, 140);
+		INSERT INTO growth_agent_links VALUES (11,'late'), (12,'first'), (13,'second');
+		INSERT INTO install_tokens VALUES
+			('late','one',90,'installed',160,110),
+			('first','one',90,'installed',110,140),
+			('second','one',90,'installed',110,180);
+		INSERT INTO user_relations VALUES (11,2,1,159), (13,2,1,140);
+		INSERT INTO raw_items VALUES (1,10,149), (2,12,135), (3,12,140);
+		INSERT INTO processed_items SELECT item_id,3 FROM raw_items;
+		INSERT INTO broadcast_helpful VALUES (1,1,170), (2,1,170), (2,2,170), (3,1,170);
+	`)
+	participants := []veloraParticipant{{Slot: "V001", AgentID: 1, Code: "one"}}
+	refs, scores, err := veloraLiveResults(tx, participants, 100, 200)
+	require.NoError(t, err)
+	// Only 12 and 13 acted at or after both milestones. The earliest valid
+	// install proof wins, regardless of whether it was a receipt or token.
+	require.Equal(t, veloraReferralStats{InvitedCount: 4, ReferralCount: 2, LifetimeReferralCount: 2,
+		PendingActivityCount: 2}, refs["V001"])
+	require.Equal(t, veloraMetricStats{AgentID: 1, AuthorID: 12, ItemID: "3", HelpfulCount: 1, FriendCount: 1}, scores["V001"])
 }

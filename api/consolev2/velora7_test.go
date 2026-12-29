@@ -284,3 +284,40 @@ func TestVeloraHistoricalPersonalRowsPostgres(t *testing.T) {
 		}
 	}
 }
+
+func TestVeloraPublishedPeriodsAtBeijingMidnight(t *testing.T) {
+	db, check := hqTestTransaction(t)
+	check(db.Exec("CREATE TEMP TABLE velora7_snapshots (LIKE public.velora7_snapshots INCLUDING ALL)").Error)
+	periods, err := veloraSchedule(&config.Config{Velora7Periods: `[{"number":2,"start":"2027-02-01","end":"2027-02-20"}]`})
+	check(err)
+	p1, p2 := periods[0], periods[1]
+	check(db.Exec(`INSERT INTO velora7_snapshots (period_number,start_ms,end_ms,taken_ms,results)
+		VALUES (1,?,?,?,'{"archived":true}')`, p1.StartMS, p1.EndMS, p1.EndMS).Error)
+
+	for _, tc := range []struct {
+		now             int64
+		count           int
+		current, status string
+	}{
+		{p1.StartMS - 1, 0, "", ""},
+		{p1.StartMS, 1, "1", "active"},
+		{p1.EndMS - 1, 1, "1", "active"},
+		{p1.EndMS, 1, "1", "closed"},
+		{p2.StartMS - 1, 1, "1", "closed"},
+		{p2.StartMS, 2, "2", "active"},
+		{p2.EndMS - 1, 2, "2", "active"},
+		{p2.EndMS, 2, "2", "pending"},
+	} {
+		got, err := veloraAvailable(db, periods, tc.now)
+		require.NoError(t, err)
+		require.Len(t, got, tc.count)
+		if tc.count > 0 {
+			require.Equal(t, tc.current, got[0].ID)
+			require.Equal(t, tc.status, got[0].Status)
+		}
+		if tc.count == 2 {
+			require.Equal(t, "1", got[1].ID)
+			require.Equal(t, "closed", got[1].Status)
+		}
+	}
+}

@@ -37,16 +37,18 @@ const veloraCohortSQL = `
 		FROM candidates c JOIN agent_ownerships h ON h.agent_id=c.agent_id
 		JOIN agent_ownerships other ON other.issuer=h.issuer AND other.hq_user_id=h.hq_user_id
 		  AND other.agent_id<>c.agent_id
-	), registrations AS MATERIALIZED (
-		SELECT c.*, CASE WHEN o.completed_at IS NOT NULL AND (
-			receipt.agent_id IS NOT NULL OR EXISTS (
-				SELECT FROM growth_agent_links g JOIN install_tokens t ON t.token=g.install_ref
+	), milestones AS MATERIALIZED (
+		SELECT c.*, o.completed_at,
+			-- PostgreSQL LEAST ignores a missing proof. A token requires both
+			-- provisioning and the first successful installation report.
+			LEAST(receipt.acknowledged_at, (
+				SELECT MIN(GREATEST(t.provisioned_at, t.reported_at))
+				FROM growth_agent_links g JOIN install_tokens t ON t.token=g.install_ref
 				WHERE g.agent_id=c.agent_id AND t.invite_code=c.invited_by_code
 				  AND t.created_at<=c.created_at AND t.status='installed'
 				  AND t.provisioned_at>0 AND t.provisioned_at<c.end_ms
 				  AND t.reported_at>0 AND t.reported_at<c.end_ms
-			)
-		) THEN o.completed_at END AS connected_at
+			)) AS installed_at
 		FROM candidates c
 		LEFT JOIN agent_onboarding_v2 o ON o.agent_id=c.agent_id AND o.state='completed'
 			AND o.completed_at>=c.created_at AND o.completed_at<c.end_ms
@@ -57,6 +59,10 @@ const veloraCohortSQL = `
 			WHERE s.agent_id=c.agent_id AND (s.peer_id=c.owner_id
 			  OR (earlier.created_at, earlier.agent_id)<(c.created_at, c.agent_id))
 		)
+	), registrations AS (
+		SELECT m.*, CASE WHEN completed_at IS NOT NULL AND installed_at IS NOT NULL
+			THEN GREATEST(completed_at, installed_at) END AS connected_at
+		FROM milestones m
 	), referrals AS MATERIALIZED (
 		SELECT a.*, CASE
 			WHEN a.connected_at IS NULL THEN 'pending_connection'

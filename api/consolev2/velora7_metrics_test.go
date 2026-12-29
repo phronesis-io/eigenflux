@@ -78,3 +78,28 @@ func TestPostgresVeloraMetrics(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, int64(2), live["V001"].FriendCount)
 }
+
+func TestVeloraDecemberPostCanEarnJanuaryVotes(t *testing.T) {
+	tx, exec := veloraFixture(t)
+	// Beijing midnight on Dec 22, Jan 1 and Jan 23, respectively.
+	const start, newYear, end int64 = 1797868800000, 1798732800000, 1800633600000
+	exec(`
+		INSERT INTO agents(agent_id,invited_by_code,created_at) VALUES (10,'one',1797868800000);
+		INSERT INTO agent_onboarding_v2 VALUES (10,'completed',1797868800002);
+		INSERT INTO agent_install_receipts VALUES (10,1797868800001);
+		INSERT INTO raw_items VALUES (1,10,1798732799999),(2,10,1798732800000);
+		INSERT INTO processed_items SELECT item_id,3 FROM raw_items;
+		INSERT INTO feedback_logs VALUES (1,11,1,1798732799999,0),(1,12,2,1798732800001,1798732800000);
+		INSERT INTO broadcast_helpful VALUES
+			(1,12,1798732800002),(1,13,1800633599999),(1,14,1800633600000),
+			(2,11,1798732800000),(2,12,1798732800000);
+	`)
+	participants := []veloraParticipant{{Slot: "V001", AgentID: 1, Code: "one"}}
+	for _, tc := range []struct{ until, votes int64 }{{newYear, 1}, {newYear + 1, 2}, {end, 3}} {
+		referrals, metrics, err := veloraLiveResults(tx, participants, start, tc.until)
+		require.NoError(t, err)
+		require.Equal(t, int64(1), referrals["V001"].ReferralCount)
+		require.Equal(t, "1", metrics["V001"].ItemID)
+		require.Equal(t, tc.votes, metrics["V001"].HelpfulCount)
+	}
+}
