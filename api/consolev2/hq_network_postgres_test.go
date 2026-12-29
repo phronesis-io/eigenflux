@@ -271,6 +271,48 @@ func TestHQNetworkPostgres(t *testing.T) {
 	mainPID := mustParseInt64(t, existing["principal_id"].(string))
 	_, err = s.hqRenew(context.Background(), tx, mainPID, main, now, "")
 	check(err)
+	check(tx.Exec("SAVEPOINT before_inbox").Error)
+	t.Setenv("HQ_INBOX_TAKEOVER", "true")
+	if call(ma, "inbox_status", 200)["state"] != "disabled" {
+		t.Fatal("cannot claim without Feed V2")
+	}
+	s.enableFeed = true
+	if call(ma, "inbox_status", 200)["state"] != "idle" {
+		t.Fatal("an attached principal must not consume by default")
+	}
+	zero, one, two := int64(0), int64(1), int64(2)
+	ma.ConsumerVersion = &zero
+	for i := 0; i < 2; i++ {
+		if call(ma, "inbox_takeover", 200)["consumer_version"] != float64(1) {
+			t.Fatal("claim was not idempotent")
+		}
+	}
+	replacement.Agent = a.Agent
+	next, signer := device(replacement)
+	provision(issue(next, signer), 200)
+	if call(next, "inbox_status", 200)["state"] != "other" {
+		t.Fatal("restore stole delivery")
+	}
+	next.ConsumerVersion = &one
+	call(next, "inbox_takeover", 409)
+	call(next, "inbox_transfer", 200)
+	ma.ConsumerVersion = &one
+	call(ma, "inbox_release", 200)
+	call(ma, "inbox_takeover", 409)
+	count(1, "agent_ownerships WHERE agent_id=? AND consumer_principal_id<>? AND consumer_version=2", main, mainPID)
+	call(replacement, "revoke", 200)
+	count(1, "agent_ownerships WHERE agent_id=? AND consumer_principal_id IS NOT NULL AND consumer_version=2", main)
+	next.ConsumerVersion = &two
+	call(next, "inbox_release", 200)
+	call(next, "inbox_release", 200)
+	count(1, "agent_ownerships WHERE agent_id=? AND consumer_principal_id IS NULL AND consumer_version=3", main)
+	count(1, "agent_principals WHERE agent_id=? AND hq_session_id IS NULL AND status='active'", main)
+	check(tx.Exec("ROLLBACK TO SAVEPOINT before_inbox").Error)
+	ma.ConsumerVersion = &zero
+	call(ma, "inbox_takeover", 200)
+	call(ma, "inbox_cancel", 200)
+	count(1, "agent_ownerships WHERE agent_id=? AND consumer_principal_id IS NULL AND consumer_version=2", main)
+	check(tx.Exec("ROLLBACK TO SAVEPOINT before_inbox").Error)
 	call(a, "revoke", 200)
 	count(0, "agent_credential_sessions c JOIN agent_principals p USING(principal_id) WHERE p.hq_session_id=? AND c.revoked_at IS NULL", a.Session)
 	count(1, "agent_principals WHERE agent_id=? AND hq_session_id IS NULL AND status='active'", main)

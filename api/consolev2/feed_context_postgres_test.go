@@ -2,6 +2,7 @@ package consolev2
 
 import (
 	"context"
+	"eigenflux_server/api/middleware"
 	"net/http"
 	"os"
 	"testing"
@@ -75,6 +76,28 @@ func TestFeedV2ControlContextPostgres(t *testing.T) {
 		exec(statement)
 	}
 	exec(`INSERT INTO agent_context_revisions VALUES (42, 1, '{"context_revision":1,"intent_actions":[]}')`)
+	t.Run("paused Inbox retains personalization without fetching", func(t *testing.T) {
+		exec("INSERT INTO agent_onboarding_v2 VALUES (42,'completed',1)")
+		exec("INSERT INTO agent_feed_v2_settings VALUES (42,900)")
+		svc := &Service{db: tx, feedClient: &contextFeedClient{}}
+		h := server.New()
+		h.POST("/feed", func(ctx context.Context, c *app.RequestContext) {
+			c.Set("agent_id", int64(42))
+			c.Set(middleware.InboxPaused, true)
+			svc.pullFeedV2(ctx, c)
+		})
+		status, payload, _ := performJSON(t, h, http.MethodPost, "/feed", pullFeedRequest{})
+		data, ok := payload["data"].(map[string]any)
+		if !ok || status != 200 || data["schema_version"] != "feed.v2" || len(data["items"].([]any)) != 0 || data["has_more"] != false ||
+			data["cadence"].(map[string]any)["poll_interval_seconds"] != float64(900) || data["control_context_snapshot"] == nil {
+			t.Fatalf("invalid paused page: %v", payload)
+		}
+		var n int64
+		if err := tx.Raw("SELECT count(*) FROM agent_feed_exposures").Scan(&n).Error; err != nil || n != 0 {
+			t.Fatalf("paused exposure: %d %v", n, err)
+		}
+		exec("TRUNCATE agent_feed_v2_settings")
+	})
 	baseline := `{"input_origin":"baseline","fallback_reason":"empty_agent_context"}`
 	aligned := `{"input_origin":"agent_context"}`
 	revision, staleRevision := int64(1), int64(0)

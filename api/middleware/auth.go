@@ -100,7 +100,7 @@ func AuthMiddleware() app.HandlerFunc {
 		if resp.Email != nil {
 			ctx = metainfo.WithPersistentValue(ctx, reqinfo.KeyEmail, *resp.Email)
 		}
-		c.Next(ctx)
+		ServeInbox(ctx, c, db.DB, resp.AgentId, 0)
 		ObserveSuccessfulAgentRequest(ctx, c, db.DB, resp.AgentId, requestStartedAt, true)
 	}
 }

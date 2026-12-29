@@ -749,7 +749,7 @@ func (s *Service) agentAuthAny(requiredScopes ...string) app.HandlerFunc {
 		c.Set("agent_credential_session_id", principal.SessionID)
 		c.Set("agent_scopes", principal.Scopes)
 		go agentcard.TouchLastActive(context.Background(), s.redisClient, principal.AgentID)
-		c.Next(ctx)
+		middleware.ServeInbox(ctx, c, s.db, principal.AgentID, principal.PrincipalID)
 		middleware.ObserveSuccessfulAgentRequest(ctx, c, s.db, principal.AgentID, requestStartedAt, false)
 	}
 }

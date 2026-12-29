@@ -2,10 +2,13 @@ package push
 
 import (
 	"context"
+	"eigenflux_server/pkg/db"
+	"eigenflux_server/pkg/inboxowner"
 	"encoding/json"
 	"fmt"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/hertz-contrib/websocket"
 	"github.com/redis/go-redis/v9"
@@ -177,26 +180,48 @@ func Run(ctx context.Context, rdb *redis.Client, pmClient pmservice.Client, noti
 	pubsub := rdb.Subscribe(ctx, pmChannel, notificationChannel)
 	defer pubsub.Close()
 
-	// Initial fetch on connect.
-	pushInitial(ctx, pmClient, conn)
-	pushPendingNotifications(ctx, notificationClient, conn)
-
+	// HQ consumes over HTTP. An external socket keeps its ping/pong and
+	// subscriptions, but must not call FetchPM (which marks messages read).
+	paused := false
+	deliver := func(msg *redis.Message) {
+		allowed, done, err := inboxowner.Guard(ctx, db.DB, conn.AgentID, 0, "")
+		if err != nil || !allowed {
+			paused = true
+			return
+		}
+		defer done()
+		if msg == nil || paused {
+			paused = false
+			pushInitial(ctx, pmClient, conn)
+			pushPendingNotifications(ctx, notificationClient, conn)
+		}
+		if msg != nil {
+			if msg.Channel == notificationChannel {
+				pushPendingNotifications(ctx, notificationClient, conn)
+			} else {
+				fetchAndPush(ctx, pmClient, conn, msg.Payload)
+			}
+		}
+	}
+	deliver(nil)
 	ch := pubsub.Channel()
+	retry := time.NewTicker(30 * time.Second)
+	defer retry.Stop()
 	for {
 		select {
 		case <-conn.Done:
 			return
 		case <-ctx.Done():
 			return
+		case <-retry.C:
+			if paused {
+				deliver(nil)
+			}
 		case msg, ok := <-ch:
 			if !ok {
 				return
 			}
-			if msg.Channel == notificationChannel {
-				pushPendingNotifications(ctx, notificationClient, conn)
-			} else {
-				fetchAndPush(ctx, pmClient, conn, msg.Payload)
-			}
+			deliver(msg)
 		}
 	}
 }

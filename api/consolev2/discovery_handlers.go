@@ -4,6 +4,7 @@ import (
 	"context"
 	"eigenflux_server/api/commissionaccess"
 	sortapi "eigenflux_server/kitex_gen/eigenflux/sort"
+	"eigenflux_server/pkg/inboxowner"
 	"eigenflux_server/rpc/sort/discovery"
 	"eigenflux_server/rpc/sort/discovery/transport"
 	"encoding/json"
@@ -45,6 +46,24 @@ func (s *Service) RegisterDiscovery(h *server.Hertz, access *commissionaccess.Al
 			if commissionScope && !access.Allows(owner) {
 				discoveryHTTP(c, transport.Response(nil, discovery.Failure(403, "commission_access_denied")))
 				return
+			}
+			if operation == "recommendation" {
+				broadcasts := len(r.SourceKinds) == 0
+				for _, k := range r.SourceKinds {
+					broadcasts = broadcasts || k == discovery.Broadcast
+				}
+				if broadcasts {
+					allowed, done, err := inboxowner.Guard(ctx, s.db, owner, c.GetInt64("principal_id"), "")
+					if err != nil {
+						discoveryHTTP(c, transport.Response(nil, discovery.Failure(503, "inbox_unavailable")))
+						return
+					}
+					if !allowed {
+						discoveryHTTP(c, transport.Response(discovery.PublicResponse(discovery.Response{Mode: discovery.Recommendation, PipelineVersion: discovery.PipelineVersion, Status: "exhausted", Items: []discovery.ResultItem{}}), nil))
+						return
+					}
+					defer done()
+				}
 			}
 			key := string(c.GetHeader("Idempotency-Key"))
 			req := &sortapi.DiscoveryReq{AgentId: owner, Operation: operation, Payload: string(raw), IdempotencyKey: &key}
