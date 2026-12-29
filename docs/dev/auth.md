@@ -479,5 +479,9 @@ HQ sessions use the existing signed provision, console handoff and onboarding ro
 Do not transfer managed principals, reuse child aliases for email login, or remove ownership
 on local disconnect. Migration rollback refuses to discard ownership rows.
 
+[HQ Bot recovery](api_endpoints.md#hq-bot-recovery) reads ownership by
+issuer, HQ account and verified Agent IDs. A revoked device can be replaced
+using the same child UUID without increasing the owner's child count.
+
 Use a fully migrated loopback test database via `PG_DSN` and run
 `go test ./api/consolev2 -run 'Test(HQNetworkPostgres|PostgresHQHandoff)'` to check the bridge.

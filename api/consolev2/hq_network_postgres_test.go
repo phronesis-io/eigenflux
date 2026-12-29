@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strconv"
 	"testing"
 	"time"
@@ -25,13 +26,15 @@ func TestHQNetworkPostgres(t *testing.T) {
 		return hqRequest{hqProof: hqProof{Issuer: "https://hq.example.test", User: uuid.NewString(), Session: uuid.NewString(), Verified: now, Expires: now + 3600000, Key: "main"}, Email: uuid.NewString() + "@example.test"}
 	}
 	a, b := owner(), owner()
+	replacement := a
+	replacement.Session = uuid.NewString()
 	callback := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var p hqProof
 		if r.Header.Get("Authorization") != "Bearer "+secret || json.NewDecoder(r.Body).Decode(&p) != nil {
 			w.WriteHeader(403)
 			return
 		}
-		for _, user := range []hqRequest{a, b} {
+		for _, user := range []hqRequest{a, b, replacement} {
 			if user.User == p.User && user.Session == p.Session && user.Issuer == p.Issuer {
 				_ = json.NewEncoder(w).Encode(map[string]any{"active": true, "email": user.Email})
 				return
@@ -170,13 +173,38 @@ func TestHQNetworkPostgres(t *testing.T) {
 	extra.Key, extra.Agent, extra.Create = uuid.NewString(), "", true
 	provision(issue(extra, extraKey), 409)
 	count(3, "agent_ownerships WHERE hq_user_id=?", a.User)
+	// A replacement device knows only the session subject and the Agent IDs
+	// from HQ. No old device key, email input or enrollment grants are needed.
+	lookup := hqRequest{hqProof: hqProof{Issuer: a.Issuer, User: a.User, Session: replacement.Session},
+		AgentIDs: []string{a.Agent, first.Agent, b.Agent}}
+	expectRoster := func(active bool) {
+		t.Helper()
+		want := map[string]any{}
+		if active {
+			want[a.Agent] = map[string]any{"identity_key": "main", "agent_name": "Original"}
+			want[first.Agent] = map[string]any{"identity_key": first.Key, "agent_name": "HQ Test"}
+		}
+		got := call(lookup, "bot_identities", 200)
+		if !reflect.DeepEqual(got, map[string]any{"identities": want}) {
+			t.Fatalf("unexpected identity projection: %v", got)
+		}
+	}
+	expectRoster(true)
+	bad := lookup
+	bad.Session = b.Session
+	call(bad, "bot_identities", 403)
+	bad = lookup
+	bad.AgentIDs = []string{"01"}
+	call(bad, "bot_identities", 400)
 	check(tx.Exec("SAVEPOINT before_disable").Error)
 	check(tx.Exec("UPDATE agent_ownerships SET status='disabled' WHERE agent_id=?", main).Error)
+	expectRoster(false)
 	call(first, "resolve", 409)
 	count(0, "agent_credential_sessions c JOIN agent_principals p USING(principal_id) WHERE p.hq_session_id=? AND c.revoked_at IS NULL", a.Session)
 	provision(req, 401)
 	check(tx.Exec("ROLLBACK TO SAVEPOINT before_disable").Error)
 	check(tx.Exec("UPDATE agent_principals SET status='suspended' WHERE agent_id=? AND hq_session_id IS NULL", main).Error)
+	expectRoster(false)
 	call(first, "resolve", 409)
 	count(0, "agent_principals WHERE hq_session_id=? AND hq_expires_at>0", a.Session)
 	check(tx.Exec("ROLLBACK TO SAVEPOINT before_disable").Error)
@@ -185,6 +213,7 @@ func TestHQNetworkPostgres(t *testing.T) {
 	call(first, "resolve", 403)
 	count(0, "agent_credential_sessions c JOIN agent_principals p USING(principal_id) WHERE p.agent_id=? AND c.revoked_at IS NULL", first.Agent)
 	count(1, "agent_ownerships WHERE agent_id=?", first.Agent)
+	expectRoster(true)
 	mainPID := mustParseInt64(t, existing["principal_id"].(string))
 	_, err = s.hqRenew(context.Background(), tx, mainPID, main, now, "")
 	check(err)
@@ -195,6 +224,20 @@ func TestHQNetworkPostgres(t *testing.T) {
 	if _, err = s.hqRenew(context.Background(), tx, mainPID, main, now, ""); err == nil {
 		t.Fatal("revoked device active")
 	}
+	// Recover without the old principal or create=true. The account is
+	// already at its child limit, so minting a new child cannot pass.
+	owned := call(lookup, "bot_identities", 200)["identities"].(map[string]any)
+	replacement.Key = owned[first.Agent].(map[string]any)["identity_key"].(string)
+	replacement.Agent = first.Agent
+	if call(replacement, "resolve", 200)["agent_id"] != first.Agent {
+		t.Fatal("recovered a different Agent")
+	}
+	restored, signingKey := device(replacement)
+	recovered := provision(issue(restored, signingKey), 200)
+	if recovered["created"] != false || recovered["agent_id"] != first.Agent {
+		t.Fatal("replacement device failed to reuse the original child")
+	}
+	count(3, "agent_ownerships WHERE hq_user_id=?", a.User)
 	call(a, "delete_check", 409)
 	call(owner(), "delete_check", 200)
 	// A plain browser login on a previously HQ-only Agent owns a separate session.

@@ -332,8 +332,10 @@ class CommissionRoutesTest(unittest.TestCase):
         self.assertEqual(hq.last_authorization, headers["Authorization"])
         self.assertIsNone(hq.last_cookie)
         self.assertNotIn("X-CSRF-Token", hq.last_headers)
-        for route in ("/auth/bots/sync", "/auth/bots/avatars"):
-            self.assertEqual(self.request("POST", route, headers), (200, ["hq", "POST", route]))
+        for method, route in (("POST", "/auth/bots/sync"), ("POST", "/auth/bots/avatars"),
+                              ("GET", "/auth/bots?cursor=abc")):
+            self.assertEqual(self.request(method, route, headers), (200, ["hq", method, route]))
+            self.assertEqual(hq.last_authorization, headers["Authorization"])
             self.assertIsNone(hq.last_cookie)
             self.assertNotIn("X-HQ-Agent-ID", hq.last_headers)
             self.assertNotIn("X-HQ-Bot-Proxy", hq.last_headers)

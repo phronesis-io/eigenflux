@@ -131,6 +131,12 @@ Deploy the following components in order before enabling the HQ client.
 
 ### HQ Bot links via the shared gateway
 
+For account recovery, deploy the internal `bot_identities` action first.
+Apply HQ migration 000008, deploy the HQ service and check its readiness
+before enabling `GET /auth/bots` in Caddy. Verify that EF can reach the
+private HQ session callback. Leave the internal route private. See the
+[recovery contract](dev/api_endpoints.md#hq-bot-recovery).
+
 Deploy the Console session check and the HQ Bot service before enabling the
 gateway routes. Set a dedicated `HQ_BOT_PROXY_TOKEN` in **Caddy and the HQ
 service** using the same 32 random bytes encoded as hex. Use a different value

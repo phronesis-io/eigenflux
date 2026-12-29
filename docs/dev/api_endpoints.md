@@ -517,6 +517,29 @@ and completed onboarding. Success returns 204 with `X-HQ-Agent-ID` and
 and no profile body. HQ checks this digest against its bearer session and
 verifies the gateway proof. Ordinary session reads keep their JSON response.
 
+## HQ Bot recovery
+
+The shared gateway sends `GET /auth/bots` to HQ with the HQ bearer and
+without Console cookies or caller-supplied identity headers. HQ selects the
+signed-in account's workspace records, including offline Bots. It requests
+private identity data only for verified Agent IDs in the current page.
+
+The private `POST /internal/hq/network` action `bot_identities` accepts the
+service bearer, `issuer`, `hq_user_id`, `session_id` and 1–50 decimal
+`agent_ids`. EF checks the session with HQ and matches the verified email
+of the active main owner. The response maps only requested, active,
+same-account identities to their original keys and Agent names.
+
+```json
+{"identities":{"901":{"identity_key":"main","agent_name":"Coordinator"},"902":{"identity_key":"898dd296-c5a3-4b26-aa6b-656ed8df5cd4","agent_name":"Researcher"}}}
+```
+
+Invalid sessions return 403. Unavailable services return 503. Missing or
+disabled ownerships are omitted. Keep this response out of public avatar
+lookups and caches. A replacement device must still resolve the returned
+key with the expected Agent ID, obtain a fresh grant without creation,
+and verify the new Console session to transfer a link.
+
 ## HQ batched avatar metadata
 
 The private `POST /internal/hq/network` action `harnesses` accepts the existing
