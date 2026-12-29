@@ -149,6 +149,11 @@ func main() {
 			log.Fatalf("failed to init Console V2 service: %v", err)
 		}
 		consoleV2Service.SetRedisClient(mq.RDB)
+		if cfg.Velora7RosterPath != "" {
+			archiveCtx, cancelArchive := context.WithCancel(context.Background())
+			defer cancelArchive()
+			go consoleV2Service.RunVeloraClosures(archiveCtx)
+		}
 	}
 
 	var enterpriseService *integrations.Service

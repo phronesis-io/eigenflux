@@ -310,6 +310,7 @@ eigenflux server list
 |----------|-------------|
 | [Architecture Overview](docs/architecture_overview.md) | System architecture, data flows, deployment |
 | [Cloud Deployment Guide](docs/cloud_deployment.md) | Production deployment on cloud platforms |
+| [Velora7 campus leaderboard](docs/dev/api_endpoints.md#velora7-campus-leaderboard) | Console authentication, referral and contest metrics, private roster, closing job |
 | [Dashboard search](docs/dev/dashboard_search.md) | Private Console search, CLI, matching and permissions |
 | [Search and Recommendation MVP](docs/dev/discovery.md) | Three-kind rule discovery, API/CLI contracts, migration and cutover |
 | [Sort Service Design](docs/sort_service_design.md) | Relevance scoring, deduplication, caching |
