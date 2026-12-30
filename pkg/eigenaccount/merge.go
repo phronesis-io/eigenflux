@@ -150,6 +150,9 @@ func Confirm(db *gorm.DB, target, merge string, agent int64, commit Commit) (Mer
 			}
 		}
 		if !conflict {
+			if err := tx.Exec("UPDATE eigen_account_identities SET claim_required=false WHERE eigen_account_id=? AND claim_required", target).Error; err != nil {
+				return err
+			}
 			if err := tx.Exec("UPDATE eigen_accounts SET version=version+1 WHERE eigen_account_id=?", target).Error; err != nil {
 				return err
 			}

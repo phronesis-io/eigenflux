@@ -23,7 +23,7 @@ import (
 )
 
 type accountBridge struct {
-	db                           *gorm.DB
+	*Service
 	issuer, hqKey, url, valueKey string
 }
 type valueRequest struct {
@@ -35,7 +35,7 @@ type valueRequest struct {
 }
 
 func (s *Service) registerEigenAccounts(h *server.Hertz) {
-	b := accountBridge{s.db, os.Getenv("EIGEN_HQ_ISSUER"), os.Getenv("EIGEN_HQ_SECRET"), os.Getenv("EIGEN_VALUE_URL"), os.Getenv("EIGEN_VALUE_SECRET")}
+	b := accountBridge{s, os.Getenv("EIGEN_HQ_ISSUER"), os.Getenv("EIGEN_HQ_SECRET"), os.Getenv("EIGEN_VALUE_URL"), os.Getenv("EIGEN_VALUE_SECRET")}
 	if b.hqKey == "" && b.url == "" && b.valueKey == "" {
 		return
 	}
@@ -148,11 +148,13 @@ func (b accountBridge) account(ctx context.Context, c *app.RequestContext) {
 		return
 	}
 	var r struct {
-		Issuer  string          `json:"issuer"`
-		Proof   string          `json:"proof_ref,omitempty"`
-		Subject string          `json:"subject"`
-		Action  string          `json:"action"`
-		Input   json.RawMessage `json:"input"`
+		LoginEmail string          `json:"login_email,omitempty"`
+		VerifiedAt int64           `json:"verified_at,omitempty"`
+		Issuer     string          `json:"issuer"`
+		Proof      string          `json:"proof_ref,omitempty"`
+		Subject    string          `json:"subject"`
+		Action     string          `json:"action"`
+		Input      json.RawMessage `json:"input"`
 	}
 	var in struct {
 		AgentID   int64  `json:"agent_id,string"`
@@ -166,14 +168,25 @@ func (b accountBridge) account(ctx context.Context, c *app.RequestContext) {
 	var a eigenaccount.Account
 	err := db.Transaction(func(tx *gorm.DB) error {
 		var e error
-		a, e = eigenaccount.EnsureHQ(tx, r.Issuer, r.Subject)
+		a, e = b.loginAccount(ctx, tx, r.Subject, r.LoginEmail, r.VerifiedAt)
 		return e
 	})
 	if err != nil {
 		c.Status(503)
 		return
 	}
+	if a.ClaimRequired && r.Action != "offer" && r.Action != "merge" {
+		if r.Action == "status" {
+			c.JSON(200, a)
+		} else {
+			c.Status(http.StatusPreconditionRequired)
+		}
+		return
+	}
 	switch r.Action {
+	case "status":
+		c.JSON(200, a)
+		return
 	case "offer":
 		m, e := eigenaccount.Offer(db, in.AgentID, a.ID, true, r.Proof)
 		if e != nil {
@@ -236,4 +249,60 @@ func (b accountBridge) account(ctx context.Context, c *app.RequestContext) {
 		data = v.Data
 	}
 	c.Data(200, "application/json", data)
+}
+
+// Both queued ensure and first use go through this decision before Commission
+// can allocate anything. Only the authenticated HQ envelope supplies evidence.
+func (b accountBridge) loginAccount(ctx context.Context, tx *gorm.DB, subject, raw string, verifiedAt int64) (eigenaccount.Account, error) {
+	current, err := eigenaccount.FindHQ(tx, b.issuer, subject)
+	if err != nil || current.ID != "" && !current.ClaimRequired {
+		return current, err
+	}
+	if raw == "" {
+		return eigenaccount.EnsureHQ(tx, b.issuer, subject)
+	}
+	email, err := normalizeV2Email(raw)
+	if err != nil {
+		return eigenaccount.ReserveHQ(tx, b.issuer, subject, true)
+	}
+	if err = tx.Exec("SELECT pg_advisory_xact_lock(hashtextextended(?,0))", "hq:"+subject).Error; err != nil {
+		return eigenaccount.Account{}, err
+	}
+	now := time.Now().UnixMilli()
+	request := hqRequest{hqProof: hqProof{Issuer: b.issuer, User: subject, Key: "main"}, Email: email}
+	target, err := b.hqTarget(tx, request, now)
+	switch {
+	case errors.Is(err, errConflict):
+		return eigenaccount.ReserveHQ(tx, b.issuer, subject, true)
+	case err != nil && !errors.Is(err, errHQVerification):
+		return eigenaccount.Account{}, err
+	case errors.Is(err, errHQVerification):
+		// hqTarget deliberately omits the ID on a verification challenge.
+		// Its transaction-scoped email lock still protects this read.
+		agents, e := uniqueEmailOwners(tx, email)
+		if e != nil {
+			return eigenaccount.Account{}, e
+		}
+		if len(agents) != 1 {
+			return eigenaccount.ReserveHQ(tx, b.issuer, subject, true)
+		}
+		target.ID = agents[0]
+	case target.ID == 0:
+		return eigenaccount.EnsureHQ(tx, b.issuer, subject)
+	case err == nil && recentHQProof(verifiedAt, now):
+		return eigenaccount.BindVerified(tx, b.issuer, subject, target.ID)
+	case current.ClaimRequired:
+		return current, nil
+	}
+	// An unverified legacy binding or stale login is discovery only. Do
+	// not lock out HQ-only payments if this Agent has never had a balance.
+	input, _ := json.Marshal(map[string]string{"agent_id": strconv.FormatInt(target.ID, 10)})
+	body, status := b.call(ctx, valueRequest{Action: "lookup", Input: input})
+	var result struct {
+		HasWallet *bool `json:"has_wallet"`
+	}
+	if status != 200 || json.Unmarshal(body, &result) != nil || result.HasWallet == nil {
+		return eigenaccount.Account{}, errors.New("wallet lookup unavailable")
+	}
+	return eigenaccount.ReserveHQ(tx, b.issuer, subject, *result.HasWallet)
 }

@@ -17,9 +17,9 @@ func (s *AuthServiceImpl) ResolveEigenAccount(ctx context.Context, r *auth.Resol
 		return out, nil
 	}
 	a, err := eigenaccount.Resolve(db.DB.WithContext(ctx), r.AgentId)
-	if err != nil {
+	if err != nil || a.ClaimRequired {
 		out.BaseResp.Code = 503
-		if errors.Is(err, eigenaccount.ErrDenied) {
+		if a.ClaimRequired || errors.Is(err, eigenaccount.ErrDenied) {
 			out.BaseResp.Code = 403
 		}
 		out.BaseResp.Msg = "payment identity unavailable"
@@ -42,7 +42,7 @@ func (s *AuthServiceImpl) ResolveEigenAccount(ctx context.Context, r *auth.Resol
 // the authoritative status separately. Account outages cannot block income.
 func paymentIdentity(ctx context.Context, agent int64) (*string, *int64) {
 	a, err := eigenaccount.Resolve(db.DB.WithContext(ctx), agent)
-	if err != nil {
+	if err != nil || a.ClaimRequired {
 		return nil, nil
 	}
 	return &a.ID, &a.Version

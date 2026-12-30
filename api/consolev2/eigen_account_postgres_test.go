@@ -1,7 +1,11 @@
 package consolev2
 
 import (
+	"context"
 	"errors"
+	"net/http"
+	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -104,5 +108,93 @@ func TestEigenAccountRejectsStaleOfferAndDisabledLegacyOwner(t *testing.T) {
 	check(err)
 	if len(ids) > 0 {
 		t.Fatal("disabled owner eligible for adoption")
+	}
+}
+func TestEigenAccountLoginMatchesOnlyVerifiedOwners(t *testing.T) {
+	tx, check := hqTestTransaction(t)
+	now := time.Now().UnixMilli()
+	s := &Service{db: tx, idgen: &fixedIDGenerator{id: time.Now().UnixNano()}, otpPepper: "otp-test"}
+	lookup := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer test-value" {
+			w.WriteHeader(403)
+			return
+		}
+		w.Write([]byte(`{"has_wallet":true}`))
+	}))
+	defer lookup.Close()
+	b := accountBridge{Service: s, issuer: "https://hq.example", valueKey: "test-value", url: lookup.URL}
+	login := func(uid, email string, at int64) eigenaccount.Account {
+		a, err := b.loginAccount(context.Background(), tx, uid, email, at)
+		check(err)
+		return a
+	}
+	fixture := func() (int64, string) {
+		addr := uuid.NewString() + "@gmail.com"
+		agent, _, err := s.resolveSwitchEmail(tx, addr, now)
+		check(err)
+		return agent, addr
+	}
+	uid := uuid.NewString()
+	agent, email := fixture()
+	orig, err := eigenaccount.Resolve(tx, agent)
+	check(err)
+	first := login(uid, "  "+strings.ToUpper(email)+" ", now)
+	if first.ID != orig.ID || first.ClaimRequired || !first.Shared || first != login(uid, email, now) || first != login(uid, "other@gmail.com", now) || first != login(uid, "", 0) {
+		t.Fatalf("standalone account was replaced: %+v %+v", orig, first)
+	}
+	var n int
+	check(tx.Raw("SELECT count(*) FROM agent_ownerships WHERE agent_id=?", agent).Row().Scan(&n))
+	if n != 0 {
+		t.Fatal("payment match enrolled an Agent")
+	}
+	group, err := eigenaccount.LegacyAgents(tx, first.ID)
+	check(err)
+	if len(group) != 1 || group[0] != agent {
+		t.Fatal(group)
+	}
+	foreign := login(uuid.NewString(), email, now)
+	if !foreign.ClaimRequired || foreign.ID == first.ID {
+		t.Fatal("same email gave a second HQ subject access")
+	}
+	if a := login(uuid.NewString(), uuid.NewString()+"@gmail.com", now); a.ClaimRequired || !a.Shared {
+		t.Fatal(a)
+	}
+
+	agent, email = fixture()
+	uid = uuid.NewString()
+	orig, err = eigenaccount.Resolve(tx, agent)
+	check(err)
+	pending := login(uid, email, now-600000)
+	if !pending.ClaimRequired || pending.ID == orig.ID || pending != login(uid, "", 0) {
+		t.Fatal("weak evidence opened a ledger")
+	}
+	if fresh := login(uid, email, now); fresh.ID != orig.ID || fresh.ClaimRequired {
+		t.Fatal(fresh)
+	}
+	agent, email = fixture()
+	check(tx.Exec("UPDATE agent_email_bindings SET verification_state='legacy_unverified',verified_at=NULL WHERE agent_id=?", agent).Error)
+	uid = uuid.NewString()
+	pending = login(uid, email, now)
+	if !pending.ClaimRequired {
+		t.Fatal("unverified EF owner accepted")
+	}
+	offer, err := eigenaccount.Offer(tx, agent, pending.ID, false, "console-otp")
+	check(err)
+	_, err = eigenaccount.Confirm(tx, pending.ID, offer.MergeID, agent, func(eigenaccount.Merge) (bool, error) { return false, nil })
+	check(err)
+	if done := login(uid, "", 0); done.ClaimRequired || done.ID != pending.ID {
+		t.Fatal(done)
+	}
+	_, email = fixture()
+	b.url = lookup.URL + "/broken"
+	lookup.Close()
+	uid = uuid.NewString()
+	if _, err = b.loginAccount(context.Background(), tx, uid, email, 0); err == nil {
+		t.Fatal("lookup failure failed open")
+	}
+	absent, err := eigenaccount.FindHQ(tx, b.issuer, uid)
+	check(err)
+	if absent.ID != "" {
+		t.Fatal("failed lookup allocated an identity")
 	}
 }

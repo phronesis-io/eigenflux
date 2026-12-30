@@ -12,9 +12,10 @@ import (
 var ErrDenied = errors.New("account unavailable")
 
 type Account struct {
-	ID      string `json:"eigen_account_id"`
-	Version int64  `json:"version"`
-	Shared  bool   `json:"shared"`
+	ClaimRequired bool   `json:"claim_required"`
+	ID            string `json:"eigen_account_id"`
+	Version       int64  `json:"version"`
+	Shared        bool   `json:"shared"`
 }
 
 func create(tx *gorm.DB) (string, error) {
@@ -25,7 +26,8 @@ func create(tx *gorm.DB) (string, error) {
 
 func active(tx *gorm.DB, id string) (Account, error) {
 	var a Account
-	q := tx.Raw(`SELECT eigen_account_id AS id,version,EXISTS(SELECT FROM eigen_account_identities i WHERE i.eigen_account_id=e.eigen_account_id) AS shared
+	q := tx.Raw(`SELECT eigen_account_id AS id,version,EXISTS(SELECT FROM eigen_account_identities i WHERE i.eigen_account_id=e.eigen_account_id) AS shared,
+ EXISTS(SELECT FROM eigen_account_identities i WHERE i.eigen_account_id=e.eigen_account_id AND claim_required) AS claim_required
  FROM eigen_accounts e WHERE eigen_account_id=? AND status='active'`, id).Scan(&a)
 	if q.Error != nil {
 		return a, q.Error
@@ -36,27 +38,48 @@ func active(tx *gorm.DB, id string) (Account, error) {
 	return a, nil
 }
 
-// EnsureHQ must be called within a transaction, with a server-authenticated subject.
-func EnsureHQ(tx *gorm.DB, issuer, subject string) (Account, error) {
+func lockSubject(tx *gorm.DB, issuer, subject string) error {
 	if u, err := uuid.Parse(subject); issuer == "" || err != nil || u == uuid.Nil || u.String() != subject {
-		return Account{}, ErrDenied
+		return ErrDenied
 	}
 	if err := tx.Exec("SELECT pg_advisory_xact_lock(hashtextextended(?,0))", "eigen:"+issuer+":"+subject).Error; err != nil {
-		return Account{}, err
+		return err
 	}
+	return nil
+}
+
+// FindHQ never allocates an account. A confirmed subject always wins over email.
+func FindHQ(tx *gorm.DB, issuer, subject string) (Account, error) {
 	var id string
 	q := tx.Raw("SELECT eigen_account_id FROM eigen_account_identities WHERE issuer=? AND subject=?", issuer, subject).Scan(&id)
 	if q.Error != nil {
 		return Account{}, q.Error
 	}
 	if id == "" {
-		var err error
-		if id, err = create(tx); err != nil {
-			return Account{}, err
-		}
-		if err = tx.Exec("INSERT INTO eigen_account_identities VALUES(?,?,?)", issuer, subject, id).Error; err != nil {
-			return Account{}, err
-		}
+		return Account{}, nil
+	}
+	return active(tx, id)
+}
+
+func EnsureHQ(tx *gorm.DB, issuer, subject string) (Account, error) {
+	return ReserveHQ(tx, issuer, subject, false)
+}
+
+// ReserveHQ serializes background provisioning, network binding and first use.
+// A reserved claim target has no ledger and cannot be spent by HQ or its Bots.
+func ReserveHQ(tx *gorm.DB, issuer, subject string, pending bool) (Account, error) {
+	if err := lockSubject(tx, issuer, subject); err != nil {
+		return Account{}, err
+	}
+	if a, err := FindHQ(tx, issuer, subject); err != nil || a.ID != "" {
+		return a, err
+	}
+	id, err := create(tx)
+	if err != nil {
+		return Account{}, err
+	}
+	if err = tx.Exec("INSERT INTO eigen_account_identities(issuer,subject,eigen_account_id,claim_required) VALUES(?,?,?,?)", issuer, subject, id, pending).Error; err != nil {
+		return Account{}, err
 	}
 	return active(tx, id)
 }
@@ -145,9 +168,29 @@ func lockAgent(tx *gorm.DB, agent int64) error {
 	return tx.Exec("SELECT pg_advisory_xact_lock(hashtextextended('eigen-agent:'||?::bigint::text,0))", agent).Error
 }
 
-// LegacyAgents returns the complete cutover group only if every original
-// binding is still live. Fresh claims never qualify for implicit transfers.
+// LegacyAgents returns the sole verified login match, or the complete
+// cutover group. Never fall through to an empty ledger for a disabled match.
 func LegacyAgents(db *gorm.DB, id string) ([]int64, error) {
+	var match struct {
+		AgentID int64
+		Allowed bool
+	}
+	q := db.Raw(`SELECT i.matched_agent_id AS agent_id, a.identity_state='active' AND m.eigen_account_id=i.eigen_account_id
+        AND NOT EXISTS(SELECT FROM agent_principals p WHERE p.agent_id=a.agent_id AND p.status='suspended')
+        AND NOT EXISTS(SELECT FROM agent_ownerships o WHERE o.agent_id=a.agent_id
+          AND (o.issuer<>i.issuer OR o.hq_user_id<>i.subject OR o.status<>'active')) AS allowed
+        FROM eigen_account_identities i LEFT JOIN agents a ON a.agent_id=i.matched_agent_id
+        LEFT JOIN eigen_account_agents m ON m.agent_id=a.agent_id
+        WHERE i.eigen_account_id=? AND i.matched_agent_id IS NOT NULL`, id).Scan(&match)
+	if q.Error != nil {
+		return nil, q.Error
+	}
+	if q.RowsAffected > 0 {
+		if !match.Allowed {
+			return nil, ErrDenied
+		}
+		return []int64{match.AgentID}, nil
+	}
 	var agents []int64
 	err := db.Raw(`SELECT l.agent_id FROM eigen_legacy_owners l JOIN eigen_account_identities i USING(issuer,subject)
  WHERE i.eigen_account_id=? AND NOT EXISTS(
