@@ -196,7 +196,7 @@ jobs:
       - name: Verify short-ID install attribution
         run: go test -count=1 ./api/install -run '^TestPostgresShortIDInviteAttribution$'
       - name: Verify Console V2 PostgreSQL flow and races
-        run: go test -count=1 ./api/consolev2 -run 'Test(ConsoleV2ProvisionHandoffAndOnboardingFlow|HistoricalRecovery.*|Postgres.*|RuntimeObservationPostgresHTTP)'
+        run: go test -count=1 ./api/consolev2 -run 'Test(ConsoleV2ProvisionHandoffAndOnboardingFlow|HistoricalRecovery.*|HQ.*|Postgres.*|RuntimeObservationPostgresHTTP)'
       - name: Verify runtime failure classification and maintenance ingestion
         run: go test -count=1 ./api/consolev2 -run '^Test(RuntimeFailureCategoryContract|MaintenancePostgresAgentAuthIdentityAndIdempotency)$'
       - name: Verify Feed V2 baseline and personalized context delivery
