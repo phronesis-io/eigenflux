@@ -46,7 +46,7 @@ func (s *Service) registerEigenAccounts(h *server.Hertz) {
 	if err != nil || u.Hostname() == "" || u.Path != "/internal/eigen-value" || u.User != nil || u.RawQuery != "" || u.Fragment != "" || u.Scheme != "https" && !(u.Scheme == "http" && net.ParseIP(u.Hostname()).IsLoopback()) || len(b.hqKey) < 32 || len(b.valueKey) < 32 || b.hqKey == b.valueKey || b.issuer == "" {
 		panic("invalid Eigen Account service configuration")
 	}
-	s.accountLookup = b.lookupWallet
+	s.accountIssuer, s.accountLookup = b.issuer, b.lookupWallet
 	h.POST("/internal/accounts", b.account)
 	h.POST("/api/v2/console/eigen-account/offer", s.consoleAuth(true), s.requireCompleted, b.offer)
 	go b.recover()
@@ -175,7 +175,8 @@ func (b accountBridge) account(ctx context.Context, c *app.RequestContext) {
 		}
 	}
 	db := b.db.WithContext(ctx)
-	readOnly := r.Action == "grant_status" || r.Action == "topup_status" || r.Action == "order_status"
+	readOnly := r.Action == "grant_status" || r.Action == "topup_status" || r.Action == "order_status" ||
+		r.Action == "intent_status" || r.Action == "agents" || r.Action == "pending_orders"
 	var a eigenaccount.Account
 	err := db.Transaction(func(tx *gorm.DB) error {
 		var e error
@@ -222,6 +223,14 @@ func (b accountBridge) account(ctx context.Context, c *app.RequestContext) {
 		return
 	}
 	switch r.Action {
+	case "agents":
+		agents, err := eigenaccount.ActiveAgents(db, a.ID)
+		if err != nil {
+			c.Status(503)
+			return
+		}
+		c.JSON(200, map[string]any{"agents": agents})
+		return
 	case "offer":
 		m, e := eigenaccount.Offer(db, in.AgentID, a.ID, true, r.Proof)
 		if e != nil {
@@ -264,7 +273,7 @@ func (b accountBridge) account(ctx context.Context, c *app.RequestContext) {
 		}
 		c.Data(200, "application/json", data)
 		return
-	case "snapshot", "balance", "ensure", "statement", "topup", "topup_qr", "topup_status", "intent_status", "pay":
+	case "snapshot", "balance", "ensure", "statement", "pending_orders", "topup", "topup_qr", "topup_status", "intent_status", "pay":
 	default:
 		c.Status(400)
 		return
@@ -288,6 +297,14 @@ func (b accountBridge) account(ctx context.Context, c *app.RequestContext) {
 		}
 		if json.Unmarshal(data, &out) != nil || len(out.PaymentWallet) == 0 ||
 			(string(out.PaymentWallet) != "null" && (json.Unmarshal(out.PaymentWallet, &wallet) != nil || wallet.ID != a.ID)) {
+			c.Status(503)
+			return
+		}
+	}
+	if r.Action == "pending_orders" {
+		// A ledger entry alone cannot authorize another Agent's order.
+		data, err = filterPaymentOrders(db, a.ID, data)
+		if err != nil {
 			c.Status(503)
 			return
 		}

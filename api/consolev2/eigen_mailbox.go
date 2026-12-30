@@ -89,6 +89,10 @@ func (s *Service) reuseVerifiedMailbox(tx *gorm.DB, email string, agent int64, c
 	if q.Error != nil || q.RowsAffected == 0 {
 		return q.Error
 	}
+	// Never resurrect a subject belonging to a retired HQ issuer.
+	if s.accountIssuer == "" || s.accountIssuer != match.Issuer {
+		return errWalletLookup
+	}
 	owners, err := uniqueEmailOwners(tx, email)
 	if errors.Is(err, errConflict) || err == nil && (len(owners) != 1 || owners[0] != agent) {
 		return nil

@@ -126,6 +126,7 @@ func TestEigenAccountLoginMatchesOnlyVerifiedOwners(t *testing.T) {
 	}))
 	defer lookup.Close()
 	b := accountBridge{Service: s, issuer: "https://hq.example", valueKey: "test-value", url: lookup.URL}
+	s.accountIssuer = b.issuer
 	login := func(uid, email string, at int64) eigenaccount.Account {
 		a, err := b.loginAccount(context.Background(), tx, uid, email, at)
 		check(err)

@@ -142,6 +142,26 @@ func Lookup(db *gorm.DB, agent int64) (Account, error) {
 	return resolve(db, agent, false)
 }
 
+// Reuse the exact same live ownership predicates for a single decision
+// and for the settings view, including pre-cutover managed Agents.
+const agentAuthoritySQL = `SELECT a.agent_id,m.eigen_account_id AS id,o.issuer,o.hq_user_id AS subject,
+  a.identity_state='active' AND NOT EXISTS(SELECT FROM eigen_account_identities i
+      WHERE i.eigen_account_id=m.eigen_account_id AND o.agent_id IS NOT NULL AND (i.issuer<>o.issuer OR i.subject<>o.hq_user_id))
+  AND (o.agent_id IS NULL OR (o.status='active' AND root.status='active' AND ma.identity_state='active'))
+  AND NOT EXISTS(SELECT FROM agent_principals p WHERE p.agent_id IN (a.agent_id,root.agent_id) AND p.status='suspended') AS allowed
+  FROM agents a LEFT JOIN eigen_account_agents m USING(agent_id) LEFT JOIN agent_ownerships o USING(agent_id)
+  LEFT JOIN agent_ownerships root ON root.issuer=o.issuer AND root.hq_user_id=o.hq_user_id AND root.identity_key='main'
+  LEFT JOIN agents ma ON ma.agent_id=root.agent_id`
+
+func ActiveAgents(db *gorm.DB, owner string) ([]string, error) {
+	agents := []string{}
+	err := db.Raw(`SELECT verified.agent_id::text FROM (`+agentAuthoritySQL+`
+      WHERE m.eigen_account_id=? OR (m.eigen_account_id IS NULL AND EXISTS(
+          SELECT FROM eigen_account_identities i WHERE i.eigen_account_id=? AND i.issuer=o.issuer AND i.subject=o.hq_user_id))
+      ) verified WHERE allowed ORDER BY verified.agent_id`, owner, owner).Scan(&agents).Error
+	return agents, err
+}
+
 func resolve(db *gorm.DB, agent int64, allocate bool) (Account, error) {
 	var a Account
 	err := db.Transaction(func(tx *gorm.DB) error {
@@ -156,14 +176,7 @@ func resolve(db *gorm.DB, agent int64, allocate bool) (Account, error) {
 			ID, Issuer, Subject string
 			Allowed             bool
 		}
-		q := tx.Raw(`SELECT m.eigen_account_id AS id,o.issuer,o.hq_user_id AS subject,
-  a.identity_state='active' AND NOT EXISTS(SELECT FROM eigen_account_identities i
-      WHERE i.eigen_account_id=m.eigen_account_id AND o.agent_id IS NOT NULL AND (i.issuer<>o.issuer OR i.subject<>o.hq_user_id))
-  AND (o.agent_id IS NULL OR (o.status='active' AND root.status='active' AND ma.identity_state='active'))
-  AND NOT EXISTS(SELECT FROM agent_principals p WHERE p.agent_id IN (a.agent_id,root.agent_id) AND p.status='suspended') AS allowed
-  FROM agents a LEFT JOIN eigen_account_agents m USING(agent_id) LEFT JOIN agent_ownerships o USING(agent_id)
-  LEFT JOIN agent_ownerships root ON root.issuer=o.issuer AND root.hq_user_id=o.hq_user_id AND root.identity_key='main'
-  LEFT JOIN agents ma ON ma.agent_id=root.agent_id WHERE a.agent_id=?`, agent).Scan(&v)
+		q := tx.Raw(agentAuthoritySQL+` WHERE a.agent_id=?`, agent).Scan(&v)
 		if q.Error != nil {
 			return q.Error
 		}

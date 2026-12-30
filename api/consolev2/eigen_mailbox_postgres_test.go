@@ -17,7 +17,8 @@ import (
 
 func mailboxBridge(db *gorm.DB) accountBridge {
 	s := &Service{db: db, otpPepper: "mailbox-test", idgen: &fixedIDGenerator{id: time.Now().UnixNano()}}
-	return accountBridge{Service: s, issuer: "https://hq.example"}
+	s.accountIssuer = "https://hq.example"
+	return accountBridge{Service: s, issuer: s.accountIssuer}
 }
 
 func TestEigenAccountHQFirst(t *testing.T) {
@@ -32,6 +33,17 @@ func TestEigenAccountHQFirst(t *testing.T) {
 	if owner.ID == "" || owner.ClaimRequired || !other.ClaimRequired || other.ID == owner.ID {
 		t.Fatalf("competing HQ subjects: %+v %+v", owner, other)
 	}
+	for _, issuer := range []string{"", "https://other.example"} {
+		b.accountIssuer = issuer
+		err = tx.Transaction(func(inner *gorm.DB) error {
+			_, _, err := b.resolveSwitchEmail(inner, email, now)
+			return err
+		})
+		if err != errWalletLookup {
+			t.Fatal("a different issuer reused the former owner's mailbox")
+		}
+	}
+	b.accountIssuer = b.issuer
 	agent, created, err := b.resolveSwitchEmail(tx, email, now)
 	check(err)
 	if !created {

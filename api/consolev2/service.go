@@ -87,6 +87,7 @@ type Service struct {
 	homeDiscoverySlots       []homeDiscoverySlot
 	hqDiscoveryProxyToken    string
 	hq                       hqNetwork
+	accountIssuer            string
 	accountLookup            func(context.Context, int64) (walletLookup, error)
 	bootstrapSecret          string
 	otpPepper                string

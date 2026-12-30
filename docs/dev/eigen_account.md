@@ -4,7 +4,7 @@ The main database owns an account ID independently of network membership. An aut
 
 ## Service wiring
 
-Apply main migrations through 159, Commission migration 38 and HQ migrations through 11 to their respective databases. Enable Console V2 on the gateway. Send only the public `/auth/stored-value` path to HQ. Keep all `/internal/` routes inaccessible through public proxies. Use TLS across hosts. Plain HTTP is accepted only for loopback URLs.
+Apply main migrations through 159, Commission migrations through 39 and HQ migrations through 12 to their respective databases. Enable Console V2 on the gateway. Send only the public `/auth/stored-value` path to HQ. Keep all `/internal/` routes inaccessible through public proxies. Use TLS across hosts. Plain HTTP is accepted only for loopback URLs.
 
 | Main service setting | Required value |
 | --- | --- |
@@ -40,6 +40,7 @@ The Mac client calls HQ using its existing login. HQ forwards these actions to t
 
 * Use `topup_qr` with request_id and amount_fen for an in-app Alipay QR. The existing `topup` page flow remains available. Reuse the same request ID after an unknown response. The two channels cannot be interchanged on retry.
 * Use `topup_status` with the original request_id. Display a credit only after succeeded with the correct amount. A visible code, an expired code or closing the sheet cannot establish settlement.
+* Use `agents` to list eligible payers, including independent EF registrations without a local Bot. Use `pending_orders` with an optional `before` cursor to read open payments. Continue with `next` even after an empty page. EF filters each result against current Agent ownership.
 * Use `grant_status` with agent_id to read that Agent's automatic payment limit. Use `order_status` with agent_id, order_id and amount_fen to check authorization and shortfall. These actions verify the active Agent's payment owner. None of the status reads provisions, adopts or debits a ledger.
 * `hq_confirm` requires explicit approval. `hq_topup` is already authorized or within the limit. Only `paid` confirms the charge. Check the original order for legacy external payments.
 

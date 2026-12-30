@@ -36,6 +36,11 @@ func TestEigenCashierUsesVerifiedOwnerAndPassiveStatusReads(t *testing.T) {
 		switch cmd.Action {
 		case "topup_qr":
 			w.Write([]byte(`{"code":0,"data":{"payment_action":{"type":"qr"}}}`))
+		case "pending_orders":
+			json.NewEncoder(w).Encode(map[string]any{"orders": []map[string]string{
+				{"agent_id": strconv.FormatInt(agent, 10), "order_id": "12"},
+				{"agent_id": strconv.FormatInt(agent+1, 10), "order_id": "13"},
+			}})
 		case "grant_status":
 			w.Write([]byte(`{"limit_fen":0}`))
 		case "topup_status":
@@ -69,6 +74,20 @@ func TestEigenCashierUsesVerifiedOwnerAndPassiveStatusReads(t *testing.T) {
 	post(uid, "topup_status", map[string]any{"request_id": id}, 200)
 	missing := uuid.NewString()
 	post(missing, "topup_status", map[string]any{"request_id": id}, 409)
+	for _, action := range []string{"agents", "pending_orders", "intent_status"} {
+		post(missing, action, map[string]any{}, 409)
+	}
+	if got := post(uid, "agents", map[string]any{}, 200); got != `{"agents":["`+strconv.FormatInt(agent, 10)+`"]}` {
+		t.Fatal(got)
+	}
+	if got := post(uid, "pending_orders", map[string]any{}, 200); got != `{"orders":[{"agent_id":"`+strconv.FormatInt(agent, 10)+`","order_id":"12"}]}` {
+		t.Fatal(got)
+	}
+	check(tx.Exec("UPDATE agents SET identity_state='recovered_temporary' WHERE agent_id=?", agent).Error)
+	if got := post(uid, "agents", map[string]any{}, 200); got != `{"agents":[]}` {
+		t.Fatal(got)
+	}
+	check(tx.Exec("UPDATE agents SET identity_state='active' WHERE agent_id=?", agent).Error)
 	for _, action := range []string{"grant_status", "order_status"} {
 		input := map[string]any{"agent_id": strconv.FormatInt(agent, 10)}
 		if action == "order_status" {

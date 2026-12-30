@@ -69,6 +69,7 @@ func TestHQNetworkPostgres(t *testing.T) {
 		hq: hqNetwork{secret: secret, sessionURL: callback.URL + "/internal/hq/session", issuer: a.Issuer, childLimit: 2, create: true}}
 	h := server.New()
 	s.Register(h)
+	s.accountIssuer = a.Issuer
 	s.accountLookup = func(context.Context, int64) (walletLookup, error) {
 		return walletLookup{HasWallet: new(bool)}, nil
 	}
