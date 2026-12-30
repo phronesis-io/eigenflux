@@ -776,6 +776,10 @@ func (s *Service) provision(ctx context.Context, c *app.RequestContext) {
 		failure.reject(http.StatusUnauthorized, "BOOTSTRAP_PROOF_REJECTED", reason, "bootstrap grant or nonce is invalid, consumed, or expired", nil, nil)
 		return
 	}
+	if errors.Is(err, eigenaccount.ErrDenied) {
+		failure.reject(http.StatusConflict, "ACCOUNT_CONFLICT", reason, "payment account ownership conflict", nil, nil)
+		return
+	}
 	if errors.Is(err, errConflict) {
 		failure.reject(http.StatusConflict, "PROVISION_IDEMPOTENCY_CONFLICT", reason, "idempotency key was used with a different provision request", nil, nil)
 		return

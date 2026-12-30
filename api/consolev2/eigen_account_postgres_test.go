@@ -238,10 +238,10 @@ func TestEigenAccountSnapshotCannotProvisionOrSelectOwner(t *testing.T) {
 	}))
 	defer ledger.Close()
 	b := accountBridge{Service: &Service{db: tx}, issuer: issuer, hqKey: "test-key", url: ledger.URL}
-	read := func(subject string, input map[string]any, want int) string {
+	request := func(action, subject string, input map[string]any, want int) string {
 		t.Helper()
 		c := app.NewContext(0)
-		body, err := json.Marshal(map[string]any{"action": "snapshot", "subject": subject, "issuer": issuer, "input": input})
+		body, err := json.Marshal(map[string]any{"action": action, "subject": subject, "issuer": issuer, "input": input})
 		check(err)
 		c.Request.SetBody(body)
 		c.Request.Header.Set("Authorization", "Bearer "+b.hqKey)
@@ -251,8 +251,15 @@ func TestEigenAccountSnapshotCannotProvisionOrSelectOwner(t *testing.T) {
 		}
 		return string(c.Response.Body())
 	}
+	read := func(subject string, input map[string]any, want int) string {
+		t.Helper()
+		return request("snapshot", subject, input, want)
+	}
 	empty := map[string]any{}
 	missing := uuid.NewString()
+	if got := request("close", missing, empty, 200); got != `{"closed":true}` {
+		t.Fatal(got)
+	}
 	if got := read(missing, empty, 200); got != `{"payment_wallet":null}` {
 		t.Fatal(got)
 	}

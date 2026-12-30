@@ -188,6 +188,21 @@ func (b accountBridge) account(ctx context.Context, c *app.RequestContext) {
 		c.Status(503)
 		return
 	}
+	if r.Action == "close" && a.ID == "" {
+		// Deletion holds the HQ user lock. Do not provision a wallet just
+		// to close it, or orphan a group waiting for the cutover scan.
+		var linked bool
+		if err := db.Raw(`SELECT EXISTS(SELECT FROM eigen_legacy_owners WHERE issuer=? AND subject=?)
+            OR EXISTS(SELECT FROM agent_ownerships WHERE issuer=? AND hq_user_id=?)`,
+			b.issuer, r.Subject, b.issuer, r.Subject).Row().Scan(&linked); err != nil {
+			c.Status(503)
+		} else if linked {
+			c.Status(409)
+		} else {
+			c.JSON(200, map[string]bool{"closed": true})
+		}
+		return
+	}
 	if r.Action == "snapshot" && a.ID == "" {
 		c.JSON(200, map[string]any{"payment_wallet": nil})
 		return
@@ -233,7 +248,11 @@ func (b accountBridge) account(ctx context.Context, c *app.RequestContext) {
 		}
 	case "close":
 		var attached bool
-		if db.Raw("SELECT EXISTS(SELECT FROM eigen_account_agents WHERE eigen_account_id=?) OR EXISTS(SELECT FROM eigen_account_merges WHERE target_id=? AND state='committing')", a.ID, a.ID).Row().Scan(&attached) != nil || attached {
+		if db.Raw("SELECT EXISTS(SELECT FROM eigen_account_agents WHERE eigen_account_id=?) OR EXISTS(SELECT FROM eigen_account_merges WHERE target_id=? AND state='committing')", a.ID, a.ID).Row().Scan(&attached) != nil {
+			c.Status(503)
+			return
+		}
+		if attached {
 			c.Status(409)
 			return
 		}

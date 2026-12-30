@@ -235,7 +235,7 @@ func (s *Service) hqProvision(ctx context.Context, tx *gorm.DB, grant, nonce str
 		// a blank HQ identity. Existing HQ groups keep their cutover set.
 		if r.Key == "main" && !t.Owned {
 			if !recentHQProof(r.Verified, now) {
-				return r, errHQVerification
+				return r, errUnauthorized
 			}
 			if _, err := eigenaccount.BindVerified(tx, r.Issuer, r.User, t.ID); err != nil {
 				return r, err
