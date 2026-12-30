@@ -137,6 +137,14 @@ before enabling `GET /auth/bots` in Caddy. Verify that EF can reach the
 private HQ session callback. Leave the internal route private. See the
 [recovery contract](dev/api_endpoints.md#hq-bot-recovery).
 
+For profile and Bot instruction sync, apply HQ migration `000009_team.sql`
+and configure `HQ_TEAM_ENCRYPTION_KEY` on the HQ service only. Use a dedicated
+32-byte random key encoded with standard Base64. Keep it stable across
+deployments and replicas. Verify HQ readiness before enabling
+`/auth/bots/team` in Caddy. Allow 2 MiB requests on this path and at least
+2 MiB plus 256 KiB for directory responses. Keep request and response bodies
+out of logs and caches, including the first page of `GET /auth/bots`.
+
 Deploy the Console session check and the HQ Bot service before enabling the
 gateway routes. Set a dedicated `HQ_BOT_PROXY_TOKEN` in **Caddy and the HQ
 service** using the same 32 random bytes encoded as hex. Use a different value
