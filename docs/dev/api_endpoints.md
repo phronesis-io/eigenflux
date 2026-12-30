@@ -526,8 +526,10 @@ private identity data only for verified Agent IDs in the current page.
 
 The private `POST /internal/hq/network` action `bot_identities` accepts the
 service bearer, `issuer`, `hq_user_id`, `session_id` and 1–50 decimal
-`agent_ids`. EF checks the session with HQ and matches the verified email
-of the active main owner. The response maps only requested, active,
+`agent_ids`. EF checks the live HQ session and the active main owner for the
+same issuer and user. Email-backed owners must match the verified binding.
+An HQ-only main Bot must retain its internal alias with no email binding history.
+The response maps only requested, active,
 same-account identities to their original keys and Agent names.
 
 ```json

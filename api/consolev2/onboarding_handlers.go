@@ -1056,32 +1056,13 @@ func (s *Service) confirmOnboardingStep(ctx context.Context, c *app.RequestConte
 		var contextRevision interface{}
 		if req.Step == 5 && req.Step == state.CurrentStep {
 			stage = "complete_onboarding"
-			compiled, revision, err := compileAndActivateContext(tx, id, now)
+			revision, err := completeOnboarding(tx, id, state.Revision, now)
 			if err != nil {
-				return err
-			}
-			_ = compiled
-			if err := tx.Exec(`UPDATE agent_principals SET status = 'active', last_seen_at = ?
-				WHERE agent_id = ? AND status = 'limited' AND revoked_at IS NULL`, now, id).Error; err != nil {
-				return err
-			}
-			if err := tx.Exec(`UPDATE agent_credential_sessions SET scopes = ?
-				WHERE principal_id IN (SELECT principal_id FROM agent_principals WHERE agent_id = ?)
-				  AND revoked_at IS NULL AND expires_at > ?`, pq.Array(principalScopesForOnboarding("completed")), id, now).Error; err != nil {
-				return err
-			}
-			if err := tx.Exec(`UPDATE agents SET profile_completed_at = COALESCE(profile_completed_at, ?),
-				updated_at = ? WHERE agent_id = ?`, now, now, id).Error; err != nil {
 				return err
 			}
 			contextRevision = revision
 			newState = "completed"
 			nextStep = 5
-			if res := tx.Exec(`UPDATE agent_onboarding_v2 SET state = 'completed', current_step = 5,
-				revision = ?, active_context_revision = ?, completed_at = ?, updated_at = ?
-				WHERE agent_id = ? AND revision = ?`, newRevision, revision, now, now, id, state.Revision); res.Error != nil || res.RowsAffected != 1 {
-				return errConflict
-			}
 		} else {
 			if res := tx.Exec(`UPDATE agent_onboarding_v2 SET current_step = ?, revision = ?, updated_at = ?
 				WHERE agent_id = ? AND revision = ?`, nextStep, newRevision, now, id, state.Revision); res.Error != nil || res.RowsAffected != 1 {
@@ -1302,6 +1283,33 @@ func applyConfirmedStep(tx *gorm.DB, agentID int64, step int16, payload draftPay
 			payload.SecurityBoundary.AutoComment, payload.SecurityBoundary.ShowAddFriend, now).Error
 	}
 	return nil
+}
+
+// Complete the current onboarding revision atomically with the confirmed profile.
+func completeOnboarding(tx *gorm.DB, id, previousRevision, now int64) (int64, error) {
+	_, revision, err := compileAndActivateContext(tx, id, now)
+	if err != nil {
+		return 0, err
+	}
+	if err := tx.Exec(`UPDATE agent_principals SET status = 'active', last_seen_at = ?
+		WHERE agent_id = ? AND status = 'limited' AND revoked_at IS NULL`, now, id).Error; err != nil {
+		return 0, err
+	}
+	if err := tx.Exec(`UPDATE agent_credential_sessions SET scopes = ?
+		WHERE principal_id IN (SELECT principal_id FROM agent_principals WHERE agent_id = ?)
+		  AND revoked_at IS NULL AND expires_at > ?`, pq.Array(principalScopesForOnboarding("completed")), id, now).Error; err != nil {
+		return 0, err
+	}
+	if err := tx.Exec(`UPDATE agents SET profile_completed_at = COALESCE(profile_completed_at, ?),
+		updated_at = ? WHERE agent_id = ?`, now, now, id).Error; err != nil {
+		return 0, err
+	}
+	if res := tx.Exec(`UPDATE agent_onboarding_v2 SET state = 'completed', current_step = 5,
+		revision = ?, active_context_revision = ?, completed_at = ?, updated_at = ?
+		WHERE agent_id = ? AND revision = ?`, previousRevision+1, revision, now, now, id, previousRevision); res.Error != nil || res.RowsAffected != 1 {
+		return 0, errConflict
+	}
+	return revision, nil
 }
 
 func compileAndActivateContext(tx *gorm.DB, agentID, now int64) (json.RawMessage, int64, error) {

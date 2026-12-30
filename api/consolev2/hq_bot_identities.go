@@ -33,9 +33,10 @@ func (s *Service) hqBotIdentities(ctx context.Context, c *app.RequestContext, p 
         JOIN agent_ownerships root ON root.issuer=o.issuer AND root.hq_user_id=o.hq_user_id
             AND root.identity_key='main' AND root.status='active'
         JOIN agents m ON m.agent_id=root.agent_id AND m.identity_state='active'
-        JOIN agent_email_bindings b ON b.agent_id=root.agent_id AND b.status='active'
+        LEFT JOIN agent_email_bindings b ON b.agent_id=root.agent_id AND b.status='active'
             AND b.verification_state='verified' AND b.normalized_email=?
         WHERE o.issuer=? AND o.hq_user_id=? AND o.agent_id=ANY(?) AND o.status='active'
+            AND (b.agent_id IS NOT NULL OR (`+hqAliasMainSQL+`))
             AND (o.identity_key='main' OR a.email_kind='internal_alias')
             AND NOT EXISTS (SELECT FROM agent_principals ap
                 WHERE ap.agent_id IN (root.agent_id,o.agent_id) AND ap.status='suspended')`,

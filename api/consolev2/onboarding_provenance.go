@@ -318,6 +318,10 @@ func confirmStepProvenance(draft map[string]interface{}, provenance map[string]f
 	case 5:
 		paths = onboardingDraftFieldPaths[12:16]
 	}
+	return confirmDraftFields(draft, provenance, paths, now)
+}
+
+func confirmDraftFields(draft map[string]interface{}, provenance map[string]fieldProvenance, paths []string, now int64) map[string]fieldProvenance {
 	for _, path := range paths {
 		value, exists := draftPathValue(draft, path)
 		entry, ok := provenance[path]

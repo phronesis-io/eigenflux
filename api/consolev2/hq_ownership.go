@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strconv"
 	"strings"
 
 	"gorm.io/gorm"
@@ -11,6 +12,11 @@ import (
 
 // Per account, cap outstanding grants and new child identities per grant window.
 const hqGrantLimit = 32
+
+// A missing or revoked binding on an email-backed Bot must never turn it into
+// a subject-only Bot. Use this predicate only for the account's own main row.
+const hqAliasMainSQL = `m.email_kind='internal_alias' AND NOT EXISTS(
+    SELECT FROM agent_email_bindings bindings WHERE bindings.agent_id=m.agent_id)`
 
 type hqTarget struct {
 	ID        int64
@@ -31,21 +37,35 @@ func (s *Service) hqTarget(tx *gorm.DB, r hqRequest, now int64) (hqTarget, error
 	if err := tx.Exec("SELECT pg_advisory_xact_lock(hashtextextended(?,0))", keyedHash(s.otpPepper, r.Email)).Error; err != nil {
 		return t, err
 	}
-	matches, err := uniqueEmailOwners(tx, r.Email)
-	if err != nil {
-		return t, err
-	}
 	var root struct {
 		ID     int64
 		Status string
+		Alias  bool
 	}
-	if err := tx.Raw(`SELECT agent_id AS id,status FROM agent_ownerships WHERE issuer=? AND hq_user_id=? AND identity_key='main' FOR UPDATE`, r.Issuer, r.User).Scan(&root).Error; err != nil {
+	if err := tx.Raw(`SELECT o.agent_id AS id,o.status,(`+hqAliasMainSQL+`) AS alias
+        FROM agent_ownerships o JOIN agents m USING(agent_id)
+        WHERE o.issuer=? AND o.hq_user_id=? AND o.identity_key='main' FOR UPDATE OF o,m`, r.Issuer, r.User).Scan(&root).Error; err != nil {
 		return t, err
 	}
-	if root.ID != 0 && (root.Status != "active" || len(matches) != 1 || root.ID != matches[0]) {
+	if root.ID != 0 && root.Status != "active" {
 		return t, errConflict
 	}
-	if len(matches) == 0 {
+	// An HQ-only main Bot stays with its original issuer and user even if
+	// another Agent later binds the Google account's third-party address.
+	mainID := root.ID
+	if !root.Alias {
+		matches, err := uniqueEmailOwners(tx, r.Email)
+		if err != nil {
+			return t, err
+		}
+		if root.ID != 0 && (len(matches) != 1 || root.ID != matches[0]) {
+			return t, errConflict
+		}
+		if len(matches) == 1 {
+			mainID = matches[0]
+		}
+	}
+	if mainID == 0 {
 		// Soft deletion retires the binding and replaces the original email.
 		var deleted bool
 		if err := tx.Raw("SELECT EXISTS(SELECT FROM account_soft_delete_audit WHERE email_digest=decode(?,'hex'))", hashString(r.Email)).Scan(&deleted).Error; err != nil {
@@ -65,22 +85,29 @@ func (s *Service) hqTarget(tx *gorm.DB, r hqRequest, now int64) (hqTarget, error
         EXISTS(SELECT FROM agent_ownerships o WHERE o.agent_id=a.agent_id AND
             (o.hq_user_id<>? OR o.issuer<>? OR o.identity_key<>'main')) OR
         EXISTS(SELECT FROM agent_email_bindings b WHERE b.agent_id=a.agent_id AND b.status='active' AND b.normalized_email<>?) AS other
-        FROM agents a WHERE a.agent_id=? FOR UPDATE`, r.Email, r.User, r.Issuer, r.Email, matches[0]).Scan(&main).Error; err != nil {
+        FROM agents a WHERE a.agent_id=? FOR UPDATE`, r.Email, r.User, r.Issuer, r.Email, mainID).Scan(&main).Error; err != nil {
 		return t, err
 	}
-	if !main.Active || main.Other {
+	if !main.Active || main.Other || (root.ID == 0 && r.Key != "main") ||
+		(r.Key == "main" && r.Agent != "" && r.Agent != strconv.FormatInt(mainID, 10)) {
 		return t, errConflict
 	}
-	if !main.Verified && (root.ID != 0 || !recentHQProof(r.OTPVerified, now)) {
+	oldEmail := !root.Alias && !main.Verified
+	if oldEmail && root.ID != 0 {
+		return t, errConflict
+	}
+	// Only an independent, pre-existing Agent can require mailbox recovery.
+	// A matching third-party Google email alone does not establish ownership.
+	if (root.ID == 0 && r.GoogleSubjectOnly) || (oldEmail && !recentHQProof(r.OTPVerified, now)) {
 		return t, errHQVerification
 	}
 	if r.Key == "main" {
-		return hqTarget{ID: matches[0], Owned: root.ID != 0, Completed: main.Completed, OldEmail: !main.Verified}, nil
+		return hqTarget{ID: mainID, Owned: root.ID != 0, Completed: main.Completed, OldEmail: oldEmail}, nil
 	}
-	if root.ID == 0 || !main.Completed {
+	if !main.Completed {
 		return t, errConflict
 	}
-	err = tx.Raw(`SELECT o.agent_id AS id,true AS owned,COALESCE(ob.state='completed',false) AS completed,
+	err := tx.Raw(`SELECT o.agent_id AS id,true AS owned,COALESCE(ob.state='completed',false) AS completed,
         o.status<>'active' OR a.identity_state<>'active' OR a.email_kind<>'internal_alias'
         OR EXISTS(SELECT FROM agent_principals p WHERE p.agent_id=a.agent_id AND p.status='suspended') AS disabled
         FROM agent_ownerships o JOIN agents a USING(agent_id) LEFT JOIN agent_onboarding_v2 ob USING(agent_id)
@@ -113,18 +140,11 @@ func (s *Service) hqGrant(tx *gorm.DB, r hqRequest, t hqTarget, out map[string]a
 	if key.ID != 0 && (!key.Managed || !key.Active || key.ID != t.ID || !t.Owned) {
 		return errConflict
 	}
-	if key.ID == 0 && !recentHQProof(r.Verified, now) {
-		var authorized bool
-		if t.ID == 0 && r.Key != "main" {
-			if err := tx.Raw(`SELECT EXISTS(SELECT FROM agent_principals p JOIN agent_ownerships o USING(agent_id)
-                WHERE o.issuer=? AND o.hq_user_id=? AND o.identity_key='main' AND p.hq_session_id=? AND p.hq_expires_at>?
-                AND p.status='active' AND p.revoked_at IS NULL)`, r.Issuer, r.User, r.Session, now).Scan(&authorized).Error; err != nil {
-				return err
-			}
-		}
-		if !authorized {
-			return errHQVerification
-		}
+	// A live Google session covers new Bots and devices of an existing HQ
+	// owner. Linking an independent account for the first time still needs
+	// recent proof, even if the caller supplied create=true.
+	if t.ID != 0 && !t.Owned && !recentHQProof(r.Verified, now) {
+		return errHQVerification
 	}
 	var count int64
 	if err := tx.Raw(`SELECT count(*) FROM agent_bootstrap_grants WHERE hq_context IS NOT NULL AND hq_context->>'hq_user_id'=? AND status='issued' AND expires_at>? AND request_id<>?`, r.User, now, r.RequestID).Scan(&count).Error; err != nil {
@@ -179,7 +199,7 @@ func (s *Service) hqProvision(ctx context.Context, tx *gorm.DB, grant, nonce str
 	if err := tx.Raw("SELECT hq_context::text FROM agent_bootstrap_grants WHERE jti_hash=? AND hq_context IS NOT NULL", hashString(grant)).Scan(&data).Error; err != nil {
 		return r, err
 	}
-	if json.Unmarshal([]byte(data), &r.hqProof) != nil || r.Expires <= now || r.NonceHash != hashString(nonce) {
+	if json.Unmarshal([]byte(data), &r.hqProof) != nil || !r.validForEnrollment(now) || r.NonceHash != hashString(nonce) {
 		return r, errUnauthorized
 	}
 	email, err := s.hq.check(ctx, r.hqProof)
@@ -227,7 +247,7 @@ func (s *Service) hqProvision(ctx context.Context, tx *gorm.DB, grant, nonce str
 }
 
 func bindHQ(tx *gorm.DB, r hqRequest, agent, principal, now int64, created bool) error {
-	if created && r.Key == "main" {
+	if created && r.Key == "main" && !r.GoogleSubjectOnly {
 		if err := tx.Exec(`INSERT INTO agent_email_bindings(agent_id,normalized_email,verification_state,verified_at,created_at,updated_at)
              VALUES(?,?,'verified',?,?,?)`, agent, r.Email, now, now, now).Error; err != nil {
 			return err
@@ -303,11 +323,14 @@ func (s *Service) hqRenew(ctx context.Context, tx *gorm.DB, principal, agent, no
 	var p struct {
 		Session, Issuer, User, Email string
 		Expires                      int64
+		Alias                        bool
 	}
-	err := tx.Raw(`SELECT p.hq_session_id AS session,p.hq_expires_at AS expires,o.issuer,o.hq_user_id AS "user",b.normalized_email AS email
+	err := tx.Raw(`SELECT p.hq_session_id AS session,p.hq_expires_at AS expires,o.issuer,o.hq_user_id AS "user",
+        b.normalized_email AS email,(`+hqAliasMainSQL+`) AS alias
         FROM agent_principals p JOIN agent_ownerships o USING(agent_id)
         JOIN agent_ownerships root ON root.issuer=o.issuer AND root.hq_user_id=o.hq_user_id AND root.identity_key='main'
-        JOIN agent_email_bindings b ON b.agent_id=root.agent_id AND b.status='active' AND b.verification_state='verified'
+        JOIN agents m ON m.agent_id=root.agent_id
+        LEFT JOIN agent_email_bindings b ON b.agent_id=root.agent_id AND b.status='active' AND b.verification_state='verified'
         WHERE p.principal_id=?`, principal).Scan(&p).Error
 	if err != nil {
 		return 0, err
@@ -326,7 +349,7 @@ func (s *Service) hqRenew(ctx context.Context, tx *gorm.DB, principal, agent, no
 	if err != nil {
 		return 0, err
 	}
-	if email != p.Email {
+	if !p.Alias && email != p.Email {
 		return 0, errUnauthorized
 	}
 	return p.Expires, nil
