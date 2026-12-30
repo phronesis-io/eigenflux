@@ -25,7 +25,7 @@ BOT_PROXY_TOKEN = "another-local-fixture-only-for-bot-links"
 
 class Upstream(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
-        self.rfile.read(int(self.headers.get("Content-Length", "0")))
+        self.server.last_body_size = len(self.rfile.read(int(self.headers.get("Content-Length", "0"))))
         self.server.last_authorization = self.headers.get("Authorization")
         self.server.last_cookie = self.headers.get("Cookie")
         self.server.last_headers = self.headers
@@ -179,10 +179,10 @@ class CommissionRoutesTest(unittest.TestCase):
             time.sleep(0.05)
         self.fail("Local Caddy did not become ready")
 
-    def request(self, method, path, headers=None):
+    def request(self, method, path, headers=None, body=None):
         connection = http.client.HTTPConnection("127.0.0.1", self.port, timeout=2)
         try:
-            connection.request(method, path, headers={"Host": "www.eigenflux.ai", **(headers or {})})
+            connection.request(method, path, body=body, headers={"Host": "www.eigenflux.ai", **(headers or {})})
             response = connection.getresponse()
             self.response_headers = response.headers
             return response.status, json.loads(response.read())
@@ -340,6 +340,24 @@ class CommissionRoutesTest(unittest.TestCase):
             self.assertNotIn("X-HQ-Agent-ID", hq.last_headers)
             self.assertNotIn("X-HQ-Bot-Proxy", hq.last_headers)
             self.assertNotIn("X-HQ-Bot-Session-SHA256", hq.last_headers)
+
+    def test_hq_private_team_routes(self):
+        self.start_caddy("Caddyfile.prod")
+        hq = self.upstreams["hq"]
+        path = "/auth/bots/team"
+        headers = {"Cookie": "ef_console_v2=fixture", "Authorization": "Bearer hq-session-fixture",
+                   "X-HQ-User-ID": "spoof", "X-HQ-Agent-ID": "777", "Content-Type": "application/json"}
+        snapshot = b'{"profile":"fixture","bots":[]}'.ljust(2 * 1024 * 1024)
+        for method, body in (("GET", None), ("POST", snapshot)):
+            with self.subTest(method=method):
+                self.assertEqual(self.request(method, path, headers, body), (200, ["hq", method, path]))
+                self.assertEqual(hq.last_body_size, len(body or b""))
+                self.assertEqual(hq.last_authorization, headers["Authorization"])
+                self.assertIsNone(hq.last_cookie)
+                self.assertNotIn("X-HQ-User-ID", hq.last_headers)
+                self.assertNotIn("X-HQ-Agent-ID", hq.last_headers)
+                self.assertEqual(self.response_headers["Cache-Control"], "no-store, no-transform")
+        self.assertEqual(self.request("GET", path + "/other"), (200, ["website"]))
 
     def test_production_hq_routes(self):
         self.start_caddy("Caddyfile.prod")

@@ -524,6 +524,14 @@ without Console cookies or caller-supplied identity headers. HQ selects the
 signed-in account's workspace records, including offline Bots. It requests
 private identity data only for verified Agent IDs in the current page.
 
+The first page also returns `team`, the signed-in user's private snapshot
+or `null` if none is saved. `GET /auth/bots/team` reads the snapshot alone.
+`POST /auth/bots/team` saves up to 2 MiB of JSON with a base revision. HQ
+rejects conflicting writes with HTTP 409. Both methods use the same HQ
+bearer and cookie stripping as the directory read. The snapshot contains
+the confirmed user profile and Bot names, roles and instructions. Keep
+credentials, local history, drafts and device permissions out of it.
+
 The private `POST /internal/hq/network` action `bot_identities` accepts the
 service bearer, `issuer`, `hq_user_id`, `session_id` and 1–50 decimal
 `agent_ids`. EF checks the live HQ session and the active main owner for the
