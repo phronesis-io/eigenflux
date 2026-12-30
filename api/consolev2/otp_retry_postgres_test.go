@@ -113,7 +113,14 @@ func newOTPRetryV2Fixture(t *testing.T) *otpRetryV2Fixture {
 			t.Errorf("OTP schema cleanup failed: %v", err)
 		}
 	})
-	for _, table := range []string{"agents", "v2_email_challenges", "agent_email_bindings", "agent_principals", "console_v2_sessions", "agent_context_heads", "agent_onboarding_v2", "agent_feed_v2_settings", "agent_onboarding_drafts"} {
+	for _, table := range []string{
+		"agents", "v2_email_challenges", "agent_email_bindings", "agent_principals",
+		"console_v2_sessions", "agent_context_heads", "agent_onboarding_v2",
+		"agent_feed_v2_settings", "agent_onboarding_drafts",
+		// Verified logins check payment mailbox ownership in the same transaction.
+		"eigen_account_identities", "eigen_accounts", "eigen_account_agents",
+		"agent_ownerships", "account_soft_delete_audit", "growth_events",
+	} {
 		name := pgx.Identifier{schema, table}.Sanitize()
 		if err := admin.Exec("CREATE TABLE " + name + " (LIKE public." + pgx.Identifier{table}.Sanitize() + " INCLUDING ALL)").Error; err != nil {
 			t.Fatal(err)
