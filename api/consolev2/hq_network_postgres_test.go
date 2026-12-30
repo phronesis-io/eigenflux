@@ -69,6 +69,9 @@ func TestHQNetworkPostgres(t *testing.T) {
 		hq: hqNetwork{secret: secret, sessionURL: callback.URL + "/internal/hq/session", issuer: a.Issuer, childLimit: 2, create: true}}
 	h := server.New()
 	s.Register(h)
+	s.accountLookup = func(context.Context, int64) (walletLookup, error) {
+		return walletLookup{HasWallet: new(bool)}, nil
+	}
 	call := func(r hqRequest, action string, want int) map[string]any {
 		t.Helper()
 		r.Action = action
@@ -157,7 +160,7 @@ func TestHQNetworkPostgres(t *testing.T) {
 	call(a, "delete_check", 409)
 	existing := provision(req, 200)
 	// Network enrollment ran before the login queue and legacy scan.
-	count(1, "eigen_account_identities WHERE issuer=? AND subject=? AND matched_agent_id=? AND NOT claim_required", a.Issuer, a.User, main)
+	count(1, "eigen_account_identities WHERE issuer=? AND subject=? AND matched_agent_id=? AND verified_mailbox_hmac=? AND NOT claim_required", a.Issuer, a.User, main, s.paymentMailbox(a.Email))
 	if existing["created"] != false || existing["agent_id"] != a.Agent || provision(req, 200)["principal_id"] != existing["principal_id"] {
 		t.Fatal("main or receipt changed")
 	}

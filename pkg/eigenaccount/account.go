@@ -133,8 +133,25 @@ func Attach(tx *gorm.DB, agent int64, issuer, subject string) (Account, error) {
 // Resolve is deliberately independent of the HQ service. Disabled identities
 // cannot fall back to another account. Existing records are adopted on first use.
 func Resolve(db *gorm.DB, agent int64) (Account, error) {
+	return resolve(db, agent, true)
+}
+
+// Lookup is for session hints. Issuing a credential before Console email
+// verification must not select a standalone payer on behalf of the Agent.
+func Lookup(db *gorm.DB, agent int64) (Account, error) {
+	return resolve(db, agent, false)
+}
+
+func resolve(db *gorm.DB, agent int64, allocate bool) (Account, error) {
 	var a Account
 	err := db.Transaction(func(tx *gorm.DB) error {
+		if allocate {
+			// A mailbox verification holds FOR UPDATE on this Agent. Read
+			// the mapping in a new statement after any such writer commits.
+			if err := tx.Exec("SELECT agent_id FROM agents WHERE agent_id=? FOR KEY SHARE", agent).Error; err != nil {
+				return err
+			}
+		}
 		var v struct {
 			ID, Issuer, Subject string
 			Allowed             bool
@@ -156,8 +173,11 @@ func Resolve(db *gorm.DB, agent int64) (Account, error) {
 		var err error
 		if v.ID != "" {
 			a, err = active(tx, v.ID)
-		} else {
+		} else if allocate {
 			a, err = Attach(tx, agent, v.Issuer, v.Subject)
+		} else if v.Issuer != "" {
+			// A pre-cutover managed Agent may not have an explicit map yet.
+			a, err = FindHQ(tx, v.Issuer, v.Subject)
 		}
 		return err
 	})

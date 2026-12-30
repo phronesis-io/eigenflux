@@ -155,6 +155,13 @@ func (s *Service) confirmAccountRecovery(_ context.Context, c *app.RequestContex
 	recoveryExpired := false
 	now := time.Now().UnixMilli()
 	err := s.db.Transaction(func(tx *gorm.DB) error {
+		// Take the same email lock as binding before locking a pending
+		// recovery, which a new binding challenge may need to revoke.
+		if err := tx.Exec(`SELECT pg_advisory_xact_lock(hashtextextended(normalized_email_hash, 0))
+			FROM agent_account_recoveries WHERE recovery_id_hash=? AND principal_id=? AND console_session_id=?`,
+			hashString(recoveryID), principalID, sessionID).Error; err != nil {
+			return err
+		}
 		var recovery recoveryRecord
 		if err := tx.Raw(`SELECT source_agent_id, target_agent_id, principal_id, console_session_id,
 			email_challenge_id, normalized_email_hash, source_disposition, status, expires_at, result_snapshot
@@ -372,6 +379,9 @@ func (s *Service) confirmAccountRecovery(_ context.Context, c *app.RequestContex
 			WHERE agent_id = ?`, now, now, recovery.TargetAgentID).Error; err != nil {
 			return err
 		}
+		if err := s.reuseVerifiedMailbox(tx, binding.NormalizedEmail, recovery.TargetAgentID, false); err != nil {
+			return err
+		}
 		response = map[string]interface{}{
 			"recovered":              true,
 			"source_disposition":     sourceDisposition,
@@ -410,6 +420,9 @@ func (s *Service) confirmAccountRecovery(_ context.Context, c *app.RequestContex
 	}
 	if errors.Is(err, errConflict) || isUniqueViolation(err) {
 		fail(c, http.StatusConflict, "RECOVERY_NOT_ALLOWED", "this Agent cannot be recovered automatically", nil)
+		return
+	}
+	if walletLookupUnavailable(c, err) {
 		return
 	}
 	if err != nil {

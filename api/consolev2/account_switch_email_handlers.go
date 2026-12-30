@@ -78,6 +78,9 @@ func (s *Service) createCLIAccountSwitchChallenge(ctx context.Context, c *app.Re
 }
 
 func (s *Service) emailSwitchFailure(ctx context.Context, c *app.RequestContext, err error) {
+	if walletLookupUnavailable(c, err) {
+		return
+	}
 	logger.Ctx(ctx).Warn("console_account_switch_rejected", "error", err)
 	switch {
 	case errors.Is(err, errRateLimited):
@@ -108,6 +111,9 @@ func uniqueEmailOwners(tx *gorm.DB, email string) ([]int64, error) {
 
 // resolveSwitchEmail runs only after OTP proof, under the email ownership lock.
 func (s *Service) resolveSwitchEmail(tx *gorm.DB, email string, now int64) (int64, bool, error) {
+	if err := tx.Exec(`SELECT pg_advisory_xact_lock(hashtextextended(?, 0))`, keyedHash(s.otpPepper, email)).Error; err != nil {
+		return 0, false, err
+	}
 	owners, err := uniqueEmailOwners(tx, email)
 	if err != nil {
 		return 0, false, err
@@ -168,7 +174,7 @@ func (s *Service) resolveSwitchEmail(tx *gorm.DB, email string, now int64) (int6
 			return 0, false, err
 		}
 	}
-	return id, created, nil
+	return id, created, s.reuseVerifiedMailbox(tx, email, id, created)
 }
 
 func (s *Service) verifyCLIAccountSwitchEmail(ctx context.Context, c *app.RequestContext) {
@@ -217,9 +223,6 @@ func (s *Service) verifyCLIAccountSwitchEmail(ctx context.Context, c *app.Reques
 		if !valid {
 			return nil
 		} // Commit failed-attempt accounting.
-		if err := tx.Exec(`SELECT pg_advisory_xact_lock(hashtextextended(?, 0))`, keyedHash(s.otpPepper, email)).Error; err != nil {
-			return err
-		}
 		target, created, err := s.resolveSwitchEmail(tx, email, now)
 		if err != nil {
 			return err

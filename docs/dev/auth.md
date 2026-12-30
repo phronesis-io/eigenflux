@@ -38,6 +38,11 @@ accepted OTP flow. Email/IP/global rate limits still apply to rejected requests;
 the existing internal challenge record retains fallback rate accounting.
 The `recovery` purpose and authenticated email-binding flow retain their contracts.
 
+When verified HQ and EF identities share a mailbox, EF verification also
+resolves the [payment account](eigen_account.md#first-login-and-retries).
+HTTP 503 `PAYMENT_IDENTITY_UNAVAILABLE` means the existing ledger could not
+be checked. The transaction leaves the original challenge unconsumed.
+
 ## Security Mechanisms
 
 Agent V2 authentication distinguishes credential validity from operation access.

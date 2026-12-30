@@ -46,6 +46,7 @@ func (s *Service) registerEigenAccounts(h *server.Hertz) {
 	if err != nil || u.Hostname() == "" || u.Path != "/internal/eigen-value" || u.User != nil || u.RawQuery != "" || u.Fragment != "" || u.Scheme != "https" && !(u.Scheme == "http" && net.ParseIP(u.Hostname()).IsLoopback()) || len(b.hqKey) < 32 || len(b.valueKey) < 32 || b.hqKey == b.valueKey || b.issuer == "" {
 		panic("invalid Eigen Account service configuration")
 	}
+	s.accountLookup = b.lookupWallet
 	h.POST("/internal/accounts", b.account)
 	h.POST("/api/v2/console/eigen-account/offer", s.consoleAuth(true), s.requireCompleted, b.offer)
 	go b.recover()
@@ -174,10 +175,11 @@ func (b accountBridge) account(ctx context.Context, c *app.RequestContext) {
 		}
 	}
 	db := b.db.WithContext(ctx)
+	readOnly := r.Action == "grant_status" || r.Action == "topup_status" || r.Action == "order_status"
 	var a eigenaccount.Account
 	err := db.Transaction(func(tx *gorm.DB) error {
 		var e error
-		if r.Action == "close" || r.Action == "snapshot" {
+		if r.Action == "close" || r.Action == "snapshot" || readOnly {
 			a, e = eigenaccount.FindHQ(tx, b.issuer, r.Subject)
 		} else {
 			a, e = b.loginAccount(ctx, tx, r.Subject, r.LoginEmail, r.VerifiedAt)
@@ -205,6 +207,10 @@ func (b accountBridge) account(ctx context.Context, c *app.RequestContext) {
 	}
 	if r.Action == "snapshot" && a.ID == "" {
 		c.JSON(200, map[string]any{"payment_wallet": nil})
+		return
+	}
+	if readOnly && a.ID == "" {
+		c.Status(409)
 		return
 	}
 	if r.Action == "status" {
@@ -240,23 +246,25 @@ func (b accountBridge) account(ctx context.Context, c *app.RequestContext) {
 		}
 		c.JSON(200, m)
 		return
-	case "grant", "confirm_order", "approval":
-		who, e := eigenaccount.Resolve(db, in.AgentID)
+	case "grant", "grant_status", "order_status", "confirm_order", "approval":
+		resolve := eigenaccount.Resolve
+		if readOnly {
+			resolve = eigenaccount.Lookup
+		}
+		who, e := resolve(db, in.AgentID)
 		if e != nil || who.ID != a.ID {
 			c.Status(403)
 			return
 		}
 	case "close":
-		var attached bool
-		if db.Raw("SELECT EXISTS(SELECT FROM eigen_account_agents WHERE eigen_account_id=?) OR EXISTS(SELECT FROM eigen_account_merges WHERE target_id=? AND state='committing')", a.ID, a.ID).Row().Scan(&attached) != nil {
-			c.Status(503)
+		data, status := b.closeWallet(ctx, a.ID)
+		if status != 200 {
+			c.Status(status)
 			return
 		}
-		if attached {
-			c.Status(409)
-			return
-		}
-	case "snapshot", "balance", "ensure", "statement", "topup", "intent_status", "pay":
+		c.Data(200, "application/json", data)
+		return
+	case "snapshot", "balance", "ensure", "statement", "topup", "topup_qr", "topup_status", "intent_status", "pay":
 	default:
 		c.Status(400)
 		return
@@ -284,7 +292,7 @@ func (b accountBridge) account(ctx context.Context, c *app.RequestContext) {
 			return
 		}
 	}
-	if r.Action == "topup" {
+	if r.Action == "topup" || r.Action == "topup_qr" {
 		var v struct {
 			Data json.RawMessage `json:"data"`
 		}
@@ -301,8 +309,13 @@ func (b accountBridge) account(ctx context.Context, c *app.RequestContext) {
 // can allocate anything. Only the authenticated HQ envelope supplies evidence.
 func (b accountBridge) loginAccount(ctx context.Context, tx *gorm.DB, subject, raw string, verifiedAt int64) (eigenaccount.Account, error) {
 	current, err := eigenaccount.FindHQ(tx, b.issuer, subject)
-	if err != nil || current.ID != "" && !current.ClaimRequired {
+	if err != nil {
 		return current, err
+	}
+	now := time.Now().UnixMilli()
+	fresh := recentHQProof(verifiedAt, now)
+	if current.ID != "" && !current.ClaimRequired && (!fresh || raw == "") {
+		return current, nil
 	}
 	if raw == "" {
 		return eigenaccount.EnsureHQ(tx, b.issuer, subject)
@@ -314,32 +327,56 @@ func (b accountBridge) loginAccount(ctx context.Context, tx *gorm.DB, subject, r
 	if err = tx.Exec("SELECT pg_advisory_xact_lock(hashtextextended(?,0))", "hq:"+subject).Error; err != nil {
 		return eigenaccount.Account{}, err
 	}
-	now := time.Now().UnixMilli()
 	request := hqRequest{hqProof: hqProof{Issuer: b.issuer, User: subject, Key: "main"}, Email: email}
 	target, err := b.hqTarget(tx, request, now)
-	switch {
-	case errors.Is(err, errConflict):
+	if errors.Is(err, errConflict) {
 		return eigenaccount.ReserveHQ(tx, b.issuer, subject, true)
-	case err != nil && !errors.Is(err, errHQVerification):
+	}
+	if err != nil && !errors.Is(err, errHQVerification) {
 		return eigenaccount.Account{}, err
+	}
+
+	// hqTarget holds the same mailbox lock as all EF verification paths.
+	// A second HQ subject cannot claim a pinned address even if there is
+	// no EF Agent yet. A provider email change cannot redirect the subject.
+	conflict, e := b.paymentMailboxConflict(tx, b.issuer, subject, email)
+	if e != nil {
+		return eigenaccount.Account{}, e
+	}
+	if conflict {
+		return eigenaccount.ReserveHQ(tx, b.issuer, subject, true)
+	}
+
+	var account eigenaccount.Account
+	switch {
+	case current.ID != "" && !current.ClaimRequired:
+		account = current
+		err = nil
 	case err == nil && (target.ID == 0 || target.Owned):
-		// An existing managed group may hold its only ledger on a child.
-		// Keep all cutover owners eligible, independent of startup order.
-		return eigenaccount.EnsureHQ(tx, b.issuer, subject)
-	case err == nil && recentHQProof(verifiedAt, now):
-		return eigenaccount.BindVerified(tx, b.issuer, subject, target.ID)
+		// A managed group may hold its only ledger on a child.
+		account, err = eigenaccount.EnsureHQ(tx, b.issuer, subject)
+	case err == nil && fresh:
+		account, err = eigenaccount.BindVerified(tx, b.issuer, subject, target.ID)
 	case current.ClaimRequired:
-		return current, nil
+		account = current
+		err = nil
+	default:
+		// An unverified legacy binding or a stale HQ login can discover
+		// a balance but cannot authorize sharing it.
+		found, e := b.lookupWallet(ctx, target.ID)
+		if e != nil {
+			return eigenaccount.Account{}, e
+		}
+		account, err = eigenaccount.ReserveHQ(tx, b.issuer, subject, *found.HasWallet)
 	}
-	// An unverified legacy binding or stale login is discovery only. Do
-	// not lock out HQ-only payments if this Agent has never had a balance.
-	input, _ := json.Marshal(map[string]string{"agent_id": strconv.FormatInt(target.ID, 10)})
-	body, status := b.call(ctx, valueRequest{Action: "lookup", Input: input})
-	var result struct {
-		HasWallet *bool `json:"has_wallet"`
+	if err != nil || !fresh || account.ClaimRequired && !target.OldEmail {
+		return account, err
 	}
-	if status != 200 || json.Unmarshal(body, &result) != nil || result.HasWallet == nil {
-		return eigenaccount.Account{}, errors.New("wallet lookup unavailable")
+	// This includes a verified login made after an older HQ-only account
+	// was opened, or after EF verified while the HQ worker was delayed.
+	var candidate int64
+	if !account.ClaimRequired && !target.OldEmail && (!target.Owned || current.ID != "") {
+		candidate = target.ID
 	}
-	return eigenaccount.ReserveHQ(tx, b.issuer, subject, *result.HasWallet)
+	return account, b.pinPaymentMailbox(tx, b.issuer, subject, email, candidate)
 }

@@ -41,8 +41,8 @@ func (s *AuthServiceImpl) ResolveEigenAccount(ctx context.Context, r *auth.Resol
 // The optional fields are hints for existing clients. Money writes must check
 // the authoritative status separately. Account outages cannot block income.
 func paymentIdentity(ctx context.Context, agent int64) (*string, *int64) {
-	a, err := eigenaccount.Resolve(db.DB.WithContext(ctx), agent)
-	if err != nil || a.ClaimRequired {
+	a, err := eigenaccount.Lookup(db.DB.WithContext(ctx), agent)
+	if err != nil || a.ID == "" || a.ClaimRequired {
 		return nil, nil
 	}
 	return &a.ID, &a.Version

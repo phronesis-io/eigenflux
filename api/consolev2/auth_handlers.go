@@ -715,13 +715,7 @@ func (s *Service) provision(ctx context.Context, c *app.RequestContext) {
 					initialScopes = principalScopesForOnboarding(onboardingState)
 				}
 			}
-		}
-		if created || grant.Channel == hqChannel {
-			var issuer, subject string
-			if grant.Channel == hqChannel {
-				issuer, subject = hq.Issuer, hq.User
-			}
-			if _, err := eigenaccount.Attach(tx, agentID, issuer, subject); err != nil {
+			if _, err := eigenaccount.Attach(tx, agentID, hq.Issuer, hq.User); err != nil {
 				return err
 			}
 		}
@@ -774,6 +768,9 @@ func (s *Service) provision(ctx context.Context, c *app.RequestContext) {
 	}
 	if errors.Is(err, errUnauthorized) {
 		failure.reject(http.StatusUnauthorized, "BOOTSTRAP_PROOF_REJECTED", reason, "bootstrap grant or nonce is invalid, consumed, or expired", nil, nil)
+		return
+	}
+	if walletLookupUnavailable(c, err) {
 		return
 	}
 	if errors.Is(err, eigenaccount.ErrDenied) {

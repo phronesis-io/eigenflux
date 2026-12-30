@@ -237,8 +237,22 @@ func (s *Service) hqProvision(ctx context.Context, tx *gorm.DB, grant, nonce str
 			if !recentHQProof(r.Verified, now) {
 				return r, errUnauthorized
 			}
-			if _, err := eigenaccount.BindVerified(tx, r.Issuer, r.User, t.ID); err != nil {
+			conflict, err := s.paymentMailboxConflict(tx, r.Issuer, r.User, email)
+			if err != nil {
 				return r, err
+			}
+			if conflict {
+				return r, errConflict
+			}
+			payer, err := eigenaccount.BindVerified(tx, r.Issuer, r.User, t.ID)
+			if err != nil {
+				return r, err
+			}
+			if s.accountLookup != nil && !payer.ClaimRequired {
+				// Network enrollment may complete before the HQ login worker.
+				if err := s.pinPaymentMailbox(tx, r.Issuer, r.User, email, t.ID); err != nil {
+					return r, err
+				}
 			}
 		}
 	} else {

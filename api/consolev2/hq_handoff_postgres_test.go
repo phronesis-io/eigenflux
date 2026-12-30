@@ -21,7 +21,7 @@ import (
 	"gorm.io/gorm"
 )
 
-func hqTestTransaction(t *testing.T) (*gorm.DB, func(error)) {
+func hqTestDB(t *testing.T) (*gorm.DB, func(error)) {
 	t.Helper()
 	dsn := os.Getenv("PG_DSN")
 	if dsn == "" {
@@ -42,6 +42,12 @@ func hqTestTransaction(t *testing.T) (*gorm.DB, func(error)) {
 	sqlDB, err := db.DB()
 	check(err)
 	t.Cleanup(func() { sqlDB.Close() })
+	return db, check
+}
+
+func hqTestTransaction(t *testing.T) (*gorm.DB, func(error)) {
+	t.Helper()
+	db, check := hqTestDB(t)
 	tx := db.Begin()
 	check(tx.Error)
 	t.Cleanup(func() { tx.Rollback() })

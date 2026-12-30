@@ -4,7 +4,7 @@ The main database owns an account ID independently of network membership. An aut
 
 ## Service wiring
 
-Apply main migrations through 158, Commission migration 38 and HQ migrations through 10 to their respective databases. Enable Console V2 on the gateway. Send only the public `/auth/stored-value` path to HQ. Keep all `/internal/` routes inaccessible through public proxies. Use TLS across hosts. Plain HTTP is accepted only for loopback URLs.
+Apply main migrations through 159, Commission migration 38 and HQ migrations through 11 to their respective databases. Enable Console V2 on the gateway. Send only the public `/auth/stored-value` path to HQ. Keep all `/internal/` routes inaccessible through public proxies. Use TLS across hosts. Plain HTTP is accepted only for loopback URLs.
 
 | Main service setting | Required value |
 | --- | --- |
@@ -17,13 +17,31 @@ Use at least 32 random bytes per key. HQ calls `POST /internal/accounts` with is
 
 ## First login and retries
 
-The HQ server may include a pinned login_email and the original verified_at (Unix milliseconds) in the private envelope until provisioning succeeds. Existing HQ subjects take priority. For a new subject, a recent authoritative proof and one active verified EF binding with no conflicting ownership allow reuse of the standalone UUID. The ledger upgrades in place through the same attested Agent list as cutover. This grants no network session and does not enroll a Bot. Never forward email, proof timestamps or provider data to Commission.
+The HQ server supplies the pinned `login_email` and original `verified_at` in Unix milliseconds when processing a trusted login or mailbox verification. This also refreshes proof for an existing subject provisioned before the mailbox index was available. Only a recent, authoritative proof permits linking. A Google subject-only login, an unverified provider address, a stale session or an application-supplied email cannot register a payment mailbox.
 
-For a weak proof the private lookup checks only whether an Agent ledger exists. An outage must fail closed. A conflicting or unverified match reserves a claim target without a payment ledger. Use status to obtain eigen_account_id and claim_required. The bridge returns 428 on a blocked operation and HQ maps that to 409 ACCOUNT_CLAIM_REQUIRED. A fresh matching proof can supersede an unused reservation. A committed claim releases it. Existing independent funded accounts always use explicit claims.
+EF stores a unique, domain-separated HMAC of the verified canonical address on the HQ payment identity. All gateway replicas must use the same stable `CONSOLE_V2_OTP_PEPPER`. Plan a coordinated digest migration before rotating it. A different subject cannot take over a pinned address, and changing a provider address cannot repoint the original subject. Successful account closure retires the mailbox mapping. Never forward email, proof timestamps or provider data to Commission.
+
+The login worker, interactive first use, network enrollment and EF mailbox verification serialize on the same normalized email lock.
+
+- **EF first.** A unique, active, verified EF owner can retain the original standalone account UUID. Commission upgrades the original ledger in place through the same attested Agent list as cutover.
+- **HQ first.** Console binding, email sign-in, historical recovery and CLI account switching check the pinned mailbox before the verified EF Agent can receive a different payer. An unbound installation and credential hints do not open an independent account. A newly verified Agent joins the HQ payment UUID without a new ledger or a spending grant.
+- **Existing standalone allocations.** A prior UUID can be retired only if Commission confirms absence or a completely unused ledger. Balance zero alone is insufficient. Commission holds a per-Agent transaction lock from live owner resolution through ledger creation. The private lookup uses a nonblocking lock so concurrent creation causes a retry. An unavailable or busy lookup returns HTTP 503 and leaves OTP verification unconsumed. Retry with the original challenge while it remains valid.
+- **Unconfirmed ownership.** Conflicting or unverified matches can reserve a claim target without a ledger. Read `status` for `eigen_account_id` and `claim_required`. A blocked operation returns 428 internally and 409 `ACCOUNT_CLAIM_REQUIRED` from HQ. A verified mailbox on both sides can supersede an unused reservation. A committed claim releases it. Independently funded accounts require explicit claims.
+
+Sharing does not grant a network session, create a Bot, or transfer income or payout credentials. EF-only users retain independent payment access. Apply migration 159, then upgrade all Commission writers and the Auth RPC before enabling reverse matching on the EF gateway.
 
 ## Reading the HQ wallet
 
 The settings and delegation pages use `POST /auth/stored-value` with `{"action":"snapshot","input":{}}`. The HQ bridge forwards the authenticated subject without email or Agent input. This read only looks up a previously confirmed ID and its existing ledger. It never starts provisioning, adoption or a merge. Commission returns `payment_wallet` with the same UUID as `balance.eigen_account_id`, available CNY fen, and no per-Agent grants. Missing ownership or ledger returns explicit null. HQ distinguishes provisioning from confirmed absence. An unconfirmed match returns 428 internally. Invalid or mismatched ledger IDs fail closed.
+
+## App payment actions
+
+The Mac client calls HQ using its existing login. HQ forwards these actions to the private bridge. Only the authenticated account can initiate a top-up or check its outcome. Commission's payment provider signs the precreation request and verifies the response.
+
+* Use `topup_qr` with request_id and amount_fen for an in-app Alipay QR. The existing `topup` page flow remains available. Reuse the same request ID after an unknown response. The two channels cannot be interchanged on retry.
+* Use `topup_status` with the original request_id. Display a credit only after succeeded with the correct amount. A visible code, an expired code or closing the sheet cannot establish settlement.
+* Use `grant_status` with agent_id to read that Agent's automatic payment limit. Use `order_status` with agent_id, order_id and amount_fen to check authorization and shortfall. These actions verify the active Agent's payment owner. None of the status reads provisions, adopts or debits a ledger.
+* `hq_confirm` requires explicit approval. `hq_topup` is already authorized or within the limit. Only `paid` confirms the charge. Check the original order for legacy external payments.
 
 ## Existing funds and claims
 

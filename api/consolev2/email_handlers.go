@@ -607,6 +607,9 @@ func (s *Service) verifyEmailBinding(ctx context.Context, c *app.RequestContext)
 			WHERE agent_id = ?`, normalizedEmail, now, now, agentIDValue).Error; err != nil {
 			return err
 		}
+		if err := s.reuseVerifiedMailbox(tx, normalizedEmail, agentIDValue, false); err != nil {
+			return err
+		}
 		return tx.Exec(`UPDATE v2_email_challenges SET status = 'consumed', consumed_at = ?
 			WHERE challenge_id = ? AND status = 'pending'`, now, req.ChallengeID).Error
 	})
@@ -631,6 +634,9 @@ func (s *Service) verifyEmailBinding(ctx context.Context, c *app.RequestContext)
 		}
 		logger.Ctx(ctx).Warn("console_email_binding_rejected", "reason", reason, "agent_id", agentIDValue, "challenge_id", req.ChallengeID, "error", err)
 		fail(c, http.StatusConflict, "EMAIL_UNAVAILABLE", "this email cannot be used for the requested operation", nil)
+		return
+	}
+	if walletLookupUnavailable(c, err) {
 		return
 	}
 	if err != nil {
@@ -985,6 +991,9 @@ func (s *Service) verifyEmailLogin(ctx context.Context, c *app.RequestContext) {
 				return err
 			}
 		}
+		if err := s.reuseVerifiedMailbox(tx, normalizedEmail, recoveredAgentID, false); err != nil {
+			return err
+		}
 		if err := ensureLegacyConsoleV2State(tx, recoveredAgentID, now); err != nil {
 			return err
 		}
@@ -1063,6 +1072,9 @@ func (s *Service) verifyEmailLogin(ctx context.Context, c *app.RequestContext) {
 	}
 	if errors.Is(err, errConflict) {
 		fail(c, http.StatusConflict, "CONSOLE_ACCOUNT_REPLACEMENT_INVALID", "the selected account cannot be replaced", nil)
+		return
+	}
+	if walletLookupUnavailable(c, err) {
 		return
 	}
 	if err != nil {
