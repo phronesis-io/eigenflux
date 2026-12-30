@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 
+	"eigenflux_server/pkg/eigenaccount"
 	"gorm.io/gorm"
 )
 
@@ -99,7 +100,9 @@ func (s *Service) hqTarget(tx *gorm.DB, r hqRequest, now int64) (hqTarget, error
 	// Only an independent, pre-existing Agent can require mailbox recovery.
 	// A matching third-party Google email alone does not establish ownership.
 	if (root.ID == 0 && r.GoogleSubjectOnly) || (oldEmail && !recentHQProof(r.OTPVerified, now)) {
-		return t, errHQVerification
+		// A private wallet existence check may use this locked candidate.
+		// No network caller may authorize on an error.
+		return hqTarget{ID: mainID, OldEmail: oldEmail}, errHQVerification
 	}
 	if r.Key == "main" {
 		return hqTarget{ID: mainID, Owned: root.ID != 0, Completed: main.Completed, OldEmail: oldEmail}, nil
@@ -225,6 +228,31 @@ func (s *Service) hqProvision(ctx context.Context, tx *gorm.DB, grant, nonce str
 			}
 			if created || id != t.ID {
 				return r, errConflict
+			}
+		}
+		// Enrollment may win the race with the HQ provisioning worker.
+		// Preserve a verified standalone payer before Attach can allocate
+		// a blank HQ identity. Existing HQ groups keep their cutover set.
+		if r.Key == "main" && !t.Owned {
+			if !recentHQProof(r.Verified, now) {
+				return r, errUnauthorized
+			}
+			conflict, err := s.paymentMailboxConflict(tx, r.Issuer, r.User, email)
+			if err != nil {
+				return r, err
+			}
+			if conflict {
+				return r, errConflict
+			}
+			payer, err := eigenaccount.BindVerified(tx, r.Issuer, r.User, t.ID)
+			if err != nil {
+				return r, err
+			}
+			if s.accountLookup != nil && !payer.ClaimRequired {
+				// Network enrollment may complete before the HQ login worker.
+				if err := s.pinPaymentMailbox(tx, r.Issuer, r.User, email, t.ID); err != nil {
+					return r, err
+				}
 			}
 		}
 	} else {

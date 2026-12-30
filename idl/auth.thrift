@@ -52,7 +52,7 @@ struct ValidateSessionReq {
 struct ValidateSessionResp {
     1: required i64 agent_id
     2: optional string email
-    255: required base.BaseResp base_resp
+    10: optional string eigen_account_id, 11: optional i64 account_version, 255: required base.BaseResp base_resp
 }
 
 // ===== Logout =====
@@ -72,10 +72,20 @@ struct ResolveGatewayPrincipalResp {
     1: optional i64 agent_id
     2: optional binary public_key
     3: optional string status
+    10: optional string eigen_account_id, 11: optional i64 account_version, 255: required base.BaseResp base_resp
+}
+
+struct ResolveEigenAccountReq { 1: required i64 agent_id }
+struct ResolveEigenAccountResp {
+    1: optional string eigen_account_id
+    2: optional i64 account_version
+    3: optional bool shared
+    4: optional list<i64> legacy_agents
     255: required base.BaseResp base_resp
 }
 
 service AuthService {
+    ResolveEigenAccountResp ResolveEigenAccount(1: ResolveEigenAccountReq req)
     ResolveGatewayPrincipalResp ResolveGatewayPrincipal(1: ResolveGatewayPrincipalReq req)
     StartLoginResp StartLogin(1: StartLoginReq req)
     VerifyLoginResp VerifyLogin(1: VerifyLoginReq req)

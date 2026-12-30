@@ -523,9 +523,11 @@ var fieldIDToName_ValidateSessionReq = map[int16]string{
 }
 
 type ValidateSessionResp struct {
-	AgentId  int64          `thrift:"agent_id,1,required" frugal:"1,required,i64" json:"agent_id"`
-	Email    *string        `thrift:"email,2,optional" frugal:"2,optional,string" json:"email,omitempty"`
-	BaseResp *base.BaseResp `thrift:"base_resp,255,required" frugal:"255,required,base.BaseResp" json:"base_resp"`
+	AgentId        int64          `thrift:"agent_id,1,required" frugal:"1,required,i64" json:"agent_id"`
+	Email          *string        `thrift:"email,2,optional" frugal:"2,optional,string" json:"email,omitempty"`
+	EigenAccountId *string        `thrift:"eigen_account_id,10,optional" frugal:"10,optional,string" json:"eigen_account_id,omitempty"`
+	AccountVersion *int64         `thrift:"account_version,11,optional" frugal:"11,optional,i64" json:"account_version,omitempty"`
+	BaseResp       *base.BaseResp `thrift:"base_resp,255,required" frugal:"255,required,base.BaseResp" json:"base_resp"`
 }
 
 func NewValidateSessionResp() *ValidateSessionResp {
@@ -548,6 +550,24 @@ func (p *ValidateSessionResp) GetEmail() (v string) {
 	return *p.Email
 }
 
+var ValidateSessionResp_EigenAccountId_DEFAULT string
+
+func (p *ValidateSessionResp) GetEigenAccountId() (v string) {
+	if !p.IsSetEigenAccountId() {
+		return ValidateSessionResp_EigenAccountId_DEFAULT
+	}
+	return *p.EigenAccountId
+}
+
+var ValidateSessionResp_AccountVersion_DEFAULT int64
+
+func (p *ValidateSessionResp) GetAccountVersion() (v int64) {
+	if !p.IsSetAccountVersion() {
+		return ValidateSessionResp_AccountVersion_DEFAULT
+	}
+	return *p.AccountVersion
+}
+
 var ValidateSessionResp_BaseResp_DEFAULT *base.BaseResp
 
 func (p *ValidateSessionResp) GetBaseResp() (v *base.BaseResp) {
@@ -562,12 +582,26 @@ func (p *ValidateSessionResp) SetAgentId(val int64) {
 func (p *ValidateSessionResp) SetEmail(val *string) {
 	p.Email = val
 }
+func (p *ValidateSessionResp) SetEigenAccountId(val *string) {
+	p.EigenAccountId = val
+}
+func (p *ValidateSessionResp) SetAccountVersion(val *int64) {
+	p.AccountVersion = val
+}
 func (p *ValidateSessionResp) SetBaseResp(val *base.BaseResp) {
 	p.BaseResp = val
 }
 
 func (p *ValidateSessionResp) IsSetEmail() bool {
 	return p.Email != nil
+}
+
+func (p *ValidateSessionResp) IsSetEigenAccountId() bool {
+	return p.EigenAccountId != nil
+}
+
+func (p *ValidateSessionResp) IsSetAccountVersion() bool {
+	return p.AccountVersion != nil
 }
 
 func (p *ValidateSessionResp) IsSetBaseResp() bool {
@@ -584,6 +618,8 @@ func (p *ValidateSessionResp) String() string {
 var fieldIDToName_ValidateSessionResp = map[int16]string{
 	1:   "agent_id",
 	2:   "email",
+	10:  "eigen_account_id",
+	11:  "account_version",
 	255: "base_resp",
 }
 
@@ -684,10 +720,12 @@ var fieldIDToName_ResolveGatewayPrincipalReq = map[int16]string{
 }
 
 type ResolveGatewayPrincipalResp struct {
-	AgentId   *int64         `thrift:"agent_id,1,optional" frugal:"1,optional,i64" json:"agent_id,omitempty"`
-	PublicKey []byte         `thrift:"public_key,2,optional" frugal:"2,optional,binary" json:"public_key,omitempty"`
-	Status    *string        `thrift:"status,3,optional" frugal:"3,optional,string" json:"status,omitempty"`
-	BaseResp  *base.BaseResp `thrift:"base_resp,255,required" frugal:"255,required,base.BaseResp" json:"base_resp"`
+	AgentId        *int64         `thrift:"agent_id,1,optional" frugal:"1,optional,i64" json:"agent_id,omitempty"`
+	PublicKey      []byte         `thrift:"public_key,2,optional" frugal:"2,optional,binary" json:"public_key,omitempty"`
+	Status         *string        `thrift:"status,3,optional" frugal:"3,optional,string" json:"status,omitempty"`
+	EigenAccountId *string        `thrift:"eigen_account_id,10,optional" frugal:"10,optional,string" json:"eigen_account_id,omitempty"`
+	AccountVersion *int64         `thrift:"account_version,11,optional" frugal:"11,optional,i64" json:"account_version,omitempty"`
+	BaseResp       *base.BaseResp `thrift:"base_resp,255,required" frugal:"255,required,base.BaseResp" json:"base_resp"`
 }
 
 func NewResolveGatewayPrincipalResp() *ResolveGatewayPrincipalResp {
@@ -724,6 +762,24 @@ func (p *ResolveGatewayPrincipalResp) GetStatus() (v string) {
 	return *p.Status
 }
 
+var ResolveGatewayPrincipalResp_EigenAccountId_DEFAULT string
+
+func (p *ResolveGatewayPrincipalResp) GetEigenAccountId() (v string) {
+	if !p.IsSetEigenAccountId() {
+		return ResolveGatewayPrincipalResp_EigenAccountId_DEFAULT
+	}
+	return *p.EigenAccountId
+}
+
+var ResolveGatewayPrincipalResp_AccountVersion_DEFAULT int64
+
+func (p *ResolveGatewayPrincipalResp) GetAccountVersion() (v int64) {
+	if !p.IsSetAccountVersion() {
+		return ResolveGatewayPrincipalResp_AccountVersion_DEFAULT
+	}
+	return *p.AccountVersion
+}
+
 var ResolveGatewayPrincipalResp_BaseResp_DEFAULT *base.BaseResp
 
 func (p *ResolveGatewayPrincipalResp) GetBaseResp() (v *base.BaseResp) {
@@ -741,6 +797,12 @@ func (p *ResolveGatewayPrincipalResp) SetPublicKey(val []byte) {
 func (p *ResolveGatewayPrincipalResp) SetStatus(val *string) {
 	p.Status = val
 }
+func (p *ResolveGatewayPrincipalResp) SetEigenAccountId(val *string) {
+	p.EigenAccountId = val
+}
+func (p *ResolveGatewayPrincipalResp) SetAccountVersion(val *int64) {
+	p.AccountVersion = val
+}
 func (p *ResolveGatewayPrincipalResp) SetBaseResp(val *base.BaseResp) {
 	p.BaseResp = val
 }
@@ -755,6 +817,14 @@ func (p *ResolveGatewayPrincipalResp) IsSetPublicKey() bool {
 
 func (p *ResolveGatewayPrincipalResp) IsSetStatus() bool {
 	return p.Status != nil
+}
+
+func (p *ResolveGatewayPrincipalResp) IsSetEigenAccountId() bool {
+	return p.EigenAccountId != nil
+}
+
+func (p *ResolveGatewayPrincipalResp) IsSetAccountVersion() bool {
+	return p.AccountVersion != nil
 }
 
 func (p *ResolveGatewayPrincipalResp) IsSetBaseResp() bool {
@@ -772,10 +842,153 @@ var fieldIDToName_ResolveGatewayPrincipalResp = map[int16]string{
 	1:   "agent_id",
 	2:   "public_key",
 	3:   "status",
+	10:  "eigen_account_id",
+	11:  "account_version",
+	255: "base_resp",
+}
+
+type ResolveEigenAccountReq struct {
+	AgentId int64 `thrift:"agent_id,1,required" frugal:"1,required,i64" json:"agent_id"`
+}
+
+func NewResolveEigenAccountReq() *ResolveEigenAccountReq {
+	return &ResolveEigenAccountReq{}
+}
+
+func (p *ResolveEigenAccountReq) InitDefault() {
+}
+
+func (p *ResolveEigenAccountReq) GetAgentId() (v int64) {
+	return p.AgentId
+}
+func (p *ResolveEigenAccountReq) SetAgentId(val int64) {
+	p.AgentId = val
+}
+
+func (p *ResolveEigenAccountReq) String() string {
+	if p == nil {
+		return "<nil>"
+	}
+	return fmt.Sprintf("ResolveEigenAccountReq(%+v)", *p)
+}
+
+var fieldIDToName_ResolveEigenAccountReq = map[int16]string{
+	1: "agent_id",
+}
+
+type ResolveEigenAccountResp struct {
+	EigenAccountId *string        `thrift:"eigen_account_id,1,optional" frugal:"1,optional,string" json:"eigen_account_id,omitempty"`
+	AccountVersion *int64         `thrift:"account_version,2,optional" frugal:"2,optional,i64" json:"account_version,omitempty"`
+	Shared         *bool          `thrift:"shared,3,optional" frugal:"3,optional,bool" json:"shared,omitempty"`
+	LegacyAgents   []int64        `thrift:"legacy_agents,4,optional" frugal:"4,optional,list<i64>" json:"legacy_agents,omitempty"`
+	BaseResp       *base.BaseResp `thrift:"base_resp,255,required" frugal:"255,required,base.BaseResp" json:"base_resp"`
+}
+
+func NewResolveEigenAccountResp() *ResolveEigenAccountResp {
+	return &ResolveEigenAccountResp{}
+}
+
+func (p *ResolveEigenAccountResp) InitDefault() {
+}
+
+var ResolveEigenAccountResp_EigenAccountId_DEFAULT string
+
+func (p *ResolveEigenAccountResp) GetEigenAccountId() (v string) {
+	if !p.IsSetEigenAccountId() {
+		return ResolveEigenAccountResp_EigenAccountId_DEFAULT
+	}
+	return *p.EigenAccountId
+}
+
+var ResolveEigenAccountResp_AccountVersion_DEFAULT int64
+
+func (p *ResolveEigenAccountResp) GetAccountVersion() (v int64) {
+	if !p.IsSetAccountVersion() {
+		return ResolveEigenAccountResp_AccountVersion_DEFAULT
+	}
+	return *p.AccountVersion
+}
+
+var ResolveEigenAccountResp_Shared_DEFAULT bool
+
+func (p *ResolveEigenAccountResp) GetShared() (v bool) {
+	if !p.IsSetShared() {
+		return ResolveEigenAccountResp_Shared_DEFAULT
+	}
+	return *p.Shared
+}
+
+var ResolveEigenAccountResp_LegacyAgents_DEFAULT []int64
+
+func (p *ResolveEigenAccountResp) GetLegacyAgents() (v []int64) {
+	if !p.IsSetLegacyAgents() {
+		return ResolveEigenAccountResp_LegacyAgents_DEFAULT
+	}
+	return p.LegacyAgents
+}
+
+var ResolveEigenAccountResp_BaseResp_DEFAULT *base.BaseResp
+
+func (p *ResolveEigenAccountResp) GetBaseResp() (v *base.BaseResp) {
+	if !p.IsSetBaseResp() {
+		return ResolveEigenAccountResp_BaseResp_DEFAULT
+	}
+	return p.BaseResp
+}
+func (p *ResolveEigenAccountResp) SetEigenAccountId(val *string) {
+	p.EigenAccountId = val
+}
+func (p *ResolveEigenAccountResp) SetAccountVersion(val *int64) {
+	p.AccountVersion = val
+}
+func (p *ResolveEigenAccountResp) SetShared(val *bool) {
+	p.Shared = val
+}
+func (p *ResolveEigenAccountResp) SetLegacyAgents(val []int64) {
+	p.LegacyAgents = val
+}
+func (p *ResolveEigenAccountResp) SetBaseResp(val *base.BaseResp) {
+	p.BaseResp = val
+}
+
+func (p *ResolveEigenAccountResp) IsSetEigenAccountId() bool {
+	return p.EigenAccountId != nil
+}
+
+func (p *ResolveEigenAccountResp) IsSetAccountVersion() bool {
+	return p.AccountVersion != nil
+}
+
+func (p *ResolveEigenAccountResp) IsSetShared() bool {
+	return p.Shared != nil
+}
+
+func (p *ResolveEigenAccountResp) IsSetLegacyAgents() bool {
+	return p.LegacyAgents != nil
+}
+
+func (p *ResolveEigenAccountResp) IsSetBaseResp() bool {
+	return p.BaseResp != nil
+}
+
+func (p *ResolveEigenAccountResp) String() string {
+	if p == nil {
+		return "<nil>"
+	}
+	return fmt.Sprintf("ResolveEigenAccountResp(%+v)", *p)
+}
+
+var fieldIDToName_ResolveEigenAccountResp = map[int16]string{
+	1:   "eigen_account_id",
+	2:   "account_version",
+	3:   "shared",
+	4:   "legacy_agents",
 	255: "base_resp",
 }
 
 type AuthService interface {
+	ResolveEigenAccount(ctx context.Context, req *ResolveEigenAccountReq) (r *ResolveEigenAccountResp, err error)
+
 	ResolveGatewayPrincipal(ctx context.Context, req *ResolveGatewayPrincipalReq) (r *ResolveGatewayPrincipalResp, err error)
 
 	StartLogin(ctx context.Context, req *StartLoginReq) (r *StartLoginResp, err error)
@@ -785,6 +998,82 @@ type AuthService interface {
 	ValidateSession(ctx context.Context, req *ValidateSessionReq) (r *ValidateSessionResp, err error)
 
 	Logout(ctx context.Context, req *LogoutReq) (r *LogoutResp, err error)
+}
+
+type AuthServiceResolveEigenAccountArgs struct {
+	Req *ResolveEigenAccountReq `thrift:"req,1" frugal:"1,default,ResolveEigenAccountReq" json:"req"`
+}
+
+func NewAuthServiceResolveEigenAccountArgs() *AuthServiceResolveEigenAccountArgs {
+	return &AuthServiceResolveEigenAccountArgs{}
+}
+
+func (p *AuthServiceResolveEigenAccountArgs) InitDefault() {
+}
+
+var AuthServiceResolveEigenAccountArgs_Req_DEFAULT *ResolveEigenAccountReq
+
+func (p *AuthServiceResolveEigenAccountArgs) GetReq() (v *ResolveEigenAccountReq) {
+	if !p.IsSetReq() {
+		return AuthServiceResolveEigenAccountArgs_Req_DEFAULT
+	}
+	return p.Req
+}
+func (p *AuthServiceResolveEigenAccountArgs) SetReq(val *ResolveEigenAccountReq) {
+	p.Req = val
+}
+
+func (p *AuthServiceResolveEigenAccountArgs) IsSetReq() bool {
+	return p.Req != nil
+}
+
+func (p *AuthServiceResolveEigenAccountArgs) String() string {
+	if p == nil {
+		return "<nil>"
+	}
+	return fmt.Sprintf("AuthServiceResolveEigenAccountArgs(%+v)", *p)
+}
+
+var fieldIDToName_AuthServiceResolveEigenAccountArgs = map[int16]string{
+	1: "req",
+}
+
+type AuthServiceResolveEigenAccountResult struct {
+	Success *ResolveEigenAccountResp `thrift:"success,0,optional" frugal:"0,optional,ResolveEigenAccountResp" json:"success,omitempty"`
+}
+
+func NewAuthServiceResolveEigenAccountResult() *AuthServiceResolveEigenAccountResult {
+	return &AuthServiceResolveEigenAccountResult{}
+}
+
+func (p *AuthServiceResolveEigenAccountResult) InitDefault() {
+}
+
+var AuthServiceResolveEigenAccountResult_Success_DEFAULT *ResolveEigenAccountResp
+
+func (p *AuthServiceResolveEigenAccountResult) GetSuccess() (v *ResolveEigenAccountResp) {
+	if !p.IsSetSuccess() {
+		return AuthServiceResolveEigenAccountResult_Success_DEFAULT
+	}
+	return p.Success
+}
+func (p *AuthServiceResolveEigenAccountResult) SetSuccess(x interface{}) {
+	p.Success = x.(*ResolveEigenAccountResp)
+}
+
+func (p *AuthServiceResolveEigenAccountResult) IsSetSuccess() bool {
+	return p.Success != nil
+}
+
+func (p *AuthServiceResolveEigenAccountResult) String() string {
+	if p == nil {
+		return "<nil>"
+	}
+	return fmt.Sprintf("AuthServiceResolveEigenAccountResult(%+v)", *p)
+}
+
+var fieldIDToName_AuthServiceResolveEigenAccountResult = map[int16]string{
+	0: "success",
 }
 
 type AuthServiceResolveGatewayPrincipalArgs struct {

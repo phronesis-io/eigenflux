@@ -25,6 +25,7 @@ import (
 	"eigenflux_server/pkg/activity"
 	"eigenflux_server/pkg/agentcard"
 	"eigenflux_server/pkg/agentidentity"
+	"eigenflux_server/pkg/eigenaccount"
 	"eigenflux_server/pkg/logger"
 	"eigenflux_server/pkg/reqinfo"
 	"eigenflux_server/pkg/runtimeidentity"
@@ -714,6 +715,9 @@ func (s *Service) provision(ctx context.Context, c *app.RequestContext) {
 					initialScopes = principalScopesForOnboarding(onboardingState)
 				}
 			}
+			if _, err := eigenaccount.Attach(tx, agentID, hq.Issuer, hq.User); err != nil {
+				return err
+			}
 		}
 		grantUpdate := tx.Exec(`UPDATE agent_bootstrap_grants
 			SET status = 'consumed', consumed_at = ?, consumed_by_agent_id = ?
@@ -764,6 +768,13 @@ func (s *Service) provision(ctx context.Context, c *app.RequestContext) {
 	}
 	if errors.Is(err, errUnauthorized) {
 		failure.reject(http.StatusUnauthorized, "BOOTSTRAP_PROOF_REJECTED", reason, "bootstrap grant or nonce is invalid, consumed, or expired", nil, nil)
+		return
+	}
+	if walletLookupUnavailable(c, err) {
+		return
+	}
+	if errors.Is(err, eigenaccount.ErrDenied) {
+		failure.reject(http.StatusConflict, "ACCOUNT_CONFLICT", reason, "payment account ownership conflict", nil, nil)
 		return
 	}
 	if errors.Is(err, errConflict) {

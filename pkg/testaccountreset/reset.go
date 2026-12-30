@@ -24,8 +24,8 @@ import (
 	"eigenflux_server/pkg/config"
 )
 
-// ErrHasTrades is returned on apply when the account has orders or listings.
-var ErrHasTrades = errors.New("account has trading rows that involve a counterparty or payment receipts; settle or remove them by hand before resetting")
+// ErrHasTrades preserves the existing signal for an account protected from reset.
+var ErrHasTrades = errors.New("account has protected identity, ownership or trading records and cannot be reset")
 
 // narrowPattern is a literal local-part prefix of at least three characters,
 // then only single-digit classes, then a literal domain.
@@ -124,11 +124,15 @@ var Steps = []Step{
 	{Table: "console_v2_email_conflicts", Where: "normalized_email = $1", ByEmail: true},
 }
 
-// Blocking tables are never deleted, and any row in them refuses the reset:
-// orders and listings involve a counterparty and payment receipts.
+// A reset must preserve all ownership and trading evidence, including
+// pre-cutover identities and completed or cancelled balance transfers.
 var Blocking = []Step{
 	{Table: "account_soft_delete_audit", Where: "agent_id = $1"},
 	{Table: "agent_ownerships", Where: "agent_id = $1"},
+	{Table: "eigen_account_agents", Where: "agent_id = $1"},
+	{Table: "eigen_account_identities", Where: "matched_agent_id = $1"},
+	{Table: "eigen_legacy_owners", Where: "agent_id = $1"},
+	{Table: "eigen_account_merges", Where: "agent_id = $1"},
 	{Table: "trading_services", Where: "seller_agent_id = $1"},
 	{Table: "trade_orders", Where: "buyer_agent_id = $1 OR seller_agent_id = $1"},
 	{Table: "trade_order_events", Where: "actor_agent_id = $1"},

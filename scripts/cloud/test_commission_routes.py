@@ -363,7 +363,7 @@ class CommissionRoutesTest(unittest.TestCase):
         self.start_caddy("Caddyfile.prod")
         headers = {"Cookie": "website=fixture", "Authorization": "Bearer hq-session-fixture"}
         for path in (
-            GOOGLE_CALLBACK, "/auth/account", "/auth/callback/apple", "/auth/callback/wechat",
+            GOOGLE_CALLBACK, "/auth/account", "/auth/stored-value", "/auth/callback/apple", "/auth/callback/wechat",
             "/auth/notifications/apple", "/remote/devices", "/remote/state", "/remote/offers",
             "/remote/claim", "/remote/confirm", "/remote/revoke", "/remote/ws", "/remote/ws/v2",
             "/remote/push/register", "/remote/push/notify",

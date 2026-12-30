@@ -37,5 +37,6 @@ func (s *AuthServiceImpl) ResolveGatewayPrincipal(ctx context.Context, req *auth
 	if principal.Status != "active" {
 		return &auth.ResolveGatewayPrincipalResp{BaseResp: &base.BaseResp{Code: 403, Msg: "inactive principal"}}, nil
 	}
-	return &auth.ResolveGatewayPrincipalResp{AgentId: &principal.AgentID, PublicKey: principal.PublicKey, Status: &principal.Status, BaseResp: &base.BaseResp{}}, nil
+	id, version := paymentIdentity(ctx, principal.AgentID)
+	return &auth.ResolveGatewayPrincipalResp{EigenAccountId: id, AccountVersion: version, AgentId: &principal.AgentID, PublicKey: principal.PublicKey, Status: &principal.Status, BaseResp: &base.BaseResp{}}, nil
 }

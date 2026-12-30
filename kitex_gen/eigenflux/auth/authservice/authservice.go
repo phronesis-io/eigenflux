@@ -13,6 +13,13 @@ import (
 var errInvalidMessageType = errors.New("invalid message type for service method handler")
 
 var serviceMethods = map[string]kitex.MethodInfo{
+	"ResolveEigenAccount": kitex.NewMethodInfo(
+		resolveEigenAccountHandler,
+		newAuthServiceResolveEigenAccountArgs,
+		newAuthServiceResolveEigenAccountResult,
+		false,
+		kitex.WithStreamingMode(kitex.StreamingNone),
+	),
 	"ResolveGatewayPrincipal": kitex.NewMethodInfo(
 		resolveGatewayPrincipalHandler,
 		newAuthServiceResolveGatewayPrincipalArgs,
@@ -114,6 +121,24 @@ func newServiceInfo(hasStreaming bool, keepStreamingMethods bool, keepNonStreami
 	return svcInfo
 }
 
+func resolveEigenAccountHandler(ctx context.Context, handler interface{}, arg, result interface{}) error {
+	realArg := arg.(*auth.AuthServiceResolveEigenAccountArgs)
+	realResult := result.(*auth.AuthServiceResolveEigenAccountResult)
+	success, err := handler.(auth.AuthService).ResolveEigenAccount(ctx, realArg.Req)
+	if err != nil {
+		return err
+	}
+	realResult.Success = success
+	return nil
+}
+func newAuthServiceResolveEigenAccountArgs() interface{} {
+	return auth.NewAuthServiceResolveEigenAccountArgs()
+}
+
+func newAuthServiceResolveEigenAccountResult() interface{} {
+	return auth.NewAuthServiceResolveEigenAccountResult()
+}
+
 func resolveGatewayPrincipalHandler(ctx context.Context, handler interface{}, arg, result interface{}) error {
 	realArg := arg.(*auth.AuthServiceResolveGatewayPrincipalArgs)
 	realResult := result.(*auth.AuthServiceResolveGatewayPrincipalResult)
@@ -212,6 +237,16 @@ func newServiceClient(c client.Client) *kClient {
 	return &kClient{
 		c: c,
 	}
+}
+
+func (p *kClient) ResolveEigenAccount(ctx context.Context, req *auth.ResolveEigenAccountReq) (r *auth.ResolveEigenAccountResp, err error) {
+	var _args auth.AuthServiceResolveEigenAccountArgs
+	_args.Req = req
+	var _result auth.AuthServiceResolveEigenAccountResult
+	if err = p.c.Call(ctx, "ResolveEigenAccount", &_args, &_result); err != nil {
+		return
+	}
+	return _result.GetSuccess(), nil
 }
 
 func (p *kClient) ResolveGatewayPrincipal(ctx context.Context, req *auth.ResolveGatewayPrincipalReq) (r *auth.ResolveGatewayPrincipalResp, err error) {

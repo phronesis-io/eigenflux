@@ -109,7 +109,7 @@ func TestPostgresSchemaCoverage(t *testing.T) {
 			t.Fatal(err)
 		}
 		if !handled[table] {
-			t.Errorf("table %s holds per-agent rows that survive or block DELETE FROM agents; add it to Steps or ReportOnly", table)
+			t.Errorf("table %s holds per-agent rows that survive or block DELETE FROM agents; add it to Steps, Blocking or ReportOnly", table)
 		}
 	}
 	if err := rows.Err(); err != nil {
@@ -242,6 +242,46 @@ func TestPostgresReset(t *testing.T) {
 	if !errors.Is(err, ErrHasTrades) || blocked == nil || len(blocked.Blocked) != 1 || blocked.Blocked[0].Table != "agent_ownerships" {
 		t.Fatalf("HQ ownership did not block reset: report=%+v err=%v", blocked, err)
 	}
+
+	// Payment ownership and prior claims must remain intact after a refused reset.
+	func() {
+		var source, destination string
+		if err := db.QueryRowContext(ctx, "SELECT gen_random_uuid(), gen_random_uuid()").Scan(&source, &destination); err != nil {
+			t.Fatal(err)
+		}
+		defer func() {
+			db.ExecContext(ctx, "DELETE FROM eigen_account_merges WHERE source_id = $1", source)
+			db.ExecContext(ctx, "DELETE FROM eigen_legacy_owners WHERE subject = $1", destination)
+			db.ExecContext(ctx, "DELETE FROM eigen_account_identities WHERE subject = $1", destination)
+			db.ExecContext(ctx, "DELETE FROM eigen_account_agents WHERE eigen_account_id = $1", destination)
+			db.ExecContext(ctx, "DELETE FROM eigen_accounts WHERE eigen_account_id IN ($1, $2)", source, destination)
+		}()
+		exec("INSERT INTO eigen_accounts(eigen_account_id, created_at) VALUES ($1, $3), ($2, $3)", source, destination, now)
+		exec("INSERT INTO eigen_account_agents(agent_id, eigen_account_id) VALUES ($1, $2)", target, destination)
+		exec(`INSERT INTO eigen_account_identities(issuer, subject, eigen_account_id, matched_agent_id)
+		      VALUES ('reset-test', $1, $1, $2)`, destination, target)
+		exec(`INSERT INTO eigen_legacy_owners(agent_id, issuer, subject) VALUES ($1, 'reset-test', $2)`, target, destination)
+		exec(`INSERT INTO eigen_account_merges(agent_id, source_id, target_id, source_version, target_version,
+		      proof_ref, managed, state, expires_at, created_at, updated_at)
+		      VALUES ($1, $2, $3, 1, 1, 'reset-test', false, 'committed', $4, $4, $4)`, target, source, destination, now)
+
+		// Refusing an apply must leave the exact same ownership evidence in a subsequent preview.
+		for _, apply := range []bool{true, false} {
+			report, err := ResetPostgres(ctx, db, email, testGuard, apply)
+			if report == nil || (apply && !errors.Is(err, ErrHasTrades)) || (!apply && err != nil) {
+				t.Fatalf("apply=%v report=%+v err=%v", apply, report, err)
+			}
+			blockers := map[string]int64{}
+			for _, c := range report.Blocked {
+				blockers[c.Table] = c.Rows
+			}
+			for _, table := range []string{"eigen_account_agents", "eigen_account_identities", "eigen_legacy_owners", "eigen_account_merges"} {
+				if blockers[table] != 1 {
+					t.Fatalf("apply=%v missing blocker %s: %v", apply, table, blockers)
+				}
+			}
+		}
+	}()
 
 	// An order event makes the account untouchable until a person has dealt with it.
 	exec(`INSERT INTO trade_order_events (event_id, order_id, event_type, actor_agent_id, created_at) VALUES ($1, $1, 1, $2, $3)`, base, target, now)
