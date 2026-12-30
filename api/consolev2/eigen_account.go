@@ -164,11 +164,20 @@ func (b accountBridge) account(ctx context.Context, c *app.RequestContext) {
 		c.Status(400)
 		return
 	}
+	// Snapshot is a passive read by either HQ wallet view. It cannot
+	// select a payer, present a login proof or start provisioning.
+	if r.Action == "snapshot" {
+		var fields map[string]json.RawMessage
+		if r.Proof != "" || r.LoginEmail != "" || r.VerifiedAt != 0 || json.Unmarshal(r.Input, &fields) != nil || fields == nil || len(fields) > 0 {
+			c.Status(400)
+			return
+		}
+	}
 	db := b.db.WithContext(ctx)
 	var a eigenaccount.Account
 	err := db.Transaction(func(tx *gorm.DB) error {
 		var e error
-		if r.Action == "close" {
+		if r.Action == "close" || r.Action == "snapshot" {
 			a, e = eigenaccount.FindHQ(tx, b.issuer, r.Subject)
 		} else {
 			a, e = b.loginAccount(ctx, tx, r.Subject, r.LoginEmail, r.VerifiedAt)
@@ -177,6 +186,10 @@ func (b accountBridge) account(ctx context.Context, c *app.RequestContext) {
 	})
 	if err != nil {
 		c.Status(503)
+		return
+	}
+	if r.Action == "snapshot" && a.ID == "" {
+		c.JSON(200, map[string]any{"payment_wallet": nil})
 		return
 	}
 	if r.Action == "status" {
@@ -224,7 +237,7 @@ func (b accountBridge) account(ctx context.Context, c *app.RequestContext) {
 			c.Status(409)
 			return
 		}
-	case "balance", "ensure", "statement", "topup", "intent_status", "pay":
+	case "snapshot", "balance", "ensure", "statement", "topup", "intent_status", "pay":
 	default:
 		c.Status(400)
 		return
@@ -238,6 +251,19 @@ func (b accountBridge) account(ctx context.Context, c *app.RequestContext) {
 	if status != 200 {
 		c.Status(status)
 		return
+	}
+	if r.Action == "snapshot" {
+		var wallet struct {
+			ID string `json:"wallet_id"`
+		}
+		var out struct {
+			PaymentWallet json.RawMessage `json:"payment_wallet"`
+		}
+		if json.Unmarshal(data, &out) != nil || len(out.PaymentWallet) == 0 ||
+			(string(out.PaymentWallet) != "null" && (json.Unmarshal(out.PaymentWallet, &wallet) != nil || wallet.ID != a.ID)) {
+			c.Status(503)
+			return
+		}
 	}
 	if r.Action == "topup" {
 		var v struct {

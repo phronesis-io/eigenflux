@@ -2,14 +2,17 @@ package consolev2
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"eigenflux_server/pkg/eigenaccount"
+	"github.com/cloudwego/hertz/pkg/app"
 	"github.com/google/uuid"
 )
 
@@ -211,4 +214,63 @@ func TestEigenAccountLoginMatchesOnlyVerifiedOwners(t *testing.T) {
 	if absent.ID != "" {
 		t.Fatal("failed lookup allocated an identity")
 	}
+}
+func TestEigenAccountSnapshotCannotProvisionOrSelectOwner(t *testing.T) {
+	tx, check := hqTestTransaction(t)
+	uid, issuer := uuid.NewString(), "https://hq.example"
+	owner, err := eigenaccount.EnsureHQ(tx, issuer, uid)
+	check(err)
+	var calls atomic.Int32
+	ledger := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var command valueRequest
+		if json.NewDecoder(r.Body).Decode(&command) != nil || command.Owner != owner.ID || command.Action != "snapshot" || string(command.Input) != "{}" || len(command.Legacy) != 0 {
+			t.Error("unexpected wallet command")
+			w.WriteHeader(400)
+			return
+		}
+		id := owner.ID
+		if calls.Add(1) > 1 {
+			id = uuid.NewString()
+		}
+		if err := json.NewEncoder(w).Encode(map[string]any{"payment_wallet": map[string]any{"wallet_id": id, "balance_fen": 1000, "currency": "CNY"}}); err != nil {
+			t.Error(err)
+		}
+	}))
+	defer ledger.Close()
+	b := accountBridge{Service: &Service{db: tx}, issuer: issuer, hqKey: "test-key", url: ledger.URL}
+	read := func(subject string, input map[string]any, want int) string {
+		t.Helper()
+		c := app.NewContext(0)
+		body, err := json.Marshal(map[string]any{"action": "snapshot", "subject": subject, "issuer": issuer, "input": input})
+		check(err)
+		c.Request.SetBody(body)
+		c.Request.Header.Set("Authorization", "Bearer "+b.hqKey)
+		b.account(context.Background(), c)
+		if c.Response.StatusCode() != want || string(c.Response.Header.Peek("Cache-Control")) != "no-store" {
+			t.Fatalf("snapshot status %d, want %d", c.Response.StatusCode(), want)
+		}
+		return string(c.Response.Body())
+	}
+	empty := map[string]any{}
+	missing := uuid.NewString()
+	if got := read(missing, empty, 200); got != `{"payment_wallet":null}` {
+		t.Fatal(got)
+	}
+	a, err := eigenaccount.FindHQ(tx, issuer, missing)
+	check(err)
+	if a.ID != "" {
+		t.Fatal("read opened a payment identity")
+	}
+	pending := uuid.NewString()
+	_, err = eigenaccount.ReserveHQ(tx, issuer, pending, true)
+	check(err)
+	read(pending, empty, 428)
+	read(uid, map[string]any{"agent_id": "1"}, 400)
+	if calls.Load() != 0 {
+		t.Fatal("ledger read before verified owner")
+	}
+	if got := read(uid, empty, 200); !strings.Contains(got, owner.ID) {
+		t.Fatal(got)
+	}
+	read(uid, empty, 503)
 }

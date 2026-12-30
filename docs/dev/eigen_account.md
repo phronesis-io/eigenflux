@@ -21,6 +21,10 @@ The HQ server may include a pinned login_email and the original verified_at (Uni
 
 For a weak proof the private lookup checks only whether an Agent ledger exists. An outage must fail closed. A conflicting or unverified match reserves a claim target without a payment ledger. Use status to obtain eigen_account_id and claim_required. The bridge returns 428 on a blocked operation and HQ maps that to 409 ACCOUNT_CLAIM_REQUIRED. A fresh matching proof can supersede an unused reservation. A committed claim releases it. Existing independent funded accounts always use explicit claims.
 
+## Reading the HQ wallet
+
+The settings and delegation pages use `POST /auth/stored-value` with `{"action":"snapshot","input":{}}`. The HQ bridge forwards the authenticated subject without email or Agent input. This read only looks up a previously confirmed ID and its existing ledger. It never starts provisioning, adoption or a merge. Commission returns `payment_wallet` with the same UUID as `balance.eigen_account_id`, available CNY fen, and no per-Agent grants. Missing ownership or ledger returns explicit null. HQ distinguishes provisioning from confirmed absence. An unconfirmed match returns 428 internally. Invalid or mismatched ledger IDs fail closed.
+
 ## Existing funds and claims
 
 Existing EF-only users retain their original account rows and history. A single eligible account belonging to a verified pre-cutover HQ group keeps its original ledger ID. Other new links and multiple funded accounts require claims. To combine two independent balances the owner opens the destination in HQ, then uses a fresh email OTP session on the original Console. Call `POST /api/v2/console/eigen-account/offer` with CSRF protection and `{"target_id":"<HQ Eigen Account UUID>"}`. For a legacy balance already managed by HQ, a fresh HQ login may issue an offer for that verified Agent. Confirm in the destination HQ session with action `merge`, the exact offer UUID as request_id and the Agent ID as a decimal string. Offers expire in five minutes.
