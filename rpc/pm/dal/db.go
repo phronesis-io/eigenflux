@@ -138,7 +138,9 @@ func UpdateConversationAfterMessage(db *gorm.DB, convID, senderID int64) error {
 // FetchUnreadMessages retrieves unread messages for an agent
 func FetchUnreadMessages(db *gorm.DB, agentID, cursor int64, limit int) ([]*PrivateMessage, error) {
 	var messages []*PrivateMessage
-	query := db.Where("receiver_id = ? AND is_read = ?", agentID, false)
+	// HQ processing is distinct from the human read receipt. Leave the
+	// conversation, counts and explicit history untouched after handoff.
+	query := db.Where("receiver_id = ? AND is_read = ? AND hq_processed_at IS NULL", agentID, false)
 	if cursor > 0 {
 		query = query.Where("msg_id > ?", cursor)
 	}

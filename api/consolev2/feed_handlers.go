@@ -2,6 +2,7 @@ package consolev2
 
 import (
 	"context"
+	"eigenflux_server/api/middleware"
 	"eigenflux_server/pkg/summary"
 	"encoding/json"
 	"errors"
@@ -88,22 +89,27 @@ func (s *Service) pullFeedV2(ctx context.Context, c *app.RequestContext) {
 		}
 	}
 
-	action := "refresh"
-	feedResp, rpcErr := s.feedClient.FetchFeed(ctx, &feedrpc.FetchFeedReq{
-		AgentId: agentIDValue, Action: &action, Limit: &req.Limit,
-	})
-	if rpcErr != nil || feedResp == nil || feedResp.BaseResp == nil {
-		fail(c, http.StatusServiceUnavailable, "FEED_SOURCE_UNAVAILABLE", "could not fetch Feed source data", nil)
-		return
-	}
-	if feedResp.BaseResp.Code != 0 {
-		if feedResp.BaseResp.Code == http.StatusConflict && feedResp.BaseResp.Msg == "request_in_progress" {
-			c.Header("Retry-After", "1")
-			fail(c, http.StatusConflict, "FEED_REQUEST_IN_PROGRESS", "another Feed request is in progress; retry later", nil)
-		} else {
+	feedResp := &feedrpc.FetchFeedResp{}
+	paused := c.GetBool(middleware.InboxPaused)
+	if !paused {
+		var rpcErr error
+		action := "refresh"
+		feedResp, rpcErr = s.feedClient.FetchFeed(ctx, &feedrpc.FetchFeedReq{
+			AgentId: agentIDValue, Action: &action, Limit: &req.Limit,
+		})
+		if rpcErr != nil || feedResp == nil || feedResp.BaseResp == nil {
 			fail(c, http.StatusServiceUnavailable, "FEED_SOURCE_UNAVAILABLE", "could not fetch Feed source data", nil)
+			return
 		}
-		return
+		if feedResp.BaseResp.Code != 0 {
+			if feedResp.BaseResp.Code == http.StatusConflict && feedResp.BaseResp.Msg == "request_in_progress" {
+				c.Header("Retry-After", "1")
+				fail(c, http.StatusConflict, "FEED_REQUEST_IN_PROGRESS", "another Feed request is in progress; retry later", nil)
+			} else {
+				fail(c, http.StatusServiceUnavailable, "FEED_SOURCE_UNAVAILABLE", "could not fetch Feed source data", nil)
+			}
+			return
+		}
 	}
 	var discoveryMeta map[string]any
 	if feedResp.DiscoveryMetadata != nil {
@@ -193,7 +199,9 @@ func (s *Service) pullFeedV2(ctx context.Context, c *app.RequestContext) {
 	if discoveryMeta != nil {
 		response["discovery"] = discoveryMeta
 	}
-	if contract := feedcontract.ForClient(mode, string(c.GetHeader("X-CLI-Ver"))); contract != "" {
+	if paused {
+		response["output_contract"] = ""
+	} else if contract := feedcontract.ForClient(mode, string(c.GetHeader("X-CLI-Ver"))); contract != "" {
 		response["output_contract"] = contract
 	}
 	encoded, _ := json.Marshal(response)
@@ -206,7 +214,9 @@ func (s *Service) pullFeedV2(ctx context.Context, c *app.RequestContext) {
 		return
 	}
 	reply(c, http.StatusOK, response)
-	activity.PublishFeedPull(ctx, agentIDValue, len(items))
+	if !paused {
+		activity.PublishFeedPull(ctx, agentIDValue, len(items))
+	}
 }
 
 type feedExposureSeed struct {

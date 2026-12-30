@@ -80,6 +80,9 @@ func successfulAgentResponse(c *app.RequestContext) bool {
 // excludes browser requests. Allowlisted passive reads record only CLI version;
 // identity/settings reads never refresh activity.
 func ObserveSuccessfulAgentRequest(ctx context.Context, c *app.RequestContext, database *gorm.DB, agentID, startedAt int64, legacy bool) {
+	if c.GetBool(InboxPaused) {
+		return
+	}
 	path := c.FullPath()
 	if path == "" {
 		path = string(c.Path())

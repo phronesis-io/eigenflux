@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"eigenflux_server/pkg/inboxowner"
 	"eigenflux_server/pkg/logger"
 
 	"github.com/cloudwego/hertz/pkg/app"
@@ -65,16 +66,18 @@ func (p hqProof) validForEnrollment(now int64) bool {
 
 type hqRequest struct {
 	hqProof
-	Action     string   `json:"action"`
-	AgentIDs   []string `json:"agent_ids,omitempty"`
-	Email      string   `json:"email"`
-	Agent      string   `json:"agent_id"`
-	PublicKey  string   `json:"public_key"`
-	RequestID  string   `json:"request_id"`
-	TicketHash string   `json:"ticket_hash"`
-	Create     bool     `json:"create"`
-	Challenge  string   `json:"challenge_id"`
-	OTP        string   `json:"otp"`
+	Action          string   `json:"action"`
+	ProcessedIDs    []string `json:"processed_ids,omitempty"`
+	ConsumerVersion *int64   `json:"consumer_version,omitempty"`
+	AgentIDs        []string `json:"agent_ids,omitempty"`
+	Email           string   `json:"email"`
+	Agent           string   `json:"agent_id"`
+	PublicKey       string   `json:"public_key"`
+	RequestID       string   `json:"request_id"`
+	TicketHash      string   `json:"ticket_hash"`
+	Create          bool     `json:"create"`
+	Challenge       string   `json:"challenge_id"`
+	OTP             string   `json:"otp"`
 }
 
 func hqUUID(s string) bool {
@@ -192,6 +195,20 @@ func (s *Service) hqNetwork(ctx context.Context, c *app.RequestContext) {
 		if !r.validForEnrollment(now) {
 			return errHQVerification
 		}
+		// Drain admitted consumers before hqTarget locks the Agent row. A
+		// downstream RPC serving an in-flight read may need that same row.
+		if inboxMutation(r.Action) {
+			if r.Action != "inbox_receipt" && !hqUUID(r.RequestID) {
+				return errConflict
+			}
+			id, err := strconv.ParseInt(r.Agent, 10, 64)
+			if err != nil || id <= 0 {
+				return errConflict
+			}
+			if err := inboxowner.Exclusive(tx, id); err != nil {
+				return err
+			}
+		}
 		target, err := s.hqTarget(tx, r, now)
 		if err != nil {
 			return err
@@ -207,6 +224,9 @@ func (s *Service) hqNetwork(ctx context.Context, c *app.RequestContext) {
 			if target.Completed {
 				out["state"] = "connected"
 			}
+		}
+		if r.Action == "inbox_status" || inboxMutation(r.Action) {
+			return s.hqInbox(tx, r, target, now, out)
 		}
 		switch r.Action {
 		case "resolve":
@@ -239,8 +259,7 @@ func (s *Service) hqNetwork(ctx context.Context, c *app.RequestContext) {
 		err = errHQVerification
 	}
 	// Only log internal identifiers and outcome. Never log the proof or credentials.
-	switch r.Action {
-	case "grant", "attest", "disconnect", "revoke", "delete_check":
+	if inboxMutation(r.Action) || r.Action == "grant" || r.Action == "attest" || r.Action == "disconnect" || r.Action == "revoke" || r.Action == "delete_check" {
 		logger.Ctx(ctx).Info("hq_network", "action", r.Action, "user_id", r.User, "ok", err == nil)
 	}
 	switch {

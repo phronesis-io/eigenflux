@@ -229,3 +229,38 @@ because its response participates in notification acknowledgement. See
 [client feedback completion](feedback_clients.md) for expiry, scope, queue and
 Surface attribution contracts. Adoption may reduce delivered exposures; compare
 valid scored exposures and scoring Agent-days alongside coverage ratios.
+
+## HQ inbox takeover
+
+Apply migration 156 first. Roll out the API, WS, HQ broker and desktop client with
+`HQ_INBOX_TAKEOVER` unset. Enable it on **all** WS servers before enabling it on
+the API. All instances must use the same PostgreSQL primary. Feed V2 must be
+enabled. Drain old replicas before allowing claims. Rollback disables the flag
+on API and WS without erasing ownership or version history. Versioned HQ pulls
+are rejected while disabled.
+
+A verified HQ device calls `inbox_status` through the network broker, then
+`inbox_takeover` on a vacant Agent or `inbox_transfer` after explicit consent.
+The Agent, public key and observed consumer version fence a mutation and its
+retries. `inbox_release` revokes the device and restores ordinary delivery.
+`inbox_cancel` also handles a claim whose reply was lost. Session revocation,
+inactivity and sleep do not release ownership. A verified replacement device
+can transfer and then unlink if the original installation is lost.
+
+Feed, recommendation impressions, destructive PM reads, notifications and WS
+push use the same admission check. The HQ HTTP client sends
+`X-EigenFlux-Consumer-Version` in addition to its normal device credential.
+A stale version receives 409. Ordinary non-owner polls receive empty results.
+Other clients keep their original credentials, manual history, search, send and
+order operations. Runtime command execution remains on the existing runtime
+until HQ supports claiming and completing commands. Already downloaded work
+cannot be recalled. Feed stays a latest view without a per-client replay log.
+
+The PM service also requires migration 156. HQ uses a version-fenced, read-only
+`GET /api/v2/pm/inbox` snapshot for outstanding messages at handoff. Finished
+Bot work is reported with `inbox_receipt` in batches of up to 100 message IDs
+and retried before unlink. The PM service skips those IDs during subsequent
+automatic fetches without modifying human unread counts. A claim carries a
+stable request UUID. Cancelling an ambiguous claim must supply the same UUID.
+An unlink has its own stable request UUID. Changing devices invalidates the
+previous device's credentials and restricts subsequent managed writes.

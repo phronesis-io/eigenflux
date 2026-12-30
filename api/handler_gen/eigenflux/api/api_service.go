@@ -40,6 +40,7 @@ import (
 	"eigenflux_server/pkg/feedcontract"
 	"eigenflux_server/pkg/feedpoll"
 	"eigenflux_server/pkg/followuplog"
+	"eigenflux_server/pkg/inboxowner"
 	"eigenflux_server/pkg/invite"
 	"eigenflux_server/pkg/itemdispatch"
 	"eigenflux_server/pkg/itemstats"
@@ -201,7 +202,7 @@ func ackNotifications(agentID int64, pending []*notificationrpc.PendingNotificat
 		return
 	}
 
-	go func(agentID int64, items []*notificationrpc.AckNotificationItem) {
+	ack := func() {
 		resp, err := clients.NotificationClient.AckNotifications(context.Background(), &notificationrpc.AckNotificationsReq{
 			AgentId: agentID,
 			Items:   items,
@@ -214,7 +215,12 @@ func ackNotifications(agentID int64, pending []*notificationrpc.PendingNotificat
 			logger.Default().Warn("notification ack returned error code", "code", resp.BaseResp.Code, "agentID", agentID, "msg", resp.BaseResp.Msg)
 			return
 		}
-	}(agentID, items)
+	}
+	if inboxowner.Enabled() {
+		ack()
+	} else {
+		go ack()
+	}
 }
 
 func bindOrBadRequest(c *app.RequestContext, req interface{}) bool {

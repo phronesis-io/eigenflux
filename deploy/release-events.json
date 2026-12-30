@@ -1,5 +1,18 @@
 [
   {
+    "id": "hq-inbox-takeover-v1",
+    "kind": "behavior",
+    "deploy_scope": "full",
+    "dashboards": [
+      "recommendation-effect",
+      "feedback-compliance",
+      "agent-retention"
+    ],
+    "title": "Linked HQ devices can take over inbox delivery",
+    "description": "Default off. After activation, paused external polls no longer generate Feed exposures or sync activity. Compare adoption and feedback for Agents with an active HQ receiver separately.",
+    "pr": "https://github.com/phronesis-io/eigenflux/pull/701"
+  },
+  {
     "id": "discovery-consumed-refill-v1",
     "kind": "behavior",
     "deploy_scope": "full",

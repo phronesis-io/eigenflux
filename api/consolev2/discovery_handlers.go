@@ -3,7 +3,9 @@ package consolev2
 import (
 	"context"
 	"eigenflux_server/api/commissionaccess"
+	"eigenflux_server/api/middleware"
 	sortapi "eigenflux_server/kitex_gen/eigenflux/sort"
+	"eigenflux_server/pkg/inboxowner"
 	"eigenflux_server/rpc/sort/discovery"
 	"eigenflux_server/rpc/sort/discovery/transport"
 	"encoding/json"
@@ -45,6 +47,44 @@ func (s *Service) RegisterDiscovery(h *server.Hertz, access *commissionaccess.Al
 			if commissionScope && !access.Allows(owner) {
 				discoveryHTTP(c, transport.Response(nil, discovery.Failure(403, "commission_access_denied")))
 				return
+			}
+			if operation == "recommendation" {
+				broadcasts := len(r.SourceKinds) == 0
+				for _, k := range r.SourceKinds {
+					broadcasts = broadcasts || k == discovery.Broadcast
+				}
+				if broadcasts {
+					allowed, done, err := inboxowner.Guard(ctx, s.db, owner, c.GetInt64("principal_id"), "")
+					if err != nil {
+						discoveryHTTP(c, transport.Response(nil, discovery.Failure(503, "inbox_unavailable")))
+						return
+					}
+					if !allowed {
+						c.Set(middleware.InboxPaused, true)
+						kinds := r.SourceKinds
+						if len(kinds) == 0 {
+							kinds = discovery.AllKinds
+						}
+						r.SourceKinds = nil
+						for _, kind := range kinds {
+							if kind != discovery.Broadcast {
+								r.SourceKinds = append(r.SourceKinds, kind)
+							}
+						}
+						if len(r.SourceKinds) == 0 {
+							discoveryHTTP(c, transport.Response(discovery.PublicResponse(discovery.Response{Mode: discovery.Recommendation, PipelineVersion: discovery.PipelineVersion, Status: "exhausted", Items: []discovery.ResultItem{}}), nil))
+							return
+						}
+						var marshalErr error
+						raw, marshalErr = json.Marshal(r)
+						if marshalErr != nil {
+							discoveryHTTP(c, transport.Response(nil, discovery.Failure(400, "invalid_request")))
+							return
+						}
+					} else {
+						defer done()
+					}
+				}
 			}
 			key := string(c.GetHeader("Idempotency-Key"))
 			req := &sortapi.DiscoveryReq{AgentId: owner, Operation: operation, Payload: string(raw), IdempotencyKey: &key}

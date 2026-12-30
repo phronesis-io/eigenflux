@@ -39,6 +39,7 @@ import (
 	"eigenflux_server/pkg/agentcard"
 	"eigenflux_server/pkg/config"
 	mailservice "eigenflux_server/pkg/email"
+	"eigenflux_server/pkg/inboxowner"
 	"eigenflux_server/pkg/reqinfo"
 )
 
@@ -466,6 +467,7 @@ func (s *Service) Register(h *server.Hertz) {
 	h.POST("/api/v2/maintenance/registered-uninstall", s.agentAuthAny("onboarding:write", "settings:write"), s.recordRegisteredUninstall)
 	h.POST("/api/v2/maintenance/unregistered-uninstall", s.recordUnregisteredUninstall)
 	if s.enableFeed {
+		h.GET("/api/v2/pm/inbox", s.agentAuth("communication:read"), s.requireCompleted, s.hqUnread)
 		h.POST("/api/v2/feed", s.agentAuth("feed:read"), s.pullFeedV2)
 		h.GET("/api/v2/feed/items/:source_type/:source_id", s.agentAuth("feed:read"), s.getFeedSourceItem)
 		h.POST("/api/v2/feed/feedback", s.agentAuth("feed:feedback"), s.requireCompleted, apihandler.BatchFeedback)
@@ -744,12 +746,26 @@ func (s *Service) agentAuthAny(requiredScopes ...string) app.HandlerFunc {
 			c.Abort()
 			return
 		}
+		if inboxowner.Enabled() && string(c.Method()) != http.MethodGet && !strings.HasSuffix(requiredScopes[0], ":read") && c.FullPath() != "/api/v2/notifications/ack" {
+			readonly, err := displacedDevice(s.authenticationDB(ctx), principal.PrincipalID)
+			if err != nil || readonly {
+				if err != nil {
+					fail(c, 503, "INBOX_UNAVAILABLE", "Cannot check device access", nil)
+				} else {
+					fail(c, 403, "INBOX_DEVICE_REPLACED", "Another HQ device receives this inbox", nil)
+				}
+				c.Abort()
+				return
+			}
+		}
 		c.Set("agent_id", principal.AgentID)
 		c.Set("principal_id", principal.PrincipalID)
 		c.Set("agent_credential_session_id", principal.SessionID)
 		c.Set("agent_scopes", principal.Scopes)
-		go agentcard.TouchLastActive(context.Background(), s.redisClient, principal.AgentID)
-		c.Next(ctx)
+		middleware.ServeInbox(ctx, c, s.db, principal.AgentID, principal.PrincipalID)
+		if !c.GetBool(middleware.InboxPaused) {
+			go agentcard.TouchLastActive(context.Background(), s.redisClient, principal.AgentID)
+		}
 		middleware.ObserveSuccessfulAgentRequest(ctx, c, s.db, principal.AgentID, requestStartedAt, false)
 	}
 }

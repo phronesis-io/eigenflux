@@ -13,6 +13,7 @@ import (
 	"eigenflux_server/kitex_gen/eigenflux/pm/pmservice"
 	"eigenflux_server/pkg/config"
 	"eigenflux_server/pkg/db"
+	"eigenflux_server/pkg/inboxowner"
 	"eigenflux_server/pkg/logger"
 	"eigenflux_server/pkg/metrics"
 	"eigenflux_server/pkg/mq"
@@ -34,6 +35,9 @@ func main() {
 
 	go metrics.StartMetricsServer(cfg.WSPort + 1000)
 
+	if inboxowner.Enabled() {
+		db.Init(cfg.PgDSN)
+	}
 	// Redis (for Pub/Sub subscription).
 	db.InitRedis(cfg.RedisAddr, cfg.RedisPassword)
 	mq.Init(cfg.RedisAddr, cfg.RedisPassword)
