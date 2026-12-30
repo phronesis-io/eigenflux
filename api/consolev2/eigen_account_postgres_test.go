@@ -136,6 +136,20 @@ func TestEigenAccountLoginMatchesOnlyVerifiedOwners(t *testing.T) {
 	}
 	uid := uuid.NewString()
 	agent, email := fixture()
+	child, _ := fixture()
+	for id, key := range map[int64]string{agent: "main", child: uuid.NewString()} {
+		check(tx.Exec("INSERT INTO agent_ownerships(agent_id,issuer,hq_user_id,identity_key,created_at,updated_at) VALUES(?,?,?,?,?,?)", id, b.issuer, uid, key, now, now).Error)
+		check(tx.Exec("INSERT INTO eigen_legacy_owners VALUES(?,?,?)", id, b.issuer, uid).Error)
+	}
+	managed := login(uid, email, now)
+	members, err := eigenaccount.LegacyAgents(tx, managed.ID)
+	check(err)
+	if len(members) != 2 || members[0] != agent || members[1] != child {
+		t.Fatalf("login hid child ledger: %v", members)
+	}
+
+	uid = uuid.NewString()
+	agent, email = fixture()
 	orig, err := eigenaccount.Resolve(tx, agent)
 	check(err)
 	first := login(uid, "  "+strings.ToUpper(email)+" ", now)

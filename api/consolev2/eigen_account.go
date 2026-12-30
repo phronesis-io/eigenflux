@@ -168,25 +168,26 @@ func (b accountBridge) account(ctx context.Context, c *app.RequestContext) {
 	var a eigenaccount.Account
 	err := db.Transaction(func(tx *gorm.DB) error {
 		var e error
-		a, e = b.loginAccount(ctx, tx, r.Subject, r.LoginEmail, r.VerifiedAt)
+		if r.Action == "close" {
+			a, e = eigenaccount.FindHQ(tx, b.issuer, r.Subject)
+		} else {
+			a, e = b.loginAccount(ctx, tx, r.Subject, r.LoginEmail, r.VerifiedAt)
+		}
 		return e
 	})
 	if err != nil {
 		c.Status(503)
 		return
 	}
+	if r.Action == "status" {
+		c.JSON(200, a)
+		return
+	}
 	if a.ClaimRequired && r.Action != "offer" && r.Action != "merge" {
-		if r.Action == "status" {
-			c.JSON(200, a)
-		} else {
-			c.Status(http.StatusPreconditionRequired)
-		}
+		c.Status(http.StatusPreconditionRequired)
 		return
 	}
 	switch r.Action {
-	case "status":
-		c.JSON(200, a)
-		return
 	case "offer":
 		m, e := eigenaccount.Offer(db, in.AgentID, a.ID, true, r.Proof)
 		if e != nil {
@@ -276,18 +277,9 @@ func (b accountBridge) loginAccount(ctx context.Context, tx *gorm.DB, subject, r
 		return eigenaccount.ReserveHQ(tx, b.issuer, subject, true)
 	case err != nil && !errors.Is(err, errHQVerification):
 		return eigenaccount.Account{}, err
-	case errors.Is(err, errHQVerification):
-		// hqTarget deliberately omits the ID on a verification challenge.
-		// Its transaction-scoped email lock still protects this read.
-		agents, e := uniqueEmailOwners(tx, email)
-		if e != nil {
-			return eigenaccount.Account{}, e
-		}
-		if len(agents) != 1 {
-			return eigenaccount.ReserveHQ(tx, b.issuer, subject, true)
-		}
-		target.ID = agents[0]
-	case target.ID == 0:
+	case err == nil && (target.ID == 0 || target.Owned):
+		// An existing managed group may hold its only ledger on a child.
+		// Keep all cutover owners eligible, independent of startup order.
 		return eigenaccount.EnsureHQ(tx, b.issuer, subject)
 	case err == nil && recentHQProof(verifiedAt, now):
 		return eigenaccount.BindVerified(tx, b.issuer, subject, target.ID)

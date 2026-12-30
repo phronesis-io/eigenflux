@@ -156,6 +156,8 @@ func TestHQNetworkPostgres(t *testing.T) {
 	provision(wrongNonce, 401)
 	call(a, "delete_check", 409)
 	existing := provision(req, 200)
+	// Network enrollment ran before the login queue and legacy scan.
+	count(1, "eigen_account_identities WHERE issuer=? AND subject=? AND matched_agent_id=? AND NOT claim_required", a.Issuer, a.User, main)
 	if existing["created"] != false || existing["agent_id"] != a.Agent || provision(req, 200)["principal_id"] != existing["principal_id"] {
 		t.Fatal("main or receipt changed")
 	}

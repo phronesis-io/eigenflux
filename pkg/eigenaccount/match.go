@@ -5,6 +5,9 @@ import "gorm.io/gorm"
 // BindVerified runs only after the caller has locked and verified the single
 // email owner. Preserve the standalone account ID. Never combine two ledgers.
 func BindVerified(tx *gorm.DB, issuer, subject string, agent int64) (Account, error) {
+	if current, err := FindHQ(tx, issuer, subject); err != nil || current.ID != "" && !current.ClaimRequired {
+		return current, err
+	}
 	// Use the same agent -> subject order as Attach on the network path.
 	source, err := Attach(tx, agent, "", "")
 	if err != nil {
