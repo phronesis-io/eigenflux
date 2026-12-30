@@ -43,6 +43,37 @@ resolves the [payment account](eigen_account.md#first-login-and-retries).
 HTTP 503 `PAYMENT_IDENTITY_UNAVAILABLE` means the existing ledger could not
 be checked. The transaction leaves the original challenge unconsumed.
 
+## Native WeChat authorization
+
+`api/consolev2/internal/wechatauth` is a server-side exchange component.
+No route is registered. It cannot sign in, link accounts or mint a cookie.
+The existing HQ website QR flow uses separate credentials.
+
+- Configure a client per approved bundle and mobile AppID on the server.
+  Bind both calls to the same high-entropy, server-verified pre-login session
+  outside the JSON body. Keep the native cookie jar ephemeral. Use TLS POST,
+  no redirects, no caching, rate limits and no request or response logging.
+  Retain the existing browser origin checks.
+- `Begin` receives `bundle_id` and `challenge`. The device generates 32 random
+  bytes as an unpadded base64url verifier. The challenge is the unpadded
+  base64url SHA-256 digest of its ASCII representation. Only the 48-character
+  lowercase hex state goes to the SDK. A new attempt replaces the previous
+  one for that session, app and bundle. Attempts expire after 120 seconds.
+- `Exchange` receives `bundle_id`, `state`, `code` and `verifier` from the
+  SDK delegate via the native client. Redis checks the proof and claims the
+  attempt and code atomically. Only digests and a 15-minute per-AppID replay marker
+  are stored. Require a fresh authorization after an ambiguous failure.
+  All instances must share the replay store. Monitor eviction and failover.
+- The provider receives the code and mobile credentials via a fixed HTTPS
+  endpoint. Do not instrument the outbound URL. A successful result provides
+  only the AppID-scoped OpenID for a separate account binding policy.
+  Never infer ownership from a matching OpenID across applications.
+
+The verifier protects the EigenFlux transaction. It does not bind a WeChat
+code to that transaction at the provider. A stolen, unused code could race
+the legitimate exchange using another valid attempt. Keep callback URLs
+out of logs and verify SDK behavior on device before enabling sign-in.
+
 ## Security Mechanisms
 
 Agent V2 authentication distinguishes credential validity from operation access.
