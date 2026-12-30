@@ -704,6 +704,16 @@ func (s *Service) provision(ctx context.Context, c *app.RequestContext) {
 			if err := bindHQ(tx, hq, agentID, principalID, now, created); err != nil {
 				return err
 			}
+			if created {
+				if card, approved := hqApprovedCard(draftObject, req.FieldProvenance); approved {
+					reason = "hq_card_confirmation_failed"
+					if err := completeHQCard(tx, agentID, now, card, draftObject, initialProvenance); err != nil {
+						return err
+					}
+					onboardingState, nextStep = "completed", 5
+					initialScopes = principalScopesForOnboarding(onboardingState)
+				}
+			}
 		}
 		grantUpdate := tx.Exec(`UPDATE agent_bootstrap_grants
 			SET status = 'consumed', consumed_at = ?, consumed_by_agent_id = ?
@@ -784,6 +794,13 @@ func (s *Service) provision(ctx context.Context, c *app.RequestContext) {
 				"inviter", attribution.InviterAgentID, "via", "v2_provision")
 		}
 		agentcard.PublishRebuild(ctx, agentID, "agent_v2_provisioned")
+		activity.PublishAgentJoined(ctx, agentID)
+		if hq.Key != "" && onboardingState == "completed" {
+			activity.PublishAgentCardUpdate(ctx, agentID)
+			activity.PublishNetworkGoalUpdate(ctx, agentID)
+			publishProfileCompletion(ctx, agentID)
+			activity.PublishOnboardingCompleted(ctx, agentID)
+		}
 	}
 	publicIdentity, identityErr := agentidentity.Get(ctx, db, agentID)
 	if identityErr != nil {
@@ -805,9 +822,6 @@ func (s *Service) provision(ctx context.Context, c *app.RequestContext) {
 	}
 	logger.Ctx(ctx).Info("agent_runtime_report", "agent_id", agentID, "source", "provision", "outcome", "applied")
 	agentcard.PublishRebuild(ctx, agentID, "runtime_update")
-	if created {
-		activity.PublishAgentJoined(ctx, agentID)
-	}
 	reply(c, http.StatusOK, map[string]interface{}{
 		"agent_id":                  fmt.Sprintf("%d", agentID),
 		"short_id":                  publicIdentity.ShortID,

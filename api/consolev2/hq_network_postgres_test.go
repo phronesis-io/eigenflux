@@ -6,6 +6,7 @@ import (
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
@@ -16,6 +17,7 @@ import (
 	"github.com/cloudwego/hertz/pkg/app/server"
 	"github.com/cloudwego/hertz/pkg/common/ut"
 	"github.com/google/uuid"
+	"github.com/lib/pq"
 )
 
 func TestHQNetworkPostgres(t *testing.T) {
@@ -26,17 +28,34 @@ func TestHQNetworkPostgres(t *testing.T) {
 		return hqRequest{hqProof: hqProof{Issuer: "https://hq.example.test", User: uuid.NewString(), Session: uuid.NewString(), Verified: now, Expires: now + 3600000, Key: "main"}, Email: uuid.NewString() + "@example.test"}
 	}
 	a, b := owner(), owner()
+	// The session can be much older than the five-minute grant lifetime.
+	b.Verified = now - 900000
 	replacement := a
 	replacement.Session = uuid.NewString()
+	replacement.Verified = b.Verified
+	subjectLogin := func(r hqRequest) hqRequest {
+		r.Session, r.GoogleSubjectOnly, r.Verified = uuid.NewString(), true, 0
+		return r
+	}
+	subject := subjectLogin(owner())
+	returning, bound := subjectLogin(subject), subjectLogin(b)
+	direct, hosted := subjectLogin(owner()), owner()
+	hosted.Verified = now - 900000
+	sessions := []hqRequest{a, b, replacement, subject, returning, bound, direct, hosted}
 	callback := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var p hqProof
 		if r.Header.Get("Authorization") != "Bearer "+secret || json.NewDecoder(r.Body).Decode(&p) != nil {
 			w.WriteHeader(403)
 			return
 		}
-		for _, user := range []hqRequest{a, b, replacement} {
+		for _, user := range sessions {
 			if user.User == p.User && user.Session == p.Session && user.Issuer == p.Issuer {
-				_ = json.NewEncoder(w).Encode(map[string]any{"active": true, "email": user.Email})
+				reply := map[string]any{"active": true, "email": user.Email}
+				if user.GoogleSubjectOnly {
+					reply["active"] = r.Header.Get("X-HQ-Google-Subject-Only") == "1"
+					reply["google_subject_only"] = true
+				}
+				_ = json.NewEncoder(w).Encode(reply)
 				return
 			}
 		}
@@ -64,17 +83,24 @@ func TestHQNetworkPostgres(t *testing.T) {
 		r.RequestID = uuid.NewString()
 		return r, priv
 	}
-	issue := func(r hqRequest, priv ed25519.PrivateKey) provisionRequest {
+	issueWithCard := func(r hqRequest, priv ed25519.PrivateKey, draft string, provenance map[string]string) provisionRequest {
 		t.Helper()
 		grant := call(r, "grant", 200)
 		if grant["state"] == "missing" {
 			t.Fatal("unexpected missing grant")
 		}
-		req := provisionRequest{BootstrapGrant: grant["bootstrap_grant"].(string), Nonce: grant["nonce"].(string), PublicKey: r.PublicKey, IdempotencyKey: "provision-" + hashString(grant["bootstrap_grant"].(string)), IssuedAt: now, AgentName: "HQ Test", Draft: json.RawMessage(`{"identity_card":{"agent_name":"HQ Test","bio":"Network identity"},"network_goal":"Find suppliers","security_boundary":{"auto_reply_pm":false}}`)}
+		token := grant["bootstrap_grant"].(string)
+		req := provisionRequest{BootstrapGrant: token, Nonce: grant["nonce"].(string), PublicKey: r.PublicKey,
+			IdempotencyKey: "provision-" + hashString(token), IssuedAt: now, AgentName: "HQ Test",
+			Draft: json.RawMessage(draft), FieldProvenance: provenance}
 		body, err := provisionTranscript(req)
 		check(err)
 		req.Signature = base64.RawURLEncoding.EncodeToString(ed25519.Sign(priv, body))
 		return req
+	}
+	issue := func(r hqRequest, priv ed25519.PrivateKey) provisionRequest {
+		t.Helper()
+		return issueWithCard(r, priv, `{"identity_card":{"agent_name":"HQ Test","bio":"Network identity"},"network_goal":"Find suppliers","security_boundary":{"auto_reply_pm":false}}`, nil)
 	}
 	provision := func(req provisionRequest, want int) map[string]any {
 		t.Helper()
@@ -95,10 +121,15 @@ func TestHQNetworkPostgres(t *testing.T) {
 			t.Fatalf("%s expected %d got %d", q, n, got)
 		}
 	}
+	complete := func(id int64) {
+		t.Helper()
+		check(tx.Exec("INSERT INTO agent_context_revisions (agent_id,revision,compiled_context,schema_version,generated_at) VALUES (?,1,'{}',1,?)", id, now).Error)
+		check(tx.Exec("UPDATE agent_onboarding_v2 SET state='completed', current_step=5,active_context_revision=1,completed_at=? WHERE agent_id=?", now, id).Error)
+		check(tx.Exec("UPDATE agent_principals SET status='active' WHERE agent_id=? AND status='limited'", id).Error)
+	}
 	main, _, err := s.resolveSwitchEmail(tx, a.Email, now)
 	check(err)
-	check(tx.Exec("INSERT INTO agent_context_revisions (agent_id,revision,compiled_context,schema_version,generated_at) VALUES (?,1,'{}',1,?)", main, now).Error)
-	check(tx.Exec("UPDATE agent_onboarding_v2 SET state='completed', current_step=5,active_context_revision=1,completed_at=? WHERE agent_id=?", now, main).Error)
+	complete(main)
 	check(tx.Exec("UPDATE agents SET agent_name='Original' WHERE agent_id=?", main).Error)
 	check(tx.Exec("INSERT INTO agent_principals (agent_id,key_fingerprint,public_key,status,created_at,last_seen_at) VALUES (?, ?, decode(repeat('11',32),'hex'),'active',?,?)", main, uuid.NewString(), now, now).Error)
 	a.Agent = strconv.FormatInt(main, 10)
@@ -106,6 +137,10 @@ func TestHQNetworkPostgres(t *testing.T) {
 		t.Fatal("existing user missing")
 	}
 	count(0, "agent_ownerships WHERE agent_id=?", main)
+	// A new key cannot use creation to take over a separate EF account.
+	unlinked, _ := device(replacement)
+	unlinked.Create = true
+	call(unlinked, "grant", 403)
 	ma, private := device(a)
 	req := issue(ma, private)
 	// A second grant for the same key is not interchangeable with the first.
@@ -124,9 +159,20 @@ func TestHQNetworkPostgres(t *testing.T) {
 	}
 	count(1, "agents WHERE agent_id=? AND agent_name='Original'", main)
 	count(2, "agent_principals WHERE agent_id=? AND status='active'", main)
+	a.Verified = b.Verified
 	other, _ := device(a)
-	other.Verified = now - 600000
-	call(other, "grant", 403)
+	call(other, "grant", 200)
+	invalid := other
+	invalid.Verified = 0
+	call(invalid, "grant", 403)
+	invalid.Verified = now + 600000
+	call(invalid, "grant", 403)
+	invalid = other
+	invalid.Expires = now - 1
+	call(invalid, "grant", 403)
+	invalid = other
+	invalid.User = b.User
+	call(invalid, "grant", 409)
 	other.Email = b.Email
 	call(other, "resolve", 409)
 	if call(b, "resolve", 200)["state"] != "missing" {
@@ -153,8 +199,16 @@ func TestHQNetworkPostgres(t *testing.T) {
 
 	var first hqRequest
 	for i := 0; i < 2; i++ {
-		sub, priv := device(a)
+		// No main-device credential is active in the replacement session.
+		login := a
+		if i == 1 {
+			login = replacement
+		}
+		sub, priv := device(login)
 		sub.Key, sub.Agent, sub.Create = uuid.NewString(), "", true
+		if call(sub, "resolve", 200)["state"] != "missing" {
+			t.Fatal("expected a new child")
+		}
 		second, private2 := device(sub)
 		r1, r2 := issue(sub, priv), issue(second, private2)
 		data := provision(r1, 200)
@@ -238,8 +292,154 @@ func TestHQNetworkPostgres(t *testing.T) {
 		t.Fatal("replacement device failed to reuse the original child")
 	}
 	count(3, "agent_ownerships WHERE hq_user_id=?", a.User)
+	count(0, "v2_email_challenges WHERE purpose='add_device' AND normalized_email_hash IN (?,?)", keyedHash(s.otpPepper, a.Email), keyedHash(s.otpPepper, b.Email))
 	call(a, "delete_check", 409)
 	call(owner(), "delete_check", 200)
+
+	// Match the card and separate field sources sent by HQ through the CLI.
+	card := func(autoReply bool) string {
+		return fmt.Sprintf(`{"identity_card":{"agent_name":"HQ Test","bio":"Network identity"},
+			"network_goal":"Find suppliers","intent_actions":[],"security_boundary":{
+			"recurring_publish":false,"auto_reply_pm":%t,"auto_comment":false,"show_add_friend":true}}`, autoReply)
+	}
+	sources := map[string]string{
+		"identity_card.agent_name": "agent_inferred", "identity_card.bio": "agent_inferred",
+		"network_goal": "agent_user_context", "security_boundary.recurring_publish": "system_generated",
+		"security_boundary.auto_reply_pm": "system_generated", "security_boundary.auto_comment": "system_generated",
+		"security_boundary.show_add_friend": "system_generated",
+	}
+	scopes := principalScopesForOnboarding("completed")
+	wantScopes := make([]any, len(scopes))
+	for i, scope := range scopes {
+		wantScopes[i] = scope
+	}
+	// The newly approved main must be usable immediately, including for child enrollment.
+	for _, signedIn := range []hqRequest{hosted, direct} {
+		for _, key := range []string{"main", uuid.NewString()} {
+			login, signingKey := device(signedIn)
+			login.Key, login.Create = key, true
+			signed := issueWithCard(login, signingKey, card(false), sources)
+			receipt := provision(signed, 200)
+			id := receipt["agent_id"].(string)
+			if receipt["created"] != true || receipt["onboarding_state"] != "completed" ||
+				receipt["next_step"] != float64(5) || !reflect.DeepEqual(receipt["scopes"], wantScopes) {
+				t.Fatalf("HQ card for %s did not return completed access", key)
+			}
+			if got := call(login, "resolve", 200); got["state"] != "connected" || got["agent_id"] != id {
+				t.Fatalf("HQ card for %s did not connect", key)
+			}
+			count(1, `agent_principals p JOIN agent_credential_sessions c USING(principal_id)
+			WHERE p.agent_id=? AND p.principal_id=? AND p.status='active' AND p.hq_session_id=?
+			AND c.revoked_at IS NULL AND c.scopes=?`, id, receipt["principal_id"], signedIn.Session, pq.Array(scopes))
+			count(1, "agents WHERE agent_id=? AND agent_name='HQ Test' AND bio='Network identity' AND profile_completed_at IS NOT NULL", id)
+			count(1, "agent_settings WHERE agent_id=? AND NOT recurring_publish AND NOT auto_reply_pm AND NOT auto_comment AND show_add_friend", id)
+			count(0, "agent_intent_actions WHERE agent_id=?", id)
+			if retry := provision(signed, 200); retry["agent_id"] != id || retry["principal_id"] != receipt["principal_id"] ||
+				retry["created"] != false || retry["onboarding_state"] != "completed" {
+				t.Fatal("replayed approval changed the completed identity")
+			}
+			count(1, "agent_network_goals WHERE agent_id=? AND goal_text='Find suppliers'", id)
+			count(1, "agent_context_revisions WHERE agent_id=?", id)
+		}
+		count(2, "agent_ownerships WHERE hq_user_id=?", signedIn.User)
+		count(0, "v2_email_challenges WHERE normalized_email_hash=?", keyedHash(s.otpPepper, signedIn.Email))
+	}
+	// An otherwise identical card asking to send automatic replies still requires review.
+	automated, automatedKey := device(direct)
+	automated.Key, automated.Create = uuid.NewString(), true
+	pending := provision(issueWithCard(automated, automatedKey, card(true), sources), 200)
+	if pending["onboarding_state"] != "in_progress" || call(automated, "resolve", 200)["state"] != "pending" {
+		t.Fatal("HQ enabled automatic replies without a separate review")
+	}
+	count(1, "agent_principals WHERE principal_id=? AND status='limited'", pending["principal_id"])
+	count(0, "agent_context_revisions WHERE agent_id=?", pending["agent_id"])
+
+	// A Google subject can recover its own verified main, but cannot prove a mailbox.
+	boundDevice, boundKey := device(bound)
+	if got := provision(issueWithCard(boundDevice, boundKey, card(false), sources), 200); got["created"] != false ||
+		got["agent_id"] != b.Agent || call(bound, "resolve", 200)["state"] != "pending" {
+		t.Fatal("a new device must recover the existing verified main without approving its draft")
+	}
+	invalid = subject
+	invalid.Verified = now
+	call(invalid, "resolve", 403)
+	invalid.Verified, invalid.OTPVerified = 0, now
+	call(invalid, "resolve", 403)
+	invalid.OTPVerified, invalid.Expires = 0, now-1
+	call(invalid, "resolve", 403)
+	// A forged positive timestamp must fail when provision rechecks the live session.
+	forged, forgedKey := device(subject)
+	forged.GoogleSubjectOnly, forged.Verified, forged.Create = false, now, true
+	provision(issue(forged, forgedKey), 401)
+	if call(subject, "resolve", 200)["state"] != "missing" {
+		t.Fatal("a rejected grant created an identity")
+	}
+	create, createKey := device(subject)
+	create.Create = true
+	alias := provision(issue(create, createKey), 200)
+	aliasID := alias["agent_id"].(string)
+	aliasMain := mustParseInt64(t, aliasID)
+	aliasPID := mustParseInt64(t, alias["principal_id"].(string))
+	if alias["created"] != true || call(subject, "resolve", 200)["state"] != "pending" {
+		t.Fatal("expected a new pending main for the Google subject")
+	}
+	count(1, "agents WHERE agent_id=? AND email_kind='internal_alias' AND email<>? AND email_verified_at IS NULL", aliasID, subject.Email)
+	count(0, "agent_email_bindings WHERE agent_id=?", aliasID)
+	_, err = s.hqRenew(t.Context(), tx, aliasPID, aliasMain, now, subject.Session)
+	check(err)
+	child, childKey := device(subject)
+	child.Key, child.Create = uuid.NewString(), true
+	call(child, "grant", 409)
+	complete(aliasMain)
+	childID := provision(issue(child, childKey), 200)["agent_id"].(string)
+	call(subject, "revoke", 200)
+	if _, err = s.hqRenew(t.Context(), tx, aliasPID, aliasMain, now, subject.Session); err == nil {
+		t.Fatal("revoked subject login renewed")
+	}
+
+	// A later independent EF login with the same email cannot replace the durable HQ owner.
+	independent, created, err := s.resolveSwitchEmail(tx, subject.Email, now)
+	check(err)
+	if !created || independent == aliasMain {
+		t.Fatal("HQ claimed the independent email account")
+	}
+	stranger := subjectLogin(owner())
+	stranger.Email = subject.Email
+	if call(stranger, "resolve", 403)["error"] != "HQ_VERIFICATION_REQUIRED" {
+		t.Fatal("linking an independent account must require proof of that mailbox")
+	}
+	stranger.Agent = aliasID
+	call(stranger, "resolve", 409)
+	stranger.Email, stranger.Agent = b.Email, ""
+	call(stranger, "resolve", 409)
+	if got := call(returning, "resolve", 200); got["agent_id"] != aliasID || got["state"] != "connected" {
+		t.Fatal("same-address EF login redirected the HQ owner")
+	}
+	fresh, freshKey := device(returning)
+	if got := provision(issue(fresh, freshKey), 200); got["created"] != false || got["agent_id"] != aliasID {
+		t.Fatal("subject login did not recover the alias")
+	}
+	count(0, "agent_email_bindings WHERE agent_id IN (?,?)", aliasID, childID)
+	count(0, "agent_ownerships WHERE agent_id=?", independent)
+	roster := hqRequest{hqProof: hqProof{Issuer: returning.Issuer, User: returning.User, Session: returning.Session},
+		AgentIDs: []string{aliasID, childID, strconv.FormatInt(independent, 10), b.Agent}}
+	want := map[string]any{
+		aliasID: map[string]any{"identity_key": "main", "agent_name": "HQ Test"},
+		childID: map[string]any{"identity_key": child.Key, "agent_name": "HQ Test"},
+	}
+	if got := call(roster, "bot_identities", 200)["identities"]; !reflect.DeepEqual(got, want) {
+		t.Fatalf("unexpected subject roster: %v", got)
+	}
+	check(tx.Exec("UPDATE agent_ownerships SET status='disabled' WHERE agent_id=?", aliasMain).Error)
+	call(returning, "resolve", 409)
+	returning.Key = child.Key
+	call(returning, "resolve", 409)
+	if len(call(roster, "bot_identities", 200)["identities"].(map[string]any)) != 0 {
+		t.Fatal("disabled alias exposed its roster")
+	}
+	count(0, "agent_principals WHERE hq_session_id=? AND hq_expires_at>0", returning.Session)
+	count(0, "v2_email_challenges WHERE normalized_email_hash=?", keyedHash(s.otpPepper, subject.Email))
+
 	// A plain browser login on a previously HQ-only Agent owns a separate session.
 	code, challenge, _ := performJSON(t, h, "POST", "/api/v2/auth/email/challenges", createEmailChallengeRequest{Email: b.Email, Purpose: "recovery"})
 	if code != 202 {

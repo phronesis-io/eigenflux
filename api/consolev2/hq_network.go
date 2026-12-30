@@ -40,15 +40,29 @@ func (h hqNetwork) valid() bool {
 }
 
 type hqProof struct {
-	Issuer      string `json:"issuer"`
-	User        string `json:"hq_user_id"`
-	Session     string `json:"session_id"`
-	Key         string `json:"identity_key"`
-	Expires     int64  `json:"expires_at"`
-	Verified    int64  `json:"verified_at"`
-	OTPVerified int64  `json:"otp_verified_at"`
-	NonceHash   string `json:"nonce_hash,omitempty"`
+	Issuer            string `json:"issuer"`
+	User              string `json:"hq_user_id"`
+	Session           string `json:"session_id"`
+	Key               string `json:"identity_key"`
+	Expires           int64  `json:"expires_at"`
+	Verified          int64  `json:"verified_at"`
+	OTPVerified       int64  `json:"otp_verified_at"`
+	GoogleSubjectOnly bool   `json:"google_subject_only,omitempty"`
+	NonceHash         string `json:"nonce_hash,omitempty"`
 }
+
+// Only the authenticated HQ service can attest a Google subject. A zero
+// timestamp alone is not a proof, and a subject cannot verify a mailbox.
+func (p hqProof) validForEnrollment(now int64) bool {
+	if p.Expires <= now {
+		return false
+	}
+	if p.GoogleSubjectOnly {
+		return p.Verified == 0 && p.OTPVerified == 0
+	}
+	return p.Verified > 0 && p.Verified <= now+30000
+}
+
 type hqRequest struct {
 	hqProof
 	Action     string   `json:"action"`
@@ -80,6 +94,8 @@ func (h hqNetwork) check(ctx context.Context, p hqProof) (string, error) {
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Authorization", "Bearer "+h.secret)
+	// An older gateway cannot safely redeem grants without an email proof.
+	req.Header.Set("X-HQ-Google-Subject-Only", "1")
 	client := http.Client{Timeout: 2 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	resp, err := client.Do(req)
 	if err != nil {
@@ -87,14 +103,15 @@ func (h hqNetwork) check(ctx context.Context, p hqProof) (string, error) {
 	}
 	defer resp.Body.Close()
 	var result struct {
-		Active bool
-		Email  string
+		Active            bool
+		Email             string
+		GoogleSubjectOnly bool `json:"google_subject_only"`
 	}
 	if resp.StatusCode != 200 || json.NewDecoder(io.LimitReader(resp.Body, 4096)).Decode(&result) != nil {
 		return "", errHQUnavailable
 	}
 	email, err := normalizeV2Email(result.Email)
-	if !result.Active || err != nil {
+	if !result.Active || err != nil || (result.GoogleSubjectOnly && p.Verified > 0) {
 		return "", errUnauthorized
 	}
 	return email, nil
@@ -164,8 +181,7 @@ func (s *Service) hqNetwork(ctx context.Context, c *app.RequestContext) {
 		if r.Key != "main" && !hqUUID(r.Key) {
 			return errConflict
 		}
-		// Disconnect can only reduce this exact login's permissions. A fresh
-		// third-party Google session may still be waiting for its OTP.
+		// Disconnect can only reduce this exact login's permissions.
 		if r.Action == "disconnect" {
 			pub, err := decodePublicKey(r.PublicKey)
 			if err != nil {
@@ -173,7 +189,7 @@ func (s *Service) hqNetwork(ctx context.Context, c *app.RequestContext) {
 			}
 			return revokeHQ(tx, r, fingerprint(pub), now)
 		}
-		if r.Verified <= 0 || r.Verified > now+30000 {
+		if !r.validForEnrollment(now) {
 			return errHQVerification
 		}
 		target, err := s.hqTarget(tx, r, now)
