@@ -9,14 +9,26 @@ import unittest
 ROOT = Path(__file__).resolve().parents[2]
 
 
+def installer_version_function():
+    source = (ROOT / 'static/install.ps1').read_text(encoding='utf-8')
+    start = source.index('function Get-LatestCliVersion {')
+    return source[start:source.index('\n}', start) + 2]
+
+
 class WindowsReleaseLane(unittest.TestCase):
+    def test_manual_download_uses_installer_version_channel(self):
+        guide = (ROOT / 'docs/dev/cli-release.md').read_text(encoding='utf-8')
+        section = guide.split('## Windows downloads and verification', 1)[1]
+        example = section.split('```powershell', 1)[1].split('```', 1)[0]
+        # Keep the example on the same resolver tested below, even on hosts without PowerShell.
+        self.assertIn(installer_version_function(), example)
+        self.assertIn('$version = Get-LatestCliVersion', example)
+
     def test_version_channel_fallback_is_404_only(self):
         shell = shutil.which('powershell') or shutil.which('pwsh')
         if not shell:
             self.skipTest('PowerShell required')
-        source = (ROOT / 'static/install.ps1').read_text(encoding='utf-8')
-        function = source[source.index('function Get-LatestCliVersion {'):source.index('function Install-Cli {')]
-        fixture = function + '''
+        fixture = installer_version_function() + '''
 class ReleaseLaneHttpException : System.Exception {
  [object]$Response
  ReleaseLaneHttpException([int]$code) : base('HTTP failure') {
