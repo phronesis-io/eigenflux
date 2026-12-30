@@ -4,7 +4,7 @@ The main database owns an account ID independently of network membership. An aut
 
 ## Service wiring
 
-Apply main migrations through 157, Commission migration 38 and HQ migrations through 10 to their respective databases. Enable Console V2 on the gateway. Send only the public `/auth/stored-value` path to HQ. Keep all `/internal/` routes inaccessible through public proxies. Use TLS across hosts. Plain HTTP is accepted only for loopback URLs.
+Apply main migrations through 158, Commission migration 38 and HQ migrations through 10 to their respective databases. Enable Console V2 on the gateway. Send only the public `/auth/stored-value` path to HQ. Keep all `/internal/` routes inaccessible through public proxies. Use TLS across hosts. Plain HTTP is accepted only for loopback URLs.
 
 | Main service setting | Required value |
 | --- | --- |
