@@ -399,12 +399,15 @@ class CommissionRoutesTest(unittest.TestCase):
         api, hq = self.upstreams["gateway"], self.upstreams["hq"]
         previous_api, previous_hq = api.last_headers, hq.last_headers
         feedback = b'{"question":"private-feedback-fixture"}'
-        result = self.request("POST", HQ_FEEDBACK_INTERNAL, {**headers, "Content-Type": "application/json"}, feedback)
-        self.assertEqual(result, (404, None))
-        self.assertEqual(self.response_headers["Cache-Control"], "no-store, no-transform")
-        self.assertEqual(self.response_headers["Referrer-Policy"], "no-referrer")
-        self.assertIs(api.last_headers, previous_api)
-        self.assertIs(hq.last_headers, previous_hq)
+        for suffix in ("", "/", "/status", "/history/one?probe=fixture"):
+            path = HQ_FEEDBACK_INTERNAL + suffix
+            with self.subTest(path=path):
+                result = self.request("POST", path, {**headers, "Content-Type": "application/json"}, feedback)
+                self.assertEqual(result, (404, None))
+                self.assertEqual(self.response_headers["Cache-Control"], "no-store, no-transform")
+                self.assertEqual(self.response_headers["Referrer-Policy"], "no-referrer")
+                self.assertIs(api.last_headers, previous_api)
+                self.assertIs(hq.last_headers, previous_hq)
         self.request("GET", "/api/hq-log-control")
         deadline = time.monotonic() + 2
         while time.monotonic() < deadline:
@@ -424,6 +427,7 @@ class CommissionRoutesTest(unittest.TestCase):
                 self.assertEqual(self.request("GET", path), (200, ["website"]))
         for path in (
             "/api/v1/auth/login", "/api/v1/auth/login/verify", "/api/v1/auth/logout",
+            "/api/v1/auth/guide/other", HQ_FEEDBACK_INTERNAL + "-other",
             "/api/v2/auth/email/challenges", "/api/v2/auth/email/verify", GOOGLE_CALLBACK + "/other",
         ):
             with self.subTest(path=path):

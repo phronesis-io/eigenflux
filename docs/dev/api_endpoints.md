@@ -527,8 +527,9 @@ HQ returns `sent` with the original `request_id`. Reuse that ID and the
 confirmed content and identity when retrying an uncertain submission.
 
 `/api/v1/auth/guide/feedback` is a direct HQ service alias. The public
-gateway returns 404 locally for that exact path without forwarding credentials
-or content to either upstream. Both paths skip access logs and disable caching.
+gateway returns 404 locally for the alias, its trailing-slash form and all
+child paths without forwarding credentials or content to either upstream.
+The public route and the rejected paths skip access logs and disable caching.
 
 ## HQ Bot recovery
 
