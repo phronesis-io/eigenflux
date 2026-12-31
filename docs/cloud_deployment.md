@@ -91,6 +91,14 @@ site's existing log outputs and other routes. Keep `log_skip` inside the HQ
 handler to protect response headers containing one-time codes. Validate the
 merged Caddyfile before reload and verify with non-credential fixtures only.
 
+### HQ product feedback
+
+Deploy the HQ service with its receipt migration and mail settings before
+enabling `POST /auth/guide/feedback` on the shared gateway. Preserve HQ's
+64 KiB request limit, rate-limit by source at the edge and disable body
+logging. Before releasing the desktop client, verify that an unauthenticated
+POST with an empty JSON object returns HTTP 401 from HQ without sending mail.
+
 ### HQ WeChat sign-in
 
 The Mac continues to call the same HQ service on `www.eigenflux.ai`.

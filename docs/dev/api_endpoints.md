@@ -517,6 +517,14 @@ and completed onboarding. Success returns 204 with `X-HQ-Agent-ID` and
 and no profile body. HQ checks this digest against its bearer session and
 verifies the gateway proof. Ordinary session reads keep their JSON response.
 
+## HQ product feedback
+
+`POST /auth/guide/feedback` forwards the HQ bearer and the confirmed JSON
+body to the HQ service. The shared gateway strips cookies and caller-supplied
+identity headers and skips access logging. HQ validates Bot ownership and
+returns `sent` with the original `request_id` after the mail provider accepts
+the submission. Reuse that ID and body when retrying an uncertain submission.
+
 ## HQ Bot recovery
 
 The shared gateway sends `GET /auth/bots` to HQ with the HQ bearer and
