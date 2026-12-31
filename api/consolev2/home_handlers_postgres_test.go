@@ -101,7 +101,7 @@ func TestHomeHTTPContracts(t *testing.T) {
 		"/api/v2/console/home/activity",
 		"/api/v2/console/home/worth-watching",
 	}
-	protected := append(paths, "/api/v2/console/relations/recent-friends")
+	protected := append(paths, "/api/v2/console/relations/recent-friends", botActivityTestPath)
 	for _, path := range protected {
 		t.Run("unauthorized "+path, func(t *testing.T) {
 			status, payload, _ := performJSON(t, h, http.MethodGet, path, map[string]interface{}{})
@@ -164,6 +164,9 @@ func TestHomeHTTPContracts(t *testing.T) {
 	}
 	t.Cleanup(func() {
 		_ = db.Exec(`DELETE FROM agents WHERE agent_id IN (?, ?)`, demandAgentID, publishAgentID).Error
+	})
+	t.Run("bot activity", func(t *testing.T) {
+		testBotActivity(t, svc, h, cookie, agentIDValue, demandAgentID, publishAgentID, shortID, demandShortID, now)
 	})
 
 	firstVoiceItemID := agentIDValue + 10

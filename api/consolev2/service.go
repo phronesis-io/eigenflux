@@ -463,6 +463,7 @@ func (s *Service) Register(h *server.Hertz) {
 	h.GET("/api/v2/console/today/brief", s.consoleAuth(false), s.requireCompleted, s.getTodayBrief)
 	h.GET("/api/v2/console/home/discovery", s.hqReadHandlers("", s.getHomeDiscovery)...)
 	h.GET("/api/v2/console/home/activity", s.consoleAuth(false), s.requireCompleted, s.getHomeActivity)
+	h.GET("/api/v2/console/home/bot-activity", s.consoleAuth(false), s.requireCompleted, s.getBotActivity)
 	h.GET("/api/v2/console/home/worth-watching", s.consoleAuth(false), s.requireCompleted, s.getHomeWorthWatching)
 	h.POST("/api/v2/telemetry/events:batch", s.consoleAuth(true), s.recordTelemetryBatch)
 	h.POST("/api/v2/maintenance/events:batch", s.agentAuth("settings:write"), s.recordMaintenanceBatch)
