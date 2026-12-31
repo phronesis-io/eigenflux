@@ -15,6 +15,8 @@ eigenflux.ai {
 
 www.eigenflux.ai {
 	log_skip /api/v1/public/wallet/kyc/*
+	# Only the email challenge handler may supply this rate-limit key.
+	request_header -X-HQ-Client-IP
 	# Commission owns these public transaction API namespaces. Discovery search
 	# and recommendation routes remain on the EigenFlux gateway below.
 	@api_products path /v1/products /v1/call/* /v1/calls/* /v1/workflows /v1/workflows/*
@@ -69,9 +71,15 @@ www.eigenflux.ai {
 		}
 	}
 
-	# Keep the direct HQ service alias and its credentials out of the public API.
-	@hq_feedback_internal path /api/v1/auth/guide/feedback /api/v1/auth/guide/feedback/*
-	handle @hq_feedback_internal {
+	# Keep the private email bridge and direct HQ aliases off the public API.
+	@hq_internal {
+		path /internal/hq/email /internal/hq/email/*
+		path /api/v1/auth/email/challenges /api/v1/auth/email/challenges/*
+		path /api/v1/auth/email/verify /api/v1/auth/email/verify/*
+		path /api/v1/auth/bots/remove /api/v1/auth/bots/remove/*
+		path /api/v1/auth/guide/feedback /api/v1/auth/guide/feedback/*
+	}
+	handle @hq_internal {
 		log_skip
 		header Cache-Control "no-store, no-transform"
 		header Referrer-Policy no-referrer
@@ -79,17 +87,33 @@ www.eigenflux.ai {
 	}
 
 	# Match only registered HQ endpoints. Website email login stays on the gateway.
-	@hq path /api/v2/auth/google/callback /auth/account /auth/stored-value /auth/callback/apple /auth/callback/wechat /auth/notifications/apple /remote/devices /remote/state /remote/offers /remote/claim /remote/confirm /remote/revoke /remote/ws /remote/ws/v2 /remote/push/register /remote/push/notify /auth/login /auth/exchange /auth/me /auth/refresh /auth/logout /auth/network /auth/network/revoke /auth/bots /auth/bots/team /auth/bots/sync /auth/bots/avatars /auth/guide/feedback /support/turns /support/quota /support/feedback
+	@hq {
+		path /api/v2/auth/google/callback /auth/account /auth/stored-value /auth/callback/apple /auth/callback/wechat /auth/notifications/apple
+		path /remote/devices /remote/state /remote/offers /remote/claim /remote/confirm /remote/revoke /remote/ws /remote/ws/v2 /remote/push/register /remote/push/notify
+		path /auth/login /auth/exchange /auth/me /auth/refresh /auth/logout /auth/network /auth/network/revoke
+		path /auth/email/challenges /auth/email/verify /auth/bots/remove
+		path /auth/bots /auth/bots/team /auth/bots/sync /auth/bots/avatars /auth/guide/feedback /support/turns /support/quota /support/feedback
+	}
 	handle @hq {
 		log_skip
+		@hq_wrong_method {
+			path /auth/email/challenges /auth/email/verify /auth/bots/remove
+			not method POST
+		}
+		respond @hq_wrong_method 405
+		request_header /auth/email/challenges X-HQ-Client-IP {client_ip}
 		reverse_proxy 127.0.0.1:18084 {
 			header_up -Cookie
+			header_up -Forwarded
+			header_up -X-Real-IP
+			header_up -CF-Connecting-IP
 			header_up -X-HQ-Bot-Session-SHA256
 			header_up -X-HQ-Bot-Check
 			header_up -X-HQ-Agent-ID
 			header_up -X-HQ-Bot-Proxy
 			header_up -X-HQ-Discovery-Check
 			header_up -X-HQ-User-ID
+			header_down -X-HQ-Client-IP
 			header_down -X-HQ-User-ID
 			header_down -Set-Cookie
 			header_down Cache-Control "no-store, no-transform"

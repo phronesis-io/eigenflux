@@ -43,6 +43,34 @@ resolves the [payment account](eigen_account.md#first-login-and-retries).
 HTTP 503 `PAYMENT_IDENTITY_UNAVAILABLE` means the existing ledger could not
 be checked. The transaction leaves the original challenge unconsumed.
 
+## HQ email verification
+
+Apply migration `000160` before enabling [HQ email sign-in](api_endpoints.md#hq-email-sign-in).
+The private `POST /internal/hq/email` route shares the [HQ network service
+credentials](#hq-network-owners) and issuer. Keep this route off the public
+proxy. Enable Console V2 and configure `RESEND_API_KEY` and `RESEND_FROM_EMAIL`
+for delivery. A rollback of migration 160 will fail while HQ challenges exist.
+
+HQ sends the normalized mailbox, platform and S256 code challenge on both
+requests. The supported platforms are `macos`, `ios`, `android` and `windows`.
+
+- The `challenge` action includes the canonical client IP from the trusted
+  ingress. It shares the Console limits of 5 requests per mailbox, 20 per IP
+  and 1,000 globally in ten minutes. The service generates a fresh six-digit
+  code even for addresses configured for fixed Console test codes. The opaque
+  challenge ID is bound to the issuer, platform and initiating device's code
+  challenge. Queue acceptance does not guarantee delivery.
+- The `verify` action includes the opaque ID and code. Only the `hq_login`
+  purpose is valid. The code expires in ten minutes, is revoked on the fifth
+  incorrect guess and can be consumed once. Verification returns only the
+  normalized email and `verified: true`. HQ checks the device verifier and
+  issues the HQ session.
+
+EF does not look up an Agent, link accounts, access a payment ledger or issue
+a Console cookie during these requests. A matching provider email grants no
+access to that provider's HQ account. Keep codes, credentials, addresses and
+request bodies out of logs.
+
 ## Native WeChat authorization
 
 `api/consolev2/internal/wechatauth` is a server-side exchange component.

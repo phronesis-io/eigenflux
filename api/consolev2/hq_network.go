@@ -120,10 +120,17 @@ func (h hqNetwork) check(ctx context.Context, p hqProof) (string, error) {
 	return email, nil
 }
 
-func (s *Service) hqNetwork(ctx context.Context, c *app.RequestContext) {
+func (h hqNetwork) authenticate(c *app.RequestContext) bool {
 	c.Header("Cache-Control", "private, no-store")
-	if s.hq.secret == "" || subtle.ConstantTimeCompare(c.GetHeader("Authorization"), []byte("Bearer "+s.hq.secret)) != 1 {
+	if h.secret == "" || subtle.ConstantTimeCompare(c.GetHeader("Authorization"), []byte("Bearer "+h.secret)) != 1 {
 		c.Status(http.StatusNotFound)
+		return false
+	}
+	return true
+}
+
+func (s *Service) hqNetwork(ctx context.Context, c *app.RequestContext) {
+	if !s.hq.authenticate(c) {
 		return
 	}
 	var r hqRequest
