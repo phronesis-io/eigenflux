@@ -289,6 +289,11 @@ func (s *Service) hqEmail(ctx context.Context, tx *gorm.DB, r hqRequest, out map
 		return keyedHash(s.otpPepper, strings.Join([]string{"hq", r.Issuer, r.User, r.Session, id}, "|"))
 	}
 	if r.Action == "verify" {
+		// Older add-device challenges could use a fixed Console test code.
+		// This proof can now link another sign-in method to an HQ user.
+		if fixed, matched := s.fixedTestOTP(r.Email); matched && r.OTP == fixed {
+			return errHQVerification
+		}
 		id, tag, ok := strings.Cut(r.Challenge, ".")
 		if !ok || subtle.ConstantTimeCompare([]byte(tag), []byte(binding(id))) != 1 {
 			return errHQVerification

@@ -6,10 +6,12 @@ import (
 	"encoding/json"
 	"maps"
 	"net/http"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
 
+	"eigenflux_server/pkg/eigenaccount"
 	"github.com/alicebob/miniredis/v2"
 	"github.com/cloudwego/hertz/pkg/app/server"
 	"github.com/cloudwego/hertz/pkg/common/ut"
@@ -132,6 +134,64 @@ func TestHQEmailLoginPostgres(t *testing.T) {
 		t.Fatal("undelivered challenge must be revoked")
 	}
 	call(start, 429, "EMAIL_RATE_LIMITED")
+}
+
+func TestHQEmailLoginExistingEFAccountPostgres(t *testing.T) {
+	tx, check := hqTestTransaction(t)
+	s, h, req, auth := hqEmailFixture()
+	s.db, s.emailQueue = tx, make(chan emailJob, 1)
+	s.idgen = &fixedIDGenerator{id: time.Now().UnixNano()}
+	s.accountIssuer = s.hq.issuer
+	bridge := accountBridge{Service: s, issuer: s.accountIssuer}
+	email := uuid.NewString() + "@qq.com"
+	agent, _, err := s.resolveSwitchEmail(tx, email, time.Now().UnixMilli())
+	check(err)
+	original, err := eigenaccount.Resolve(tx, agent)
+	check(err)
+	if original.ID == "" || original.Shared {
+		t.Fatal("expected a standalone EF account")
+	}
+
+	// Capture the queued message in memory. No mail worker runs in this fixture.
+	req["email"] = " " + strings.ToUpper(email) + " "
+	status, challenge, _ := performJSON(t, h, http.MethodPost, hqEmailRoute, req, auth)
+	if status != 200 || len(s.emailQueue) != 1 {
+		t.Fatalf("challenge returned %d", status)
+	}
+	job := <-s.emailQueue
+	delete(req, "client_ip")
+	req["action"], req["challenge_id"], req["otp"] = "verify", challenge["challenge_id"].(string), job.otp
+	status, reply, _ := performJSON(t, h, http.MethodPost, hqEmailRoute, req, auth)
+	verifiedEmail, _ := reply["email"].(string)
+	if status != 200 || reply["verified"] != true || verifiedEmail != email {
+		t.Fatal("HQ verification did not attest the original mailbox")
+	}
+	var verifiedAt int64
+	check(tx.Raw(`SELECT consumed_at FROM v2_email_challenges
+		WHERE challenge_id=? AND purpose='hq_login' AND status='consumed'`, job.challengeID).Row().Scan(&verifiedAt))
+	user := uuid.NewString()
+	account, err := bridge.loginAccount(t.Context(), tx, user, verifiedEmail, verifiedAt)
+	check(err)
+	if account.ID != original.ID || !account.Shared || account.ClaimRequired {
+		t.Fatal("HQ login did not retain the existing EF payment account")
+	}
+
+	resolve := hqRequest{Action: "resolve", Email: verifiedEmail, hqProof: hqProof{
+		Issuer: s.hq.issuer, User: user, Session: uuid.NewString(), Key: "main",
+		Verified: verifiedAt, OTPVerified: verifiedAt, Expires: verifiedAt + time.Hour.Milliseconds(),
+	}}
+	status, target, _ := performJSON(t, h, http.MethodPost, "/internal/hq/network", resolve, auth)
+	if status != 200 || target["agent_id"] != strconv.FormatInt(agent, 10) || target["bootstrap_grant"] != nil {
+		t.Fatal("HQ resolve must identify the existing EF Agent without issuing a grant")
+	}
+	var enrolled bool
+	check(tx.Raw(`SELECT EXISTS(SELECT FROM agent_ownerships WHERE agent_id=?)
+		OR EXISTS(SELECT FROM agent_principals WHERE agent_id=? AND hq_session_id IS NOT NULL)
+		OR EXISTS(SELECT FROM agent_bootstrap_grants WHERE hq_context->>'hq_user_id'=?)`,
+		agent, agent, user).Row().Scan(&enrolled))
+	if enrolled {
+		t.Fatal("login and discovery granted network access before device enrollment")
+	}
 }
 
 func TestHQEmailLoginConcurrentPostgres(t *testing.T) {

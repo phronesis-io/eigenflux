@@ -532,9 +532,10 @@ Keep the code verifier on the initiating device until verification.
 2. `POST /auth/email/verify` accepts the same `email` and `platform`,
    the returned `challenge_id`, a six-digit `otp` string, `code_verifier`
    and an optional `device_name`. A successful response contains the HQ
-   access token, refresh token, token type, lifetime and user with
-   `provider: "email"`. A matching address on another login provider
-   does not link the two HQ accounts.
+   access token, refresh token, token type, lifetime and user. Clients
+   must support `provider: "email"` and identify the account by `user.id`.
+   HQ reuses the same ID across sign-in methods for a unique
+   [verified mailbox](auth.md#hq-email-verification).
 
 HQ calls `POST /internal/hq/email` on the private EF API with the existing
 HQ network service bearer, `issuer`, `email`, `platform` and `code_challenge`.
@@ -542,6 +543,10 @@ The `challenge` action includes `client_ip` and creates an `hq_login` challenge.
 The `verify` action includes `challenge_id` and `otp`. EF consumes the
 challenge once and returns `verified: true` and the normalized email.
 Only HQ receives the verifier and issues the device session.
+
+For an existing EF user, HQ can [reuse the payment account](eigen_account.md#first-login-and-retries)
+and [resolve the original Agent](auth.md#hq-network-owners) through separate
+private calls. Network device enrollment still requires a signed grant exchange.
 
 An invalid proof returns HTTP 400 `INVALID_GRANT`. Rate limiting returns
 429 `EMAIL_RATE_LIMITED`. If verification times out, request a fresh code.

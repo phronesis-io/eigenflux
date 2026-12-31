@@ -99,11 +99,15 @@ Deploy the services in this order before releasing clients.
    Deploy the EF API with its email delivery settings and the existing
    [HQ network credentials](dev/auth.md#hq-network-owners). Limit
    `POST /internal/hq/email` to private traffic from HQ.
-2. Apply HQ migration `000014` and deploy the HQ service. Keep its
+2. Stop older HQ writers, apply HQ migrations through `000015`, then deploy
+   the new HQ service. Mixed versions cannot safely share login records. Keep its
    `HQ_NETWORK_URL` pointed at the private EF network endpoint. Verify that
-   the same service credentials and issuer work for the email bridge. Set
+   the same service credentials and issuer work for the email bridge. For
+   [payment account matching](dev/eigen_account.md#service-wiring), configure
+   `EIGEN_ACCOUNT_URL` on HQ to reach the private EF `/internal/accounts`
+   endpoint and use a separate `EIGEN_HQ_SECRET` on both services. Set
    `HQ_TEAM_ENCRYPTION_KEY` for private team changes and check HQ readiness.
-   Keep the migration installed once a removal has been recorded.
+   Keep migration `000014` installed once a removal has been recorded.
 3. Validate and reload the public Caddy configuration. Enable only POST on
    `/auth/email/challenges`, `/auth/email/verify` and `/auth/bots/remove`.
    Preserve `log_skip`, cookie stripping and the local 404 rules for the

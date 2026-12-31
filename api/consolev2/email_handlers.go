@@ -90,7 +90,7 @@ func (s *Service) otpDigest(challengeID, purpose, normalizedEmail, otp string) s
 
 func (s *Service) generateChallengeOTP(normalizedEmail, purpose string) (string, bool, error) {
 	fixed, matched := s.fixedTestOTP(normalizedEmail)
-	if matched && purpose != hqLoginPurpose {
+	if matched && purpose != hqLoginPurpose && purpose != "add_device" {
 		return fixed, true, nil
 	}
 	// A Console test address must still prove mailbox access to HQ.
