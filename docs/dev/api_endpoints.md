@@ -517,6 +517,20 @@ and completed onboarding. Success returns 204 with `X-HQ-Agent-ID` and
 and no profile body. HQ checks this digest against its bearer session and
 verifies the gateway proof. Ordinary session reads keep their JSON response.
 
+## HQ product feedback
+
+`POST /auth/guide/feedback` is the only public HQ product feedback route.
+The shared gateway forwards the HQ bearer and the confirmed JSON body to HQ.
+It strips cookies and caller-supplied identity headers and skips access logging.
+HQ validates Bot ownership. After the mail provider accepts the submission,
+HQ returns `sent` with the original `request_id`. Reuse that ID and the
+confirmed content and identity when retrying an uncertain submission.
+
+`/api/v1/auth/guide/feedback` is a direct HQ service alias. The public
+gateway returns 404 locally for the alias, its trailing-slash form and all
+child paths without forwarding credentials or content to either upstream.
+The public route and the rejected paths skip access logs and disable caching.
+
 ## HQ Bot recovery
 
 The shared gateway sends `GET /auth/bots` to HQ with the HQ bearer and

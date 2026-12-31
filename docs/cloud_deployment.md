@@ -91,6 +91,25 @@ site's existing log outputs and other routes. Keep `log_skip` inside the HQ
 handler to protect response headers containing one-time codes. Validate the
 merged Caddyfile before reload and verify with non-credential fixtures only.
 
+### HQ product feedback
+
+Deploy the HQ service with its receipt migration and mail settings before
+enabling `POST /auth/guide/feedback` on the shared gateway. Preserve HQ's
+64 KiB request limit, verify the edge rate limit by source and disable body
+logging. Keep the 404 handler for `/api/v1/auth/guide/feedback` and
+`/api/v1/auth/guide/feedback/*` ahead of the general API proxy. Other
+paths under `/api/v1/auth/guide/` retain their existing routes.
+
+Before releasing the desktop client, probe the gateway with unauthenticated
+POSTs containing `{}`. Expect 401 with `UNAUTHORIZED` from HQ on the public
+route. Expect an empty 404 on the alias, its trailing-slash form and a
+child path such as `/api/v1/auth/guide/feedback/status`. Check that all skip
+access logs and return `Cache-Control: no-store, no-transform`. The 401
+only verifies routing and authentication. In an isolated environment with
+a test account, a synced Bot and a mock mail provider, submit a confirmed
+fixture through Caddy and replay the same request. Require two matching
+`sent` receipts with the original `request_id` and one provider submission.
+
 ### HQ WeChat sign-in
 
 The Mac continues to call the same HQ service on `www.eigenflux.ai`.

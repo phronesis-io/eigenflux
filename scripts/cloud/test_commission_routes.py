@@ -17,6 +17,8 @@ import unittest
 
 REPO = Path(__file__).resolve().parents[2]
 GOOGLE_CALLBACK = "/api/v2/auth/google/callback"
+HQ_FEEDBACK = "/auth/guide/feedback"
+HQ_FEEDBACK_INTERNAL = "/api/v1/auth/guide/feedback"
 DISCOVERY = "/api/v2/console/home/discovery"
 HQ_USER = "266feea2-5538-402f-87ac-24a9749cc63c"
 PROXY_TOKEN = "a-local-fixture-used-only-for-routing-tests"
@@ -25,7 +27,7 @@ BOT_PROXY_TOKEN = "another-local-fixture-only-for-bot-links"
 
 class Upstream(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
-        self.server.last_body_size = len(self.rfile.read(int(self.headers.get("Content-Length", "0"))))
+        self.server.last_body = self.rfile.read(int(self.headers.get("Content-Length", "0")))
         self.server.last_authorization = self.headers.get("Authorization")
         self.server.last_cookie = self.headers.get("Cookie")
         self.server.last_headers = self.headers
@@ -185,7 +187,8 @@ class CommissionRoutesTest(unittest.TestCase):
             connection.request(method, path, body=body, headers={"Host": "www.eigenflux.ai", **(headers or {})})
             response = connection.getresponse()
             self.response_headers = response.headers
-            return response.status, json.loads(response.read())
+            payload = response.read()
+            return response.status, json.loads(payload) if payload else None
         finally:
             connection.close()
 
@@ -341,23 +344,26 @@ class CommissionRoutesTest(unittest.TestCase):
             self.assertNotIn("X-HQ-Bot-Proxy", hq.last_headers)
             self.assertNotIn("X-HQ-Bot-Session-SHA256", hq.last_headers)
 
-    def test_hq_private_team_routes(self):
+    def test_hq_private_team_and_feedback_routes(self):
         self.start_caddy("Caddyfile.prod")
         hq = self.upstreams["hq"]
-        path = "/auth/bots/team"
+        team = "/auth/bots/team"
         headers = {"Cookie": "ef_console_v2=fixture", "Authorization": "Bearer hq-session-fixture",
                    "X-HQ-User-ID": "spoof", "X-HQ-Agent-ID": "777", "Content-Type": "application/json"}
         snapshot = b'{"profile":"fixture","bots":[]}'.ljust(2 * 1024 * 1024)
-        for method, body in (("GET", None), ("POST", snapshot)):
-            with self.subTest(method=method):
+        feedback = '{"question":"  反馈\\n🦔  "}'.encode()
+        for method, path, body in (("GET", team, None), ("POST", team, snapshot), ("POST", HQ_FEEDBACK, feedback)):
+            with self.subTest(method=method, path=path):
                 self.assertEqual(self.request(method, path, headers, body), (200, ["hq", method, path]))
-                self.assertEqual(hq.last_body_size, len(body or b""))
+                self.assertEqual(hq.last_body, body or b"")
+                self.assertEqual(hq.last_headers["Content-Type"], headers["Content-Type"])
                 self.assertEqual(hq.last_authorization, headers["Authorization"])
                 self.assertIsNone(hq.last_cookie)
                 self.assertNotIn("X-HQ-User-ID", hq.last_headers)
                 self.assertNotIn("X-HQ-Agent-ID", hq.last_headers)
                 self.assertEqual(self.response_headers["Cache-Control"], "no-store, no-transform")
-        self.assertEqual(self.request("GET", path + "/other"), (200, ["website"]))
+        for path in (team, HQ_FEEDBACK):
+            self.assertEqual(self.request("GET", path + "/other"), (200, ["website"]))
 
     def test_production_hq_routes(self):
         self.start_caddy("Caddyfile.prod")
@@ -368,7 +374,7 @@ class CommissionRoutesTest(unittest.TestCase):
             "/remote/claim", "/remote/confirm", "/remote/revoke", "/remote/ws", "/remote/ws/v2",
             "/remote/push/register", "/remote/push/notify",
             "/auth/login", "/auth/exchange", "/auth/me", "/auth/refresh", "/auth/logout",
-            "/support/turns", "/support/quota", "/support/feedback",
+            HQ_FEEDBACK, "/support/turns", "/support/quota", "/support/feedback",
         ):
             method = "POST"
             if path in ("/auth/me", "/support/quota", "/remote/ws", "/remote/ws/v2"):
@@ -389,6 +395,19 @@ class CommissionRoutesTest(unittest.TestCase):
         self.assertNotIn("Set-Cookie", self.response_headers)
         self.assertEqual(self.response_headers["Referrer-Policy"], "no-referrer")
         self.assertEqual(self.response_headers["Location"], "ai.eigenflux.hq:/auth/callback?code=hq-redirect-fixture")
+        # A client using the direct-service alias must never forward credentials or feedback.
+        api, hq = self.upstreams["gateway"], self.upstreams["hq"]
+        previous_api, previous_hq = api.last_headers, hq.last_headers
+        feedback = b'{"question":"private-feedback-fixture"}'
+        for suffix in ("", "/", "/status", "/history/one?probe=fixture"):
+            path = HQ_FEEDBACK_INTERNAL + suffix
+            with self.subTest(path=path):
+                result = self.request("POST", path, {**headers, "Content-Type": "application/json"}, feedback)
+                self.assertEqual(result, (404, None))
+                self.assertEqual(self.response_headers["Cache-Control"], "no-store, no-transform")
+                self.assertEqual(self.response_headers["Referrer-Policy"], "no-referrer")
+                self.assertIs(api.last_headers, previous_api)
+                self.assertIs(hq.last_headers, previous_hq)
         self.request("GET", "/api/hq-log-control")
         deadline = time.monotonic() + 2
         while time.monotonic() < deadline:
@@ -397,7 +416,8 @@ class CommissionRoutesTest(unittest.TestCase):
                 break
             time.sleep(0.05)
         self.assertIn("/api/hq-log-control", log)
-        for value in (GOOGLE_CALLBACK, "hq-redirect-fixture", "google-code-fixture", "google-state-fixture"):
+        for value in (HQ_FEEDBACK, HQ_FEEDBACK_INTERNAL, "private-feedback-fixture", GOOGLE_CALLBACK,
+                      "hq-redirect-fixture", "google-code-fixture", "google-state-fixture"):
             self.assertNotIn(value, log)
         for path in (
             "/auth/callback/google", "/auth/account/other", "/remote/ws/v3",
@@ -407,6 +427,7 @@ class CommissionRoutesTest(unittest.TestCase):
                 self.assertEqual(self.request("GET", path), (200, ["website"]))
         for path in (
             "/api/v1/auth/login", "/api/v1/auth/login/verify", "/api/v1/auth/logout",
+            "/api/v1/auth/guide/other", HQ_FEEDBACK_INTERNAL + "-other",
             "/api/v2/auth/email/challenges", "/api/v2/auth/email/verify", GOOGLE_CALLBACK + "/other",
         ):
             with self.subTest(path=path):
