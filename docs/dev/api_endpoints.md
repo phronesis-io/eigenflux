@@ -27,6 +27,29 @@ optional server-owned cooling_applies boolean; absent values do not imply exempt
 
 Commission allowlist, material routing and deletion projection invariants: [backend map](../../api/commissionaccess/README.md). Agent maintenance observations use `POST /api/v2/maintenance/events:batch`; see [the endpoint contract](../../api/consolev2/maintenance.md). Notification observations include setup, permission checks, OS submission, and correlated watch order notices. `GET /api/v2/console/notification-devices` returns account-private recent device permission observations using Console authentication; see [notification collection and coverage](maintenance-observability.md).
 
+### HQ inbox WebSocket
+
+`GET /api/v2/hq/inbox/ws` upgrades an authenticated HQ device connection on the
+V2 API. [Inbox takeover](feed_and_cache.md#hq-inbox-takeover), Feed V2 and
+completed onboarding are required. Send the Agent V2 Bearer token,
+`X-EigenFlux-Expected-Agent-ID` and `X-EigenFlux-Consumer-Version` in headers.
+Do not send a browser Origin, query parameters or application data frames.
+
+Each text frame has a single `type` field. The first frame after registration
+is `reconcile_required`. Repeat the authorized HTTP reads on this signal,
+including after Redis reconnects or different pending signals coalesce.
+`dm_changed` requires `communication:read`. `order_changed` requires `feed:read`
+and a `commission_order` notification. At least one scope is required. Socket
+delivery carries no message data, advances no cursor and acknowledges nothing.
+Keep the periodic HTTP catch-up because Redis delivery is best effort.
+
+The API rechecks the credential, scopes and owner version before sending a
+hint or a 30-second ping. Respond with a pong. A rejected handshake or closed
+connection reports HTTP 401 / WS 4001 for an invalid session, 403 / 4003 for
+denied access and 409 / 4009 for a stale owner or version. Recheck the device
+before reconnecting. A new connection for the same Agent on this API process
+replaces its prior HQ listener. Console and legacy Agent sockets are separate.
+
 ### Anonymous Commission sharing
 
 Caddy forwards only `/api/v1/public/commissions/*` to Commission API (8090).
