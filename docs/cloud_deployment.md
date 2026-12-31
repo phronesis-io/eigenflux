@@ -91,6 +91,42 @@ site's existing log outputs and other routes. Keep `log_skip` inside the HQ
 handler to protect response headers containing one-time codes. Validate the
 merged Caddyfile before reload and verify with non-credential fixtures only.
 
+### HQ email sign-in and Bot removal
+
+Deploy the services in this order before releasing clients.
+
+1. Apply EF migration `000160` for the separate HQ sign-in challenge purpose.
+   Deploy the EF API with its email delivery settings and the existing
+   [HQ network credentials](dev/auth.md#hq-network-owners). Limit
+   `POST /internal/hq/email` to private traffic from HQ.
+2. Stop older HQ writers, apply HQ migrations through `000015`, then deploy
+   the new HQ service. Mixed versions cannot safely share login records. Keep its
+   `HQ_NETWORK_URL` pointed at the private EF network endpoint. Verify that
+   the same service credentials and issuer work for the email bridge. For
+   [payment account matching](dev/eigen_account.md#service-wiring), configure
+   `EIGEN_ACCOUNT_URL` on HQ to reach the private EF `/internal/accounts`
+   endpoint and use a separate `EIGEN_HQ_SECRET` on both services. Set
+   `HQ_TEAM_ENCRYPTION_KEY` for private team changes and check HQ readiness.
+   Keep migration `000014` installed once a removal has been recorded.
+3. Validate and reload the public Caddy configuration. Enable only POST on
+   `/auth/email/challenges`, `/auth/email/verify` and `/auth/bots/remove`.
+   Preserve `log_skip`, cookie stripping and the local 404 rules for the
+   private bridge and direct HQ aliases. Keep request bodies out of logs.
+   Leave the Console `/api/v2/auth/email/*` routes on the EF API.
+
+Caddy removes any incoming `X-HQ-Client-IP` and sets it to `{client_ip}`
+only on the HQ challenge request. The template uses the connecting peer.
+If another proxy terminates client connections, trust only its verified
+ingress CIDRs and use a client IP header that proxy overwrites. Never trust
+arbitrary forwarding headers. Keep the HQ listener private so callers cannot
+bypass this check.
+
+Run the [isolated Caddy tests](dev/testing.md#commission-deployed-boundary)
+before reload. Check that a forged IP header is replaced, that the private
+endpoint returns 404 on the public host and that the new paths do not appear
+in access logs. For a rollout pause, disable the three public routes first
+and preserve the removal records and private team key.
+
 ### HQ product feedback
 
 Deploy the HQ service with its receipt migration and mail settings before

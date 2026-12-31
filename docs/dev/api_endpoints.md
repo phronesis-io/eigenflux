@@ -517,6 +517,43 @@ and completed onboarding. Success returns 204 with `X-HQ-Agent-ID` and
 and no profile body. HQ checks this digest against its bearer session and
 verifies the gateway proof. Ordinary session reads keep their JSON response.
 
+## HQ email sign-in
+
+The shared gateway forwards these two JSON requests to HQ without Console
+cookies. Console email sign-in continues to use `/api/v2/auth/email/*`.
+Keep the code verifier on the initiating device until verification.
+
+1. `POST /auth/email/challenges` accepts `email`, `platform`,
+   `code_challenge_method` (`S256`) and `code_challenge` (the unpadded
+   base64url SHA-256 digest of the verifier). Caddy supplies
+   `X-HQ-Client-IP` from its resolved client address for rate limiting.
+   HTTP 200 returns `accepted: true`, `challenge_id` and `expires_at` in
+   Unix milliseconds.
+2. `POST /auth/email/verify` accepts the same `email` and `platform`,
+   the returned `challenge_id`, a six-digit `otp` string, `code_verifier`
+   and an optional `device_name`. A successful response contains the HQ
+   access token, refresh token, token type, lifetime and user. Clients
+   must support `provider: "email"` and identify the account by `user.id`.
+   HQ reuses the same ID across sign-in methods for a unique
+   [verified mailbox](auth.md#hq-email-verification).
+
+HQ calls `POST /internal/hq/email` on the private EF API with the existing
+HQ network service bearer, `issuer`, `email`, `platform` and `code_challenge`.
+The `challenge` action includes `client_ip` and creates an `hq_login` challenge.
+The `verify` action includes `challenge_id` and `otp`. EF consumes the
+challenge once and returns `verified: true` and the normalized email.
+Only HQ receives the verifier and issues the device session.
+
+For an existing EF user, HQ can [reuse the payment account](eigen_account.md#first-login-and-retries)
+and [resolve the original Agent](auth.md#hq-network-owners) through separate
+private calls. Network device enrollment still requires a signed grant exchange.
+
+An invalid proof returns HTTP 400 `INVALID_GRANT`. Rate limiting returns
+429 `EMAIL_RATE_LIMITED`. If verification times out, request a fresh code.
+The public gateway returns 404 for the private endpoint and the direct HQ
+service aliases under `/api/v1/auth/email/`. Keep OTPs, verifiers and tokens
+out of URLs and logs.
+
 ## HQ product feedback
 
 `POST /auth/guide/feedback` is the only public HQ product feedback route.
@@ -563,6 +600,27 @@ disabled ownerships are omitted. Keep this response out of public avatar
 lookups and caches. A replacement device must still resolve the returned
 key with the expected Agent ID, obtain a fresh grant without creation,
 and verify the new Console session to transfer a link.
+
+### Removing an HQ Bot
+
+`POST /auth/bots/remove` requires the HQ bearer and a JSON body containing
+`bot_id` and at least one of the following UUIDs.
+
+- `workspace_id` selects that workspace's directory entry. Use the original
+  `bot_id` from the directory, even if the device assigned a local alias.
+  Other workspaces with the same Bot ID retain their entries.
+- `member_id` selects the private team member for this account. Its
+  `bot_id` must equal `personal-` followed by the lowercase member UUID.
+
+Supply both IDs to remove both records atomically. HTTP 200 returns
+`{"removed":true}`. Retry the same request after an uncertain response.
+HQ retains a removal marker and archives removed private members in
+encrypted form. An unknown target returns 404 `BOT_NOT_FOUND`. A private
+member with a live directory entry requires an explicit workspace, otherwise
+HQ returns 409 `BOT_WORKSPACE_REQUIRED`. A team update with a valid revision
+skips removed members and includes their UUIDs in `removed_member_ids` in the
+receipt. If skipping them leaves no content to save, HQ returns 409
+`TEAM_MEMBER_REMOVED`. Read the latest team before editing again.
 
 ## HQ batched avatar metadata
 

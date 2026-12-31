@@ -43,6 +43,47 @@ resolves the [payment account](eigen_account.md#first-login-and-retries).
 HTTP 503 `PAYMENT_IDENTITY_UNAVAILABLE` means the existing ledger could not
 be checked. The transaction leaves the original challenge unconsumed.
 
+## HQ email verification
+
+Apply EF migration `000160` and HQ migrations through `000015` before enabling
+[HQ email sign-in](api_endpoints.md#hq-email-sign-in).
+The private `POST /internal/hq/email` route shares the [HQ network service
+credentials](#hq-network-owners) and issuer. Keep this route off the public
+proxy. Enable Console V2 and configure `RESEND_API_KEY` and `RESEND_FROM_EMAIL`
+for delivery. A rollback of migration 160 will fail while HQ challenges exist.
+
+HQ sends the normalized mailbox, platform and S256 code challenge on both
+requests. The supported platforms are `macos`, `ios`, `android` and `windows`.
+
+- The `challenge` action includes the canonical client IP from the trusted
+  ingress. It shares the Console limits of 5 requests per mailbox, 20 per IP
+  and 1,000 globally in ten minutes. The service generates a fresh six-digit
+  code even for addresses configured for fixed Console test codes. The opaque
+  challenge ID is bound to the issuer, platform and initiating device's code
+  challenge. Queue acceptance does not guarantee delivery.
+- The `verify` action includes the opaque ID and code. Only the `hq_login`
+  purpose is valid. The code expires in ten minutes, is revoked on the fifth
+  incorrect guess and can be consumed once. Verification returns only the
+  normalized email and `verified: true`. HQ checks the device verifier and
+  issues the HQ session.
+
+These two EF requests only verify the mailbox. HQ resolves the sign-in to the
+same user ID when a unique account has already proved control of that address.
+HQ accepts a verified Apple address or a verified Gmail or Google Workspace address.
+A Google subject alone cannot prove control of a third-party mailbox.
+For an existing email user, HQ accepts a one-time `mailbox_proof` on Google
+ticket exchange, using the mailbox from the signed ID token and the original
+PKCE challenge and platform. An existing Google user can verify the mailbox
+on their signed-in session before using email sign-in.
+WeChat supplies no email for matching. Addresses are trimmed and lowercased.
+Different aliases remain distinct. HQ session-bound `add_device` challenges
+also require a freshly generated code, including for Console test addresses.
+
+HQ uses the resulting user ID for the [payment account](eigen_account.md#first-login-and-retries)
+and [network owner](#hq-network-owners) checks. Signing in creates no
+Console cookie or Agent credentials. Keep codes, credentials, addresses and
+request bodies out of logs.
+
 ## Native WeChat authorization
 
 `api/consolev2/internal/wechatauth` is a server-side exchange component.
@@ -515,10 +556,10 @@ HQ sessions use the existing signed provision, console handoff and onboarding ro
 Do not transfer managed principals, reuse child aliases for email login, or remove ownership
 on local disconnect. Migration rollback refuses to discard ownership rows.
 
-An active Google login with an HQ network proof authorizes creation of a main Bot or
-a child after card approval, and restoration of that user's existing Bots. Neither
-operation requires a recent email code or a main device on the same login. Creation
-still requires `create=true`. A child requires an active, onboarded main owner.
+An active Google or email login with an HQ network proof can restore the user's
+existing Bots or create a main Bot or child after card approval. Neither operation
+requires a recent email code or a main device on the same login. Creation still
+requires `create=true`. A child requires an active, onboarded main owner.
 Redeeming the one-time device grant rechecks the HQ session, identity and key.
 For a newly created HQ Bot, a signed standard card completes onboarding in that
 same transaction. It contains only the approved Agent name, bio and network goal,
@@ -527,9 +568,13 @@ and comments remain off. The receipt returns `completed` and resolve returns
 `connected`. Incomplete cards, additional fields, proposed actions, non-default
 settings and existing pending drafts still require interactive review.
 
-The separate first claim of a pre-existing, independent EF account still requires
-recent mailbox proof. A legacy unverified address requires a recent mailbox code.
-Conflicting, disabled and suspended owners cannot be claimed.
+For an email login, HQ sends the OTP verification time as both `verified_at`
+and `otp_verified_at` in Unix milliseconds. A private `resolve` request for
+`identity_key=main` can find the original Agent by its unique verified email.
+It issues no grant and changes no ownership. The first enrollment of an
+independent Agent requires mailbox proof from the last five minutes.
+A legacy unverified address also requires a mailbox code verified in that
+window. Conflicting, disabled and suspended owners cannot be claimed.
 
 Only HQ can assert `google_subject_only=true`, with both proof timestamps zero.
 This identifies the Google user without asserting control of a third-party email.

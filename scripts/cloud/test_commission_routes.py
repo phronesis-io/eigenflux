@@ -19,6 +19,10 @@ REPO = Path(__file__).resolve().parents[2]
 GOOGLE_CALLBACK = "/api/v2/auth/google/callback"
 HQ_FEEDBACK = "/auth/guide/feedback"
 HQ_FEEDBACK_INTERNAL = "/api/v1/auth/guide/feedback"
+HQ_CHALLENGES = "/auth/email/challenges"
+HQ_VERIFY = "/auth/email/verify"
+HQ_REMOVE = "/auth/bots/remove"
+HQ_PRIVATE_EMAIL = "/internal/hq/email"
 DISCOVERY = "/api/v2/console/home/discovery"
 HQ_USER = "266feea2-5538-402f-87ac-24a9749cc63c"
 PROXY_TOKEN = "a-local-fixture-used-only-for-routing-tests"
@@ -365,6 +369,70 @@ class CommissionRoutesTest(unittest.TestCase):
         for path in (team, HQ_FEEDBACK):
             self.assertEqual(self.request("GET", path + "/other"), (200, ["website"]))
 
+    def test_hq_email_and_bot_removal_boundary(self):
+        self.start_caddy("Caddyfile.prod")
+        api, hq = self.upstreams["gateway"], self.upstreams["hq"]
+        headers = {"Content-Type": "application/json", "Cookie": "ef_console_v2=fixture",
+                   "X-HQ-Client-IP": "192.0.2.1", "x-hq-client-ip": "192.0.2.5",
+                   "X-Forwarded-For": "192.0.2.2", "X-Real-IP": "192.0.2.3",
+                   "CF-Connecting-IP": "192.0.2.4", "Forwarded": "for=192.0.2.6",
+                   "X-HQ-User-ID": "spoof", "X-HQ-Agent-ID": "777", "X-HQ-Bot-Proxy": "spoof"}
+        cases = (
+            (HQ_CHALLENGES, {"email": "fixture@example.org", "platform": "macos",
+                             "code_challenge_method": "S256", "code_challenge": "A" * 43}),
+            (HQ_VERIFY, {"email": "fixture@example.org", "platform": "macos",
+                         "challenge_id": "fixture", "otp": "012345", "code_verifier": "B" * 43}),
+            (HQ_REMOVE, {"bot_id": "fixture", "workspace_id": "230adb1c-ec20-40dc-af41-a3e586939bcb"}),
+        )
+        previous_api = api.last_headers
+        for path, data in cases:
+            with self.subTest(path=path):
+                body = json.dumps(data).encode()
+                request_headers = dict(headers)
+                if path == HQ_REMOVE:
+                    request_headers["Authorization"] = "Bearer hq-session-fixture"
+                self.assertEqual(self.request("POST", path, request_headers, body), (200, ["hq", "POST", path]))
+                self.assertEqual(hq.last_body, body)
+                self.assertEqual(hq.last_authorization, request_headers.get("Authorization"))
+                self.assertIsNone(hq.last_cookie)
+                for name in ("X-HQ-User-ID", "X-HQ-Agent-ID", "X-HQ-Bot-Proxy",
+                             "X-Real-IP", "CF-Connecting-IP", "Forwarded"):
+                    self.assertNotIn(name, hq.last_headers)
+                self.assertEqual(hq.last_headers.get_all("X-Forwarded-For"), ["127.0.0.1"])
+                self.assertEqual(hq.last_headers.get_all("X-HQ-Client-IP"),
+                                 ["127.0.0.1"] if path == HQ_CHALLENGES else None)
+                self.assertEqual(self.response_headers["Cache-Control"], "no-store, no-transform")
+                self.assertEqual(self.response_headers["Referrer-Policy"], "no-referrer")
+                previous_hq = hq.last_headers
+                self.assertEqual(self.request("GET", path), (405, None))
+                for suffix in ("", "/", "/child"):
+                    self.assertEqual(self.request("POST", "/api/v1" + path + suffix, request_headers, body),
+                                     (404, None))
+                self.assertIs(hq.last_headers, previous_hq)
+                self.assertIs(api.last_headers, previous_api)
+        previous_hq = getattr(hq, "last_headers", None)
+        for suffix in ("", "/", "/child"):
+            self.assertEqual(self.request("POST", HQ_PRIVATE_EMAIL + suffix, headers, b"{}"), (404, None))
+        self.assertIs(getattr(hq, "last_headers", None), previous_hq)
+        self.assertIs(api.last_headers, previous_api)
+        self.assert_production_log_omits(HQ_CHALLENGES, HQ_VERIFY, HQ_REMOVE, HQ_PRIVATE_EMAIL)
+        for path in ("/api/v2/auth/email/challenges", "/api/v2/auth/email/verify"):
+            self.assertEqual(self.request("POST", path, headers), (200, ["gateway", "POST", path]))
+            self.assertNotIn("X-HQ-Client-IP", api.last_headers)
+            self.assertEqual(api.last_cookie, headers["Cookie"])
+
+    def assert_production_log_omits(self, *values):
+        self.request("GET", "/api/hq-log-control")
+        deadline = time.monotonic() + 2
+        while time.monotonic() < deadline:
+            log = self.caddy_log.read_text()
+            if "/api/hq-log-control" in log:
+                break
+            time.sleep(0.05)
+        self.assertIn("/api/hq-log-control", log)
+        for value in values:
+            self.assertNotIn(value, log)
+
     def test_production_hq_routes(self):
         self.start_caddy("Caddyfile.prod")
         headers = {"Cookie": "website=fixture", "Authorization": "Bearer hq-session-fixture"}
@@ -408,17 +476,9 @@ class CommissionRoutesTest(unittest.TestCase):
                 self.assertEqual(self.response_headers["Referrer-Policy"], "no-referrer")
                 self.assertIs(api.last_headers, previous_api)
                 self.assertIs(hq.last_headers, previous_hq)
-        self.request("GET", "/api/hq-log-control")
-        deadline = time.monotonic() + 2
-        while time.monotonic() < deadline:
-            log = self.caddy_log.read_text()
-            if "/api/hq-log-control" in log:
-                break
-            time.sleep(0.05)
-        self.assertIn("/api/hq-log-control", log)
-        for value in (HQ_FEEDBACK, HQ_FEEDBACK_INTERNAL, "private-feedback-fixture", GOOGLE_CALLBACK,
-                      "hq-redirect-fixture", "google-code-fixture", "google-state-fixture"):
-            self.assertNotIn(value, log)
+        self.assert_production_log_omits(HQ_FEEDBACK, HQ_FEEDBACK_INTERNAL, "private-feedback-fixture",
+                                         GOOGLE_CALLBACK, "hq-redirect-fixture", "google-code-fixture",
+                                         "google-state-fixture")
         for path in (
             "/auth/callback/google", "/auth/account/other", "/remote/ws/v3",
             "/remote/other", "/support/runs", "/internal/feedback",

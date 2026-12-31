@@ -564,8 +564,18 @@ func TestHQNetworkPostgres(t *testing.T) {
 	missing.Create = true
 	call(missing, "grant", 409)
 	otp := owner()
+	s.emailQueue = make(chan emailJob, 1)
 	otp.Challenge = call(otp, "challenge", 200)["challenge_id"].(string)
-	otp.OTP = "123456"
+	if len(s.emailQueue) != 1 {
+		t.Fatal("HQ mailbox proof must require delivery even for Console test addresses")
+	}
+	job := <-s.emailQueue
+	if job.to != otp.Email || job.otp == s.testOTP || job.skipDelivery {
+		t.Fatal("HQ add-device challenge did not use a random mailbox code")
+	}
+	otp.OTP = s.testOTP
+	call(otp, "verify", 403)
+	otp.OTP = job.otp
 	wrong := otp
 	wrong.Session = uuid.NewString()
 	call(wrong, "verify", 403)

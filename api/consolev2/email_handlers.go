@@ -88,12 +88,18 @@ func (s *Service) otpDigest(challengeID, purpose, normalizedEmail, otp string) s
 	return keyedHash(s.otpPepper, strings.Join([]string{challengeID, purpose, normalizedEmail, otp}, "\x00"))
 }
 
-func (s *Service) generateChallengeOTP(normalizedEmail string) (string, bool, error) {
-	if otp, matched := s.fixedTestOTP(normalizedEmail); matched {
-		return otp, true, nil
+func (s *Service) generateChallengeOTP(normalizedEmail, purpose string) (string, bool, error) {
+	fixed, matched := s.fixedTestOTP(normalizedEmail)
+	if matched && purpose != hqLoginPurpose && purpose != "add_device" {
+		return fixed, true, nil
 	}
-	otp, err := generateV2OTP()
-	return otp, false, err
+	// A Console test address must still prove mailbox access to HQ.
+	for {
+		otp, err := generateV2OTP()
+		if err != nil || otp != fixed {
+			return otp, false, err
+		}
+	}
 }
 
 func (s *Service) clientIPHash(c *app.RequestContext) string {
@@ -230,7 +236,7 @@ func (s *Service) insertEmailChallenge(tx *gorm.DB, normalizedEmail, purpose str
 	if err != nil {
 		return emailJob{}, 0, err
 	}
-	otp, skipDelivery, err := s.generateChallengeOTP(normalizedEmail)
+	otp, skipDelivery, err := s.generateChallengeOTP(normalizedEmail, purpose)
 	if err != nil {
 		return emailJob{}, 0, err
 	}
@@ -246,28 +252,26 @@ func (s *Service) insertEmailChallenge(tx *gorm.DB, normalizedEmail, purpose str
 	return emailJob{purpose: purpose, challengeID: challengeID, to: normalizedEmail, otp: otp, skipDelivery: skipDelivery}, expiresAt, nil
 }
 
-func (s *Service) queueEmailChallenge(ctx context.Context, c *app.RequestContext, job emailJob, expiresAt int64) {
-	if job.skipDelivery {
-		reply(c, http.StatusAccepted, map[string]interface{}{
-			"accepted": true, "challenge_id": job.challengeID, "expires_at": expiresAt,
-		})
-		return
-	}
-	if s.emailQueue == nil {
-		_ = s.db.Exec(`UPDATE v2_email_challenges SET status = 'revoked'
-			WHERE challenge_id = ? AND status = 'pending'`, job.challengeID).Error
-		fail(c, http.StatusServiceUnavailable, "EMAIL_DELIVERY_UNAVAILABLE", "email verification is temporarily unavailable", nil)
-		return
-	}
+func (s *Service) enqueueEmail(ctx context.Context, job emailJob) bool {
 	job.spanContext = trace.SpanContextFromContext(ctx)
 	select {
 	case s.emailQueue <- job:
+		return true
+	default:
+		_ = s.authenticationDB(context.WithoutCancel(ctx)).Exec(`UPDATE v2_email_challenges SET status = 'revoked'
+			WHERE challenge_id = ? AND status = 'pending'`, job.challengeID).Error
+		return false
+	}
+}
+
+func (s *Service) queueEmailChallenge(ctx context.Context, c *app.RequestContext, job emailJob, expiresAt int64) {
+	if job.skipDelivery || s.enqueueEmail(ctx, job) {
 		reply(c, http.StatusAccepted, map[string]interface{}{
 			"accepted": true, "challenge_id": job.challengeID, "expires_at": expiresAt,
 		})
-	default:
-		_ = s.db.Exec(`UPDATE v2_email_challenges SET status = 'revoked'
-			WHERE challenge_id = ? AND status = 'pending'`, job.challengeID).Error
+	} else if s.emailQueue == nil {
+		fail(c, http.StatusServiceUnavailable, "EMAIL_DELIVERY_UNAVAILABLE", "email verification is temporarily unavailable", nil)
+	} else {
 		fail(c, http.StatusServiceUnavailable, "EMAIL_DELIVERY_BUSY", "email verification is temporarily busy", nil)
 	}
 }

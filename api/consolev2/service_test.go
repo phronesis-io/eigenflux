@@ -460,7 +460,7 @@ func TestConsoleV2FixedOTPMatchesControlledPGCTestAccounts(t *testing.T) {
 	for _, prefix := range []string{"kairui", "lingan", "weici", "vic"} {
 		for suffix := 0; suffix <= 99; suffix++ {
 			email := fmt.Sprintf("%s%d@pgc.eigenflux.one", prefix, suffix)
-			otp, skipDelivery, err := svc.generateChallengeOTP(email)
+			otp, skipDelivery, err := svc.generateChallengeOTP(email, "login")
 			if err != nil || !skipDelivery || otp != "246810" {
 				t.Fatalf("fixed V2 OTP mismatch for %s: otp=%q skip=%v err=%v", email, otp, skipDelivery, err)
 			}
@@ -471,7 +471,7 @@ func TestConsoleV2FixedOTPMatchesControlledPGCTestAccounts(t *testing.T) {
 		"vic100@pgc.eigenflux.one",
 		"other0@pgc.eigenflux.one",
 	} {
-		otp, skipDelivery, err := svc.generateChallengeOTP(email)
+		otp, skipDelivery, err := svc.generateChallengeOTP(email, "login")
 		if err != nil || skipDelivery || len(otp) != 6 {
 			t.Fatalf("non-test V2 address entered fixed OTP path: %s otp=%q skip=%v err=%v", email, otp, skipDelivery, err)
 		}

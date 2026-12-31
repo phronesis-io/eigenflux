@@ -4,7 +4,7 @@ The main database owns an account ID independently of network membership. An aut
 
 ## Service wiring
 
-Apply main migrations through 159, Commission migrations through 39 and HQ migrations through 12 to their respective databases. Enable Console V2 on the gateway. Send only the public `/auth/stored-value` path to HQ. Keep all `/internal/` routes inaccessible through public proxies. Use TLS across hosts. Plain HTTP is accepted only for loopback URLs.
+Apply main migrations through 160, Commission migrations through 39 and HQ migrations through 15 to their respective databases. Enable Console V2 on the gateway. Route the public wallet endpoint `/auth/stored-value` to HQ. Keep all `/internal/` routes inaccessible through public proxies. Use TLS across hosts. Plain HTTP is accepted only for loopback URLs.
 
 | Main service setting | Required value |
 | --- | --- |
@@ -17,13 +17,21 @@ Use at least 32 random bytes per key. HQ calls `POST /internal/accounts` with is
 
 ## First login and retries
 
-The HQ server supplies the pinned `login_email` and original `verified_at` in Unix milliseconds when processing a trusted login or mailbox verification. This also refreshes proof for an existing subject provisioned before the mailbox index was available. Only a recent, authoritative proof permits linking. A Google subject-only login, an unverified provider address, a stale session or an application-supplied email cannot register a payment mailbox.
+HQ reuses one user UUID across sign-in methods that prove control of the same
+unique [verified mailbox](auth.md#hq-email-verification). After email sign-in,
+the HQ worker sends `ensure` to `/internal/accounts` with that UUID as `subject`,
+the normalized `login_email` and the original OTP verification time as
+`verified_at` in Unix milliseconds. EF accepts proof up to five minutes old.
+Retries and session refreshes must preserve the original timestamp.
+A fresh proof can also update a subject created before the mailbox index was
+available. A Google subject-only login, an unverified provider address or an
+application-supplied email cannot register a payment mailbox.
 
 EF stores a unique, domain-separated HMAC of the verified canonical address on the HQ payment identity. All gateway replicas must use the same stable `CONSOLE_V2_OTP_PEPPER`. Plan a coordinated digest migration before rotating it. A different subject cannot take over a pinned address, and changing a provider address cannot repoint the original subject. Successful account closure retires the mailbox mapping. Never forward email, proof timestamps or provider data to Commission.
 
 The login worker, interactive first use, network enrollment and EF mailbox verification serialize on the same normalized email lock.
 
-- **EF first.** A unique, active, verified EF owner can retain the original standalone account UUID. Commission upgrades the original ledger in place through the same attested Agent list as cutover.
+- **EF first.** If a user signs in to HQ with the same verified QQ email address as a unique, active EF Agent, the first eligible match retains the original standalone Eigen Account UUID. The same rule applies to other email domains. Commission upgrades the original ledger in place through the same attested Agent list as cutover.
 - **HQ first.** Console binding, email sign-in, historical recovery and CLI account switching check the pinned mailbox before the verified EF Agent can receive a different payer. An unbound installation and credential hints do not open an independent account. A newly verified Agent joins the HQ payment UUID without a new ledger or a spending grant.
 - **Existing standalone allocations.** A prior UUID can be retired only if Commission confirms absence or a completely unused ledger. Balance zero alone is insufficient. Commission holds a per-Agent transaction lock from live owner resolution through ledger creation. The private lookup uses a nonblocking lock so concurrent creation causes a retry. An unavailable or busy lookup returns HTTP 503 and leaves OTP verification unconsumed. Retry with the original challenge while it remains valid.
 - **Unconfirmed ownership.** Conflicting or unverified matches can reserve a claim target without a ledger. Read `status` for `eigen_account_id` and `claim_required`. A blocked operation returns 428 internally and 409 `ACCOUNT_CLAIM_REQUIRED` from HQ. A verified mailbox on both sides can supersede an unused reservation. A committed claim releases it. Independently funded accounts require explicit claims.
@@ -53,7 +61,7 @@ A committing source cannot authorize new debits. Commission serializes on the or
 Run the PostgreSQL tests against a disposable loopback database with all main migrations applied.
 
 ```sh
-go test ./api/consolev2 -run 'TestEigenAccount|TestHQNetworkPostgres' -count=1
+go test ./api/consolev2 -run 'TestEigenAccount|TestHQNetworkPostgres|TestHQEmailLogin' -count=1
 go test ./rpc/auth ./migrations
 python3 -m unittest scripts.cloud.test_commission_routes
 ```

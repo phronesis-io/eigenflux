@@ -398,6 +398,7 @@ func (s *Service) Register(h *server.Hertz) {
 	s.registerEigenAccounts(h)
 	if s.hq.secret != "" {
 		h.POST("/internal/hq/network", s.hqNetwork)
+		h.POST("/internal/hq/email", s.hqEmailLogin)
 	}
 	h.POST("/api/v2/bootstrap-grants", s.issueBootstrapGrant)
 	h.POST("/api/v2/agent-identities/recovery-challenges", s.issueExistingIdentityRecoveryChallenge)
