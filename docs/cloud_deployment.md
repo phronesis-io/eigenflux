@@ -95,9 +95,18 @@ merged Caddyfile before reload and verify with non-credential fixtures only.
 
 Deploy the HQ service with its receipt migration and mail settings before
 enabling `POST /auth/guide/feedback` on the shared gateway. Preserve HQ's
-64 KiB request limit, rate-limit by source at the edge and disable body
-logging. Before releasing the desktop client, verify that an unauthenticated
-POST with an empty JSON object returns HTTP 401 from HQ without sending mail.
+64 KiB request limit, verify the edge rate limit by source and disable body
+logging. Keep the exact 404 handler for the direct HQ service alias
+`/api/v1/auth/guide/feedback` ahead of the general API proxy.
+
+Before releasing the desktop client, probe both paths on the gateway with an
+unauthenticated POST containing `{}`. Expect 401 with `UNAUTHORIZED` from
+HQ on the public route and an empty 404 on the alias. Check that both skip
+access logs and return `Cache-Control: no-store, no-transform`. The 401
+only verifies routing and authentication. In an isolated environment with
+a test account, a synced Bot and a mock mail provider, submit a confirmed
+fixture through Caddy and replay the same request. Require two matching
+`sent` receipts with the original `request_id` and one provider submission.
 
 ### HQ WeChat sign-in
 

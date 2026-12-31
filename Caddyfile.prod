@@ -69,6 +69,14 @@ www.eigenflux.ai {
 		}
 	}
 
+	# Keep the direct HQ service alias and its credentials out of the public API.
+	handle /api/v1/auth/guide/feedback {
+		log_skip
+		header Cache-Control "no-store, no-transform"
+		header Referrer-Policy no-referrer
+		respond 404
+	}
+
 	# Match only registered HQ endpoints. Website email login stays on the gateway.
 	@hq path /api/v2/auth/google/callback /auth/account /auth/stored-value /auth/callback/apple /auth/callback/wechat /auth/notifications/apple /remote/devices /remote/state /remote/offers /remote/claim /remote/confirm /remote/revoke /remote/ws /remote/ws/v2 /remote/push/register /remote/push/notify /auth/login /auth/exchange /auth/me /auth/refresh /auth/logout /auth/network /auth/network/revoke /auth/bots /auth/bots/team /auth/bots/sync /auth/bots/avatars /auth/guide/feedback /support/turns /support/quota /support/feedback
 	handle @hq {

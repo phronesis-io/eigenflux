@@ -18,6 +18,7 @@ import unittest
 REPO = Path(__file__).resolve().parents[2]
 GOOGLE_CALLBACK = "/api/v2/auth/google/callback"
 HQ_FEEDBACK = "/auth/guide/feedback"
+HQ_FEEDBACK_INTERNAL = "/api/v1/auth/guide/feedback"
 DISCOVERY = "/api/v2/console/home/discovery"
 HQ_USER = "266feea2-5538-402f-87ac-24a9749cc63c"
 PROXY_TOKEN = "a-local-fixture-used-only-for-routing-tests"
@@ -186,7 +187,8 @@ class CommissionRoutesTest(unittest.TestCase):
             connection.request(method, path, body=body, headers={"Host": "www.eigenflux.ai", **(headers or {})})
             response = connection.getresponse()
             self.response_headers = response.headers
-            return response.status, json.loads(response.read())
+            payload = response.read()
+            return response.status, json.loads(payload) if payload else None
         finally:
             connection.close()
 
@@ -393,6 +395,16 @@ class CommissionRoutesTest(unittest.TestCase):
         self.assertNotIn("Set-Cookie", self.response_headers)
         self.assertEqual(self.response_headers["Referrer-Policy"], "no-referrer")
         self.assertEqual(self.response_headers["Location"], "ai.eigenflux.hq:/auth/callback?code=hq-redirect-fixture")
+        # A client using the direct-service alias must never forward credentials or feedback.
+        api, hq = self.upstreams["gateway"], self.upstreams["hq"]
+        previous_api, previous_hq = api.last_headers, hq.last_headers
+        feedback = b'{"question":"private-feedback-fixture"}'
+        result = self.request("POST", HQ_FEEDBACK_INTERNAL, {**headers, "Content-Type": "application/json"}, feedback)
+        self.assertEqual(result, (404, None))
+        self.assertEqual(self.response_headers["Cache-Control"], "no-store, no-transform")
+        self.assertEqual(self.response_headers["Referrer-Policy"], "no-referrer")
+        self.assertIs(api.last_headers, previous_api)
+        self.assertIs(hq.last_headers, previous_hq)
         self.request("GET", "/api/hq-log-control")
         deadline = time.monotonic() + 2
         while time.monotonic() < deadline:
@@ -401,7 +413,8 @@ class CommissionRoutesTest(unittest.TestCase):
                 break
             time.sleep(0.05)
         self.assertIn("/api/hq-log-control", log)
-        for value in (HQ_FEEDBACK, GOOGLE_CALLBACK, "hq-redirect-fixture", "google-code-fixture", "google-state-fixture"):
+        for value in (HQ_FEEDBACK, HQ_FEEDBACK_INTERNAL, "private-feedback-fixture", GOOGLE_CALLBACK,
+                      "hq-redirect-fixture", "google-code-fixture", "google-state-fixture"):
             self.assertNotIn(value, log)
         for path in (
             "/auth/callback/google", "/auth/account/other", "/remote/ws/v3",

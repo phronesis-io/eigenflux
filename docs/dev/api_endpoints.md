@@ -519,11 +519,16 @@ verifies the gateway proof. Ordinary session reads keep their JSON response.
 
 ## HQ product feedback
 
-`POST /auth/guide/feedback` forwards the HQ bearer and the confirmed JSON
-body to the HQ service. The shared gateway strips cookies and caller-supplied
-identity headers and skips access logging. HQ validates Bot ownership and
-returns `sent` with the original `request_id` after the mail provider accepts
-the submission. Reuse that ID and body when retrying an uncertain submission.
+`POST /auth/guide/feedback` is the only public HQ product feedback route.
+The shared gateway forwards the HQ bearer and the confirmed JSON body to HQ.
+It strips cookies and caller-supplied identity headers and skips access logging.
+HQ validates Bot ownership. After the mail provider accepts the submission,
+HQ returns `sent` with the original `request_id`. Reuse that ID and the
+confirmed content and identity when retrying an uncertain submission.
+
+`/api/v1/auth/guide/feedback` is a direct HQ service alias. The public
+gateway returns 404 locally for that exact path without forwarding credentials
+or content to either upstream. Both paths skip access logs and disable caching.
 
 ## HQ Bot recovery
 
