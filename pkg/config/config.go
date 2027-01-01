@@ -118,6 +118,7 @@ type Config struct {
 	Velora7Periods              string
 	HomeDiscoverySlots          string   // Optional one-based position:agent_id pairs
 	HQDiscoveryProxyToken       string   // Shared only with the local gateway for authenticated HQ discovery
+	HQEventsProxyToken          string   // Dedicated to authenticated HQ event ingestion
 	ConsoleV2BootstrapSecret    string   // Shared secret used only by the controlled bootstrap broker
 	ConsoleV2OTPPepper          string   // Server-side HMAC pepper for Console V2 email challenges
 	ConsoleV2PublicURL          string   // Browser origin used when constructing one-time handoff URLs
@@ -372,6 +373,7 @@ func Load() *Config {
 		Velora7Periods:              getEnv("VELORA7_PERIODS", ""),
 		HomeDiscoverySlots:          getEnv("HOME_DISCOVERY_SLOTS", ""),
 		HQDiscoveryProxyToken:       getEnv("HQ_DISCOVERY_PROXY_TOKEN", ""),
+		HQEventsProxyToken:          getEnv("HQ_EVENTS_PROXY_TOKEN", ""),
 		ConsoleV2BootstrapSecret:    getEnv("CONSOLE_V2_BOOTSTRAP_SECRET", ""),
 		ConsoleV2OTPPepper:          getEnv("CONSOLE_V2_OTP_PEPPER", ""),
 		ConsoleV2PublicURL:          getEnv("CONSOLE_V2_PUBLIC_URL", "http://localhost:5173"),

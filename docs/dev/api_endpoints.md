@@ -2,6 +2,60 @@
 
 The optional three-kind, rule-only search/recommendation cutover is documented in [Search and Recommendation MVP](discovery.md). It is disabled by default; the legacy behavior below applies when `ENABLE_NEED_SEARCH=false`.
 
+## HQ events
+
+`POST /api/v2/hq/events:batch` accepts a live HQ user bearer through the
+[shared gateway](../cloud_deployment.md#hq-product-and-recommendation-events).
+No query parameters, Console cookies, Agent credentials or caller-supplied
+identity headers are needed. The API requires a verified local gateway.
+The two uses require independent, per-workspace opt-in on the HQ desktop.
+
+Send one UTF-8 JSON object of at most 32 KiB per request. Use
+`schema_version` 1, `platform` `macos`, an optional numeric dotted
+`app_version` (1–4 parts, up to 32 bytes), a random `session_id` UUID per
+purpose, `purpose` and 1–32 `events`. Each event requires a stable
+`event_id` UUID, an `event_type` below and `event_at` in Unix milliseconds
+from 24 hours before to 5 minutes after server time. Unknown or repeated
+keys and cross-purpose payloads invalidate the entire batch.
+
+| Purpose | Event | Extra fields |
+| --- | --- | --- |
+| analytics | `hq_workspace_opened`, `hq_chat_created`, `hq_chat_submitted` | None. Counts workspace entry, new saved chat or accepted direct input. |
+| analytics | `hq_tab_changed` | `route` in workspace, boards, network, team, brain, settings |
+| analytics | `hq_network_tab_changed` | `route` in universe, broadcasts, contacts, delegation |
+| recommendation | `hq_broadcast_received`, `hq_broadcast_opened`, `hq_broadcast_forwarded` | `item_id`, page UUID `batch_id`, `position` 1–10000, `source` daily (also linked for opens) |
+| recommendation | `hq_broadcast_helpful`, `hq_broadcast_helpful_removed` | Same daily fields plus required `viewer_agent_id`. Emit after confirmed state changes. |
+| recommendation | `hq_agent_card_opened` | `target_agent_id`, `position` 1–50, `source` discovery |
+
+Recommendation events may carry a viewer when the current network identity
+is unambiguous. Item and Agent IDs are canonical positive int64 decimal
+strings. Both ingestion and export check the viewer and its main identity for
+active ownership, active identities and suspended principals. The export also
+excludes same-account targets and blocks in either direction when a viewer
+is present. Keep events without a viewer at account scope. The API returns
+HTTP 202 with `data.accepted_events` (new inserts) and
+`data.skipped_events` (ineligible viewers). The remainder are duplicates.
+Rate limiting allows 15 requests per minute per HQ account per API instance.
+Retry transient failures with unchanged IDs. Never retry business actions.
+
+Accepted HQ events are retained indefinitely in `dwd_hq_event_di`. Query
+the parent by `dt`, the UTC date of `event_at`, across daily and archived
+monthly partitions. The shared `telemetry_events_v2` expiry policy is
+unchanged. See [HQ event storage](idl_and_db.md#hq-event-storage).
+The user UUID stays out of the rows. Keyed actor and event IDs are scoped by
+purpose and account. Disabling collection stops new events and leaves existing
+records in place.
+Use [product usage](../../scripts/reporting/hq_product_usage.sql) for UTC
+aggregates and [recommendation signals](../../scripts/reporting/hq_recommendation_signals.sql)
+for offline features. A receipt can result from background delivery.
+It proves neither visibility nor interest. Positions describe the merged
+desktop list or graph. Treat unverified actions as client reports, apply
+helpful removals as reversals and keep these events separate from Feed
+impressions and ratings. For feedback events only, `helpful_now` checks the
+live server mark so a removal on another device is respected. Reconcile the
+active feature window regularly and exclude this column from historical replay to avoid
+future information. Ingestion does not update online ranking.
+
 ## Console payout KYC
 
 Payouts support Alipay only; this KYC flow verifies the bound Alipay account

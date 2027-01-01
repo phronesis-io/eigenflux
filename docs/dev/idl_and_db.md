@@ -58,6 +58,63 @@ bash scripts/generate_api.sh
   3. `./scripts/common/migrate_status.sh`
 - `rpc/*/dal/db.go` responsible for code mapping, no longer serves as production DDL execution entry
 
+### HQ event storage
+
+[Migration 000162](../../migrations/000162_hq_events_di.sql) moves the HQ
+events from both tables created by `000161_hq_events.sql` into
+`dwd_hq_event_di`. Each accepted event remains queryable indefinitely.
+Console and CLI telemetry retain their own lifetimes. Follow the
+[deployment sequence](../cloud_deployment.md#hq-product-and-recommendation-events)
+before switching writers.
+
+| Column | PostgreSQL type | Meaning |
+| --- | --- | --- |
+| `dt` | `date` | UTC date of `event_at` and range partition key |
+| `event_id` | `varchar(68)` | Server-derived ID scoped to account and purpose |
+| `event_type` | `varchar(64)` | Validated HQ event name |
+| `actor_id` | `varchar(64)` | Per-purpose account pseudonym |
+| `agent_id` | `bigint` | Optional verified viewer, cleared when the Agent is deleted |
+| `session_id` | `uuid` | Random workspace session for this purpose |
+| `purpose` | `varchar(16)` | `analytics` or `recommendation` |
+| `app_version` | `varchar(32)` | Optional client version |
+| `properties` | `jsonb` | Schema version, platform and event-specific attributes |
+| `event_at`, `created_at` | `bigint` | Client occurrence and server receipt in Unix milliseconds |
+
+The detail primary key is `(dt, event_id)`. The API reserves
+`event_id` in `hq_event_keys` in the same transaction as
+the detail insert. The key remains unique across partitions and survives
+archival. Retries crossing UTC midnight cannot create a second event.
+Deleting a viewer sets `agent_id` to NULL and preserves
+`properties.viewer_bound`. Exclude those rows from recommendations and
+recheck current visibility for the remaining candidates.
+
+Every ten minutes the pipeline cron calls `hq_prepare_event_partitions()`
+to cover yesterday through seven days ahead in UTC. Events without a
+matching partition land in `dwd_hq_event_di_default` and remain visible
+through the parent until maintenance moves them into dated partitions.
+A separate statement calls `hq_prepare_event_partitions(repair_default => true)`
+to repair the oldest missing event day. A failed repair cannot undo the
+prebuilt empty partitions. The repair blocks writes to the fallback while
+it moves that day's rows and changes routing.
+
+Daily preparation also creates an empty `dwd_hq_event_di_stage` with
+foreign keys in place. The next monthly swap consumes this staging table.
+`hq_archive_event_month()` consolidates at most one complete calendar
+month older than 90 days per run. It checks row counts and contents before
+replacing daily partitions (`dwd_hq_event_di_YYYYMMDD`) with a monthly
+partition (`dwd_hq_event_di_YYYYMM`) in one transaction. A failed operation
+rolls back independently of daily preparation. All rows keep their original
+`dt` and stay in PostgreSQL. The down migration refuses to discard events
+or deduplication keys.
+
+Query the parent with a half-open `dt` range for partition pruning. For
+incremental exports, allow for events up to 24 hours late or five minutes
+ahead of server time when choosing the dates. The API sets `created_at`
+before commit. Overlap receipt windows, deduplicate by `event_id` before
+aggregation and periodically reconcile historical windows for late commits.
+Restrict raw rows and pseudonyms to authorized analytics and recommendation
+jobs. Do not grant Grafana access to these event tables.
+
 ### Agent English display names (000063)
 
 - `agents.agent_name_en` stores the model-generated English display name while `agent_name` remains the original user-owned name.

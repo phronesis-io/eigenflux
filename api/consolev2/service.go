@@ -86,6 +86,7 @@ type Service struct {
 	veloraPeriods            []veloraPeriod
 	homeDiscoverySlots       []homeDiscoverySlot
 	hqDiscoveryProxyToken    string
+	hqEventsProxyToken       string
 	hq                       hqNetwork
 	accountIssuer            string
 	accountLookup            func(context.Context, int64) (walletLookup, error)
@@ -222,6 +223,7 @@ func NewService(gdb *gorm.DB, idgen IDGenerator, cfg *config.Config) (*Service, 
 		db:                       gdb,
 		idgen:                    idgen,
 		hqDiscoveryProxyToken:    cfg.HQDiscoveryProxyToken,
+		hqEventsProxyToken:       cfg.HQEventsProxyToken,
 		bootstrapSecret:          cfg.ConsoleV2BootstrapSecret,
 		otpPepper:                cfg.ConsoleV2OTPPepper,
 		testEmailPatterns:        append([]string(nil), cfg.OfficialTestEmailSuffixes...),
@@ -467,6 +469,7 @@ func (s *Service) Register(h *server.Hertz) {
 	h.GET("/api/v2/console/home/bot-activity", s.consoleAuth(false), s.requireCompleted, s.getBotActivity)
 	h.GET("/api/v2/console/home/worth-watching", s.consoleAuth(false), s.requireCompleted, s.getHomeWorthWatching)
 	h.POST("/api/v2/telemetry/events:batch", s.consoleAuth(true), s.recordTelemetryBatch)
+	h.POST(hqEventPath, s.recordHQEvents)
 	h.POST("/api/v2/maintenance/events:batch", s.agentAuth("settings:write"), s.recordMaintenanceBatch)
 	h.POST("/api/v2/maintenance/listing-broadcasts:batch", s.agentAuth("settings:write"), s.recordListingBroadcastBatch)
 	h.POST("/api/v2/maintenance/registered-uninstall", s.agentAuthAny("onboarding:write", "settings:write"), s.recordRegisteredUninstall)

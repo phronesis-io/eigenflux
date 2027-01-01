@@ -184,6 +184,68 @@ Deploy the following components in order before enabling the HQ client.
    To disable HQ reads, clear the API secret and retain the gateway's
    credential stripping until clients have stopped sending HQ bearers.
 
+### HQ product and recommendation events
+
+1. For an upgrade from `000161`, pause HQ event ingestion and stop the
+   previous pipeline archive job. Drain writes, back up `hq_events`,
+   `hq_events_archive` and `hq_event_keys`, and record the event counts
+   by UTC event day. Allow space for both copies, indexes and WAL during
+   migration.
+2. Run `./scripts/common/migrate_up.sh` through
+   [migration 000162](dev/idl_and_db.md#hq-event-storage). Compare the
+   migrated counts by `dt` in `dwd_hq_event_di` with the pre-upgrade
+   counts. Check that the global deduplication keys remain in place.
+3. Deploy the matching Console V2 API and pipeline cron. Ensure the cron
+   role can create, attach and replace partitions in the target schema.
+   Configure `HQ_NETWORK_ISSUER` for ownership checks. Keep the API and HQ
+   listeners private. Verify the gateway and API credentials before
+   resuming ingestion or enabling collection for consenting HQ accounts.
+
+Monitor cron errors, partition coverage, the backlog in
+`dwd_hq_event_di_default` and available storage. Every ten minutes the
+cron prepares daily partitions and can consolidate one complete month
+older than 90 days. Inspect `HQ event partition maintenance failed` logs
+if the backlog persists. The three statements have separate commits and
+15, 45 and 90 second budgets. For repeated timeouts, pause the cron and
+run the following statements separately during a quiet window with more
+time for the affected step. A monthly swap briefly locks the parent. Keep
+all partitions and `hq_event_keys` in backups.
+
+```sql
+SELECT hq_prepare_event_partitions();
+SELECT hq_prepare_event_partitions(repair_default => true);
+SELECT hq_archive_event_month();
+```
+
+Restart the cron after checking partition coverage and row counts.
+Allow space for a monthly copy during consolidation and for permanent
+history in PostgreSQL. If deployment fails, leave ingestion disabled and
+retain the populated tables while restoring compatible services.
+
+Set `HQ_EVENTS_PROXY_TOKEN` to the same 32 random bytes encoded as hex in
+Caddy and the API. Use a dedicated value distinct from the Discovery and
+Bot secrets. Restart both processes to pick up
+the environment. Keep this key out of clients, configuration dumps and logs.
+Rotating it changes both per-purpose actor pseudonyms and deduplication keys.
+Expect a break in account counts and possible duplicate retries across rotation.
+See the [event contract and reports](dev/api_endpoints.md#hq-events).
+
+Only the exact `POST /api/v2/hq/events:batch` accepts a batch, with no query
+string and a 32 KiB body limit. Caddy removes cookies and caller-supplied HQ
+headers. It verifies the bearer through the existing `GET /auth/me` check on
+`127.0.0.1:18084` with `X-HQ-Discovery-Check: 1`. HQ receives no event body.
+After verification, Caddy passes the original POST body, the verified
+`X-HQ-User-ID` and `X-HQ-Events-Proxy: v1 <secret>` to `127.0.0.1:8080`
+without the bearer. Keep the public proof-header removal ahead of **all**
+routes. Discovery remains read-only and uses its own key.
+
+Disable caching, access logs and payload capture on every proxy for this
+route. Keep proxy error diagnostics free of credentials and event data.
+Run `python3 scripts/cloud/test_commission_routes.py` with a local Caddy
+binary to verify authentication failure, request limits, disabled caching
+and credential isolation using synthetic data. To stop ingestion, disable
+collection and clear the API event key while retaining gateway filtering.
+
 ### HQ Bot links via the shared gateway
 
 For account recovery, deploy the internal `bot_identities` action first.
