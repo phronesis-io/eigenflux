@@ -8,8 +8,10 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
+	"gorm.io/gorm"
 	"eigenflux_server/pipeline/embedding"
 	"eigenflux_server/pipeline/llm"
 	"eigenflux_server/pkg/config"
@@ -66,6 +68,14 @@ type ItemConsumer struct {
 	enableFeatureIndex  bool
 	llmClient           *llm.Client
 	safetyClient        *llm.Client
+	legacySafetyChecker LegacySafetyChecker
+	safetyMode          string
+	safetyV3Monitor     SafetyV3Evaluator
+	safetyShadowWorkers int
+	safetyShadowDB      *gorm.DB
+	safetyShadowCh      chan safetyShadowTask
+	safetyShadowOnce    sync.Once
+	safetyShadowWG      sync.WaitGroup
 	embeddingClient     *embedding.Client
 	qualityThreshold    float64
 	consumerName        string
@@ -86,6 +96,8 @@ func NewItemConsumer(cfg *config.Config, prompts *llm.PromptRegistry) *ItemConsu
 		enableFeatureIndex:  cfg.EnableNeedSearch,
 		llmClient:           llm.NewClient(cfg, prompts),
 		safetyClient:        llm.NewSafetyClient(cfg, prompts),
+		safetyMode:          safetyModeLegacy,
+		safetyShadowWorkers: cfg.SafetyV3ShadowWorkers,
 		embeddingClient:     embedding.NewClient(cfg.EmbeddingProvider, cfg.EmbeddingApiKey, cfg.EmbeddingBaseURL, cfg.EmbeddingModel, cfg.EmbeddingDimensions),
 		qualityThreshold:    cfg.QualityThreshold,
 		consumerName:        itemConsumerName,
@@ -103,7 +115,9 @@ func NewItemConsumer(cfg *config.Config, prompts *llm.PromptRegistry) *ItemConsu
 }
 
 func (c *ItemConsumer) Start(ctx context.Context) {
-	logger.Default().Info("ItemConsumer starting", "qualityThreshold", c.qualityThreshold)
+	logger.Default().Info("ItemConsumer starting", "qualityThreshold", c.qualityThreshold, "safetyMode", c.safetyMode)
+	c.startSafetyShadowWorkers(ctx)
+	defer c.safetyShadowWG.Wait()
 	runner := &StreamConsumer{
 		Name:                    "ItemConsumer",
 		Stream:                  itemStream,
@@ -248,32 +262,9 @@ func (c *ItemConsumer) handle(ctx context.Context, msgID string, values map[stri
 	// --- LLM phase (expensive calls, run after cheap filters) ---
 
 	// Safety check
-	var safetyResult *llm.SafetyResult
-	for attempt := 1; attempt <= maxRetries; attempt++ {
-		safetyResult, err = c.safetyClient.CheckSafety(ctx, raw.RawContent, raw.RawNotes)
-		if err == nil {
-			break
-		}
-		logger.Default().Warn("ItemConsumer safety check attempt failed", "attempt", attempt, "maxRetries", maxRetries, "itemID", itemID, "err", err)
-		if !waitMessageRetry(ctx, time.Duration(attempt)*time.Second) {
-			return HandleRetry
-		}
-	}
-	if err != nil {
-		logger.Default().Error("ItemConsumer safety check all retries failed, discarding in strict mode", "itemID", itemID, "err", err)
-		if statusErr := itemDal.MarkItemDistributionSkipped(itemDB, itemID, itemDal.DistributionSkipContentEvaluation, nil); statusErr != nil {
-			logger.Default().Error("failed to update discard status after safety check error", "itemID", itemID, "err", statusErr)
-			return HandleRetry
-		}
-		return HandleSuccess
-	}
-	if !safetyResult.Safe {
-		logger.Default().Info("item flagged by safety check", "itemID", itemID, "flag", safetyResult.Flag, "reason", safetyResult.Reason)
-		if err := itemDal.MarkItemDistributionSkipped(itemDB, itemID, itemDal.DistributionSkipContentEvaluation, nil); err != nil {
-			logger.Default().Error("failed to update discard status", "itemID", itemID, "err", err)
-			return HandleRetry
-		}
-		return HandleSuccess
+	safe, safetyOutcome := c.runSafetyGate(ctx, itemDB, raw, maxRetries)
+	if !safe {
+		return safetyOutcome
 	}
 
 	var pgc bool

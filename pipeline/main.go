@@ -45,6 +45,9 @@ func main() {
 	if err := cfg.ValidateUGCSlopConfiguration(); err != nil {
 		log.Fatalf("UGC Slop configuration: %v", err)
 	}
+	if err := cfg.ValidateSafetyConfiguration(); err != nil {
+		log.Fatalf("Safety configuration: %v", err)
+	}
 	if cfg.EnableNeedSearch {
 		if err := cfg.ValidateCommissionDiscoveryConfiguration(); err != nil {
 			log.Fatalf("discovery configuration: %v", err)
@@ -177,7 +180,32 @@ func main() {
 		projector := featureindex.AgentProjector{Redis: mq.RDB, DB: db.DB, Index: cfg.AgentDiscoveryIndex, Embedder: embedding.NewClient(cfg.EmbeddingProvider, cfg.EmbeddingApiKey, cfg.EmbeddingBaseURL, cfg.EmbeddingModel, cfg.EmbeddingDimensions)}
 		agentCardConsumer.Project = projector.Project
 	}
+	var safetyV3Monitor *llm.SafetyV3Monitor
+	if cfg.SafetyMode == "shadow_v3" || cfg.SafetyMode == "v3" {
+		bundle, err := llm.LoadSafetyV3Bundle(cfg.SafetyV3ArtifactsDir, cfg.SafetyV3ExpectedBundleSHA256)
+		if err != nil {
+			log.Fatalf("Safety V3 runtime: %v", err)
+		}
+		safetyV3Monitor = llm.NewSafetyV3Monitor(
+			bundle,
+			llm.NewSafetyV3Client(cfg),
+			cfg.SafetyV3LLMModel,
+			cfg.SafetyV3RuleMode,
+			time.Duration(cfg.SafetyV3LLMTimeoutSeconds)*time.Second,
+		)
+		log.Printf(
+			"Loaded Safety V3 runtime mode=%s rule_mode=%s model=%s bundle_sha256=%s system_prompt_sha256=%s",
+			cfg.SafetyMode,
+			cfg.SafetyV3RuleMode,
+			cfg.SafetyV3LLMModel,
+			bundle.BundleSHA256,
+			bundle.SystemPromptSHA256,
+		)
+	}
 	itemConsumer := consumer.NewItemConsumer(cfg, prompts)
+	if safetyV3Monitor != nil {
+		itemConsumer.ConfigureSafetyV3(safetyV3Monitor, cfg.SafetyMode, cfg.SafetyV3ShadowWorkers)
+	}
 	itemStatsConsumer := consumer.NewItemStatsConsumer(cfg, milestoneSvc)
 
 	var replayConsumer *consumer.ReplayConsumer

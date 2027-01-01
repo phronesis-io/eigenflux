@@ -473,3 +473,31 @@ func TestContentSlopSkipReasonMigrationValidatesOutsideTransaction(t *testing.T)
 		t.Fatal("content_slop Down must fail closed while history exists")
 	}
 }
+
+func TestSafetyV3EvaluationsMigrationContract(t *testing.T) {
+	sql := migration(t, "000154_item_safety_evaluations.sql")
+	up, down, ok := strings.Cut(sql, "-- +goose Down")
+	if !ok {
+		t.Fatal("safety_v3 migration has no Down boundary")
+	}
+	for _, required := range []string{
+		"SET LOCAL lock_timeout = '5s';",
+		"CREATE TABLE item_safety_evaluations",
+		"REVOKE ALL ON item_safety_evaluations FROM PUBLIC;",
+		"CREATE VIEW grafana_safety_v3_hourly WITH (security_barrier=true) AS",
+		"REVOKE ALL ON grafana_safety_v3_hourly FROM PUBLIC;",
+		"GRANT SELECT ON grafana_safety_v3_hourly TO grafana_ro_v2;",
+	} {
+		if !strings.Contains(up, required) {
+			t.Fatalf("safety_v3 Up missing %q", required)
+		}
+	}
+	for _, required := range []string{
+		"DROP VIEW IF EXISTS grafana_safety_v3_hourly;",
+		"DROP TABLE IF EXISTS item_safety_evaluations;",
+	} {
+		if !strings.Contains(down, required) {
+			t.Fatalf("safety_v3 Down missing %q", required)
+		}
+	}
+}
