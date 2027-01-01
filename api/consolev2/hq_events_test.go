@@ -171,14 +171,20 @@ func TestHQEventsPurposeAndUserIsolation(t *testing.T) {
 
 func TestPostgresHQEvents(t *testing.T) {
 	tx, check := hqTestTransaction(t)
-	check(tx.Exec("CREATE TEMP TABLE agents (agent_id bigint PRIMARY KEY, identity_state text) ON COMMIT DROP").Error)
-	check(tx.Exec("CREATE TEMP TABLE agent_ownerships (agent_id bigint PRIMARY KEY, issuer text, hq_user_id uuid, status text) ON COMMIT DROP").Error)
+	check(tx.Exec(`CREATE TEMP TABLE agents (agent_id bigint PRIMARY KEY, identity_state text,
+		short_id text DEFAULT 'visible', agent_name text DEFAULT 'Agent') ON COMMIT DROP`).Error)
+	check(tx.Exec("CREATE TEMP TABLE user_relations (from_uid bigint, to_uid bigint, rel_type int) ON COMMIT DROP").Error)
+	check(tx.Exec("CREATE TEMP TABLE agent_ownerships (agent_id bigint PRIMARY KEY, issuer text, hq_user_id uuid, status text, identity_key text) ON COMMIT DROP").Error)
+	check(tx.Exec("CREATE TEMP TABLE agent_principals (agent_id bigint, status text) ON COMMIT DROP").Error)
 	check(tx.Exec(`CREATE TEMP TABLE telemetry_events_v2 (event_id text PRIMARY KEY, agent_id bigint, event_type text,
 		properties jsonb, event_at bigint, created_at bigint, expires_at bigint) ON COMMIT DROP`).Error)
 	check(tx.Exec("INSERT INTO agents SELECT i, CASE WHEN i=5 THEN 'deleted' ELSE 'active' END FROM generate_series(1,5) i").Error)
 	check(tx.Exec(`INSERT INTO agent_ownerships SELECT i, CASE WHEN i=4 THEN 'other' ELSE 'test' END,
-		(CASE WHEN i=3 THEN ? ELSE ? END)::uuid, CASE WHEN i=2 THEN 'disabled' ELSE 'active' END FROM generate_series(1,5) i`,
+		(CASE WHEN i=3 THEN ? ELSE ? END)::uuid, CASE WHEN i=2 THEN 'disabled' ELSE 'active' END,
+		CASE WHEN i IN (3,4) THEN 'main' ELSE gen_random_uuid()::text END FROM generate_series(1,5) i`,
 		uuid.NewString(), hqEventsTestUser).Error)
+	check(tx.Exec("INSERT INTO agents VALUES (7,'active')").Error)
+	check(tx.Exec("INSERT INTO agent_ownerships VALUES (7,'test',?,'active','main')", hqEventsTestUser).Error)
 	s := &Service{db: tx, hq: hqNetwork{issuer: "test"}, hqEventsProxyToken: hqEventsTestToken, telemetryRates: make(map[string]telemetryRateState)}
 	h := server.New()
 	s.Register(h)
@@ -254,6 +260,52 @@ func TestPostgresHQEvents(t *testing.T) {
 	helpful := signal{"hq_broadcast_helpful", &viewer, &item, 4, 10000, &marked}
 	require.Equal(t, wantUsage, product())
 	require.ElementsMatch(t, []signal{card, helpful}, signals())
+	// A disabled main invalidates child viewers even when their own rows
+	// remain active. Other issuers' and users' main rows confer no access.
+	checkRejectedViewer := func() {
+		t.Helper()
+		child := hqTestEvent(uuid.NewString(), "hq_broadcast_helpful", at, hqTestBroadcast+`,"viewer_agent_id":"1"`)
+		c := send(hqTestBatch("recommendation", events[0], child))
+		require.Equal(t, 202, c.Response.StatusCode())
+		require.JSONEq(t, `{"data":{"accepted_events":0,"skipped_events":1}}`, string(c.Response.Body()))
+		require.Equal(t, []signal{card}, signals())
+	}
+	check(tx.Exec("UPDATE agent_ownerships SET status='disabled' WHERE agent_id=7").Error)
+	checkRejectedViewer()
+	check(tx.Exec("UPDATE agent_ownerships SET status='active' WHERE agent_id=7").Error)
+	check(tx.Exec("UPDATE agents SET identity_state='deleted' WHERE agent_id=7").Error)
+	checkRejectedViewer()
+	check(tx.Exec("UPDATE agents SET identity_state='active' WHERE agent_id=7").Error)
+	for _, id := range []int64{1, 7} {
+		check(tx.Exec("INSERT INTO agent_principals VALUES (?, 'suspended')", id).Error)
+		checkRejectedViewer()
+		check(tx.Exec("UPDATE agent_principals SET status='active' WHERE agent_id=?", id).Error)
+		require.ElementsMatch(t, []signal{card, helpful}, signals())
+	}
+	// On restoration both the main and child can report.
+	main := hqTestEvent(uuid.NewString(), "hq_broadcast_opened", at, hqTestBroadcast+`,"viewer_agent_id":"7"`)
+	c := send(hqTestBatch("recommendation", events[1], main))
+	require.Equal(t, 202, c.Response.StatusCode())
+	require.JSONEq(t, `{"data":{"accepted_events":1,"skipped_events":0}}`, string(c.Response.Body()))
+	check(tx.Exec("DELETE FROM telemetry_events_v2 WHERE agent_id=7").Error)
+	// Re-evaluate target visibility on export, including both directions
+	// of a block and another Bot belonging to the viewer's HQ account.
+	check(tx.Exec("UPDATE agents SET short_id=NULL WHERE agent_id=4").Error)
+	require.Equal(t, []signal{card}, signals())
+	check(tx.Exec("UPDATE agents SET short_id='visible',agent_name='  ' WHERE agent_id=4").Error)
+	require.Equal(t, []signal{card}, signals())
+	check(tx.Exec("UPDATE agents SET agent_name='Agent' WHERE agent_id=4").Error)
+	check(tx.Exec("INSERT INTO user_relations VALUES (1,4,2)").Error)
+	require.Equal(t, []signal{card}, signals())
+	check(tx.Exec("UPDATE user_relations SET from_uid=4,to_uid=1").Error)
+	require.Equal(t, []signal{card}, signals())
+	check(tx.Exec("UPDATE user_relations SET rel_type=1").Error)
+	require.ElementsMatch(t, []signal{card, helpful}, signals())
+	for _, own := range []int64{1, 7} {
+		check(tx.Exec("UPDATE raw_items SET author_agent_id=?", own).Error)
+		require.Equal(t, []signal{card}, signals())
+	}
+	check(tx.Exec("UPDATE raw_items SET author_agent_id=4").Error)
 	// A different device can undo a mark without sending any HQ telemetry.
 	check(tx.Exec("DELETE FROM broadcast_helpful WHERE agent_id=1").Error)
 	marked = false

@@ -32,10 +32,21 @@ LEFT JOIN raw_items r ON r.item_id = e.item_id
 LEFT JOIN processed_items p ON p.item_id = e.item_id
 JOIN agents target ON target.agent_id = COALESCE(r.author_agent_id, e.target_agent_id)
                   AND target.identity_state = 'active'
+                  AND target.short_id IS NOT NULL AND BTRIM(target.agent_name) <> ''
 WHERE (e.item_id IS NULL OR (p.status = 3 AND p.homepage_eligible AND p.homepage_evaluation_version = 'homepage-v2'))
+  -- Only a verified viewer provides a relationship and ownership scope.
   AND (e.agent_id IS NULL OR EXISTS (
       SELECT 1 FROM agent_ownerships o JOIN agents a USING (agent_id)
+      JOIN agent_ownerships root ON root.issuer = o.issuer AND root.hq_user_id = o.hq_user_id
+          AND root.identity_key = 'main' AND root.status = 'active'
+      JOIN agents m ON m.agent_id = root.agent_id AND m.identity_state = 'active'
       WHERE o.agent_id = e.agent_id AND o.status = 'active' AND a.identity_state = 'active'
+          AND NOT EXISTS (SELECT FROM agent_principals ap
+                          WHERE ap.agent_id IN (root.agent_id, o.agent_id) AND ap.status = 'suspended')
+          AND NOT EXISTS (SELECT FROM agent_ownerships own
+                          WHERE own.agent_id = target.agent_id AND own.issuer = o.issuer AND own.hq_user_id = o.hq_user_id)
+          AND NOT EXISTS (SELECT FROM user_relations b WHERE b.rel_type = 2 AND
+                          ((b.from_uid = o.agent_id AND b.to_uid = target.agent_id)
+                           OR (b.from_uid = target.agent_id AND b.to_uid = o.agent_id)))
   ))
-  AND e.agent_id IS DISTINCT FROM target.agent_id
 ORDER BY e.created_at, e.event_id;

@@ -29,8 +29,11 @@ keys and cross-purpose payloads invalidate the entire batch.
 
 Recommendation events may carry a viewer when the current network identity
 is unambiguous. Item and Agent IDs are canonical positive int64 decimal
-strings. The API checks active viewer ownership against the authenticated HQ
-user. It returns HTTP 202 with `data.accepted_events` (new inserts) and
+strings. Both ingestion and export check the viewer and its main identity for
+active ownership, active identities and suspended principals. The export also
+excludes same-account targets and blocks in either direction when a viewer
+is present. Keep events without a viewer at account scope. The API returns
+HTTP 202 with `data.accepted_events` (new inserts) and
 `data.skipped_events` (ineligible viewers). The remainder are duplicates.
 Rate limiting allows 15 requests per minute per HQ account per API instance.
 Retry transient failures with unchanged IDs. Never retry business actions.

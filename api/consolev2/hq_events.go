@@ -220,8 +220,13 @@ func (s *Service) recordHQEvents(ctx context.Context, c *app.RequestContext) {
 		), eligible AS (
 			SELECT * FROM batch b WHERE b.viewer IS NULL OR EXISTS (
 				SELECT 1 FROM agent_ownerships o JOIN agents a USING (agent_id)
+				JOIN agent_ownerships root ON root.issuer=o.issuer AND root.hq_user_id=o.hq_user_id
+					AND root.identity_key='main' AND root.status='active'
+				JOIN agents m ON m.agent_id=root.agent_id AND m.identity_state='active'
 				WHERE o.agent_id=b.viewer AND o.issuer=? AND o.issuer<>'' AND o.hq_user_id=?
 					AND o.status='active' AND a.identity_state='active'
+					AND NOT EXISTS (SELECT FROM agent_principals ap
+						WHERE ap.agent_id IN (root.agent_id,o.agent_id) AND ap.status='suspended')
 			)
 		), inserted AS (
 			INSERT INTO telemetry_events_v2 (event_id,agent_id,event_type,properties,event_at,created_at,expires_at)
