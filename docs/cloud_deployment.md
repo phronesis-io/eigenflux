@@ -184,6 +184,38 @@ Deploy the following components in order before enabling the HQ client.
    To disable HQ reads, clear the API secret and retain the gateway's
    credential stripping until clients have stopped sending HQ bearers.
 
+### HQ product and recommendation events
+
+Deploy the API with Console V2 enabled before enabling collection in HQ.
+This endpoint reuses the existing telemetry and ownership tables from
+migrations 000065 and 000152. The offline recommendation report also reads
+the helpful marks from 000153. No new migration is required. Configure
+`HQ_NETWORK_ISSUER` for viewer ownership checks and keep the Console V2
+retention job running. Keep the API and HQ listeners private.
+Set `HQ_EVENTS_PROXY_TOKEN` to the
+same 32 random bytes encoded as hex in Caddy and the API. Use a dedicated value
+distinct from the Discovery and Bot secrets. Restart both processes to pick up
+the environment. Keep this key out of clients, configuration dumps and logs.
+Rotating it changes both per-purpose actor pseudonyms and deduplication keys.
+Expect a break in account counts and possible duplicate retries across rotation.
+See the [event contract and reports](dev/api_endpoints.md#hq-events).
+
+Only the exact `POST /api/v2/hq/events:batch` accepts a batch, with no query
+string and a 32 KiB body limit. Caddy removes cookies and caller-supplied HQ
+headers. It verifies the bearer through the existing `GET /auth/me` check on
+`127.0.0.1:18084` with `X-HQ-Discovery-Check: 1`. HQ receives no event body.
+After verification, Caddy passes the original POST body, the verified
+`X-HQ-User-ID` and `X-HQ-Events-Proxy: v1 <secret>` to `127.0.0.1:8080`
+without the bearer. Keep the public proof-header removal ahead of **all**
+routes. Discovery remains read-only and uses its own key.
+
+Disable caching, access logs and payload capture on every proxy for this
+route. Keep proxy error diagnostics free of credentials and event data.
+Run `python3 scripts/cloud/test_commission_routes.py` with a local Caddy
+binary to verify authentication failure, request limits, disabled caching
+and credential isolation using synthetic data. To stop ingestion, disable
+collection and clear the API event key while retaining gateway filtering.
+
 ### HQ Bot links via the shared gateway
 
 For account recovery, deploy the internal `bot_identities` action first.

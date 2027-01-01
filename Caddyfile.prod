@@ -17,6 +17,8 @@ www.eigenflux.ai {
 	log_skip /api/v1/public/wallet/kyc/*
 	# Only the email challenge handler may supply this rate-limit key.
 	request_header -X-HQ-Client-IP
+	# Never accept an event proof on any public route, including API aliases.
+	request_header -X-HQ-Events-Proxy
 	# Commission owns these public transaction API namespaces. Discovery search
 	# and recommendation routes remain on the EigenFlux gateway below.
 	@api_products path /v1/products /v1/call/* /v1/calls/* /v1/workflows /v1/workflows/*
@@ -118,6 +120,48 @@ www.eigenflux.ai {
 			header_down -Set-Cookie
 			header_down Cache-Control "no-store, no-transform"
 			header_down Referrer-Policy no-referrer
+		}
+	}
+
+	# A write requires its own proof. Only the HQ session check sees the bearer.
+	@hq_events path /api/v2/hq/events:batch /api/v2/hq/events:batch/*
+	handle @hq_events {
+		log_skip
+		# Set transport errors immediately and override upstream response headers on write.
+		header Cache-Control "private, no-store, no-transform"
+		header {
+			>Cache-Control "private, no-store, no-transform"
+			-Set-Cookie
+			-X-HQ-*
+		}
+		route {
+			@noncanonical_events expression `{http.request.orig_uri} != "/api/v2/hq/events:batch"`
+			respond @noncanonical_events 404
+			@wrong_events_method not method POST
+			respond @wrong_events_method 405
+			@missing_events_bearer not header Authorization "Bearer *"
+			respond @missing_events_bearer 401
+			@agent_events_bearer header Authorization "Bearer efv2a_*"
+			respond @agent_events_bearer 401
+			@large_events expression `{http.request.header.Content-Length} != "" && int({http.request.header.Content-Length}) > 32768`
+			respond @large_events 413
+			request_body {
+				max_size 32768
+			}
+			request_header -Cookie
+			request_header -X-CSRF-Token
+			request_header -X-HQ-*
+			forward_auth 127.0.0.1:18084 {
+				uri /auth/me?
+				header_up X-HQ-Discovery-Check 1
+				copy_headers X-HQ-User-ID
+			}
+			@missing_events_identity not header X-HQ-User-ID *
+			respond @missing_events_identity 502
+			reverse_proxy 127.0.0.1:8080 {
+				header_up -Authorization
+				header_up X-HQ-Events-Proxy "v1 {env.HQ_EVENTS_PROXY_TOKEN}"
+			}
 		}
 	}
 

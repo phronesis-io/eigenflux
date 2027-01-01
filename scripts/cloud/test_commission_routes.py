@@ -24,17 +24,23 @@ HQ_VERIFY = "/auth/email/verify"
 HQ_REMOVE = "/auth/bots/remove"
 HQ_PRIVATE_EMAIL = "/internal/hq/email"
 DISCOVERY = "/api/v2/console/home/discovery"
+HQ_EVENTS = "/api/v2/hq/events:batch"
 HQ_USER = "266feea2-5538-402f-87ac-24a9749cc63c"
 PROXY_TOKEN = "a-local-fixture-used-only-for-routing-tests"
 BOT_PROXY_TOKEN = "another-local-fixture-only-for-bot-links"
+EVENTS_PROXY_TOKEN = "local-fixture-only-for-hq-event-batches"
 
 
 class Upstream(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
+        self.server.last_method = self.command
         self.server.last_body = self.rfile.read(int(self.headers.get("Content-Length", "0")))
         self.server.last_authorization = self.headers.get("Authorization")
         self.server.last_cookie = self.headers.get("Cookie")
         self.server.last_headers = self.headers
+        if self.path == HQ_EVENTS and getattr(self.server, "fail_events", False):
+            self.close_connection = True
+            return
         if self.server.label == "gateway" and self.headers.get("X-HQ-Bot-Check") == "1":
             self.server.check_path = self.path
             if self.server.last_cookie == "ef_console_v2=fixture" and self.headers.get("X-CSRF-Token") == "csrf":
@@ -54,6 +60,9 @@ class Upstream(http.server.BaseHTTPRequestHandler):
                 self.send_response(204)
                 self.send_header("X-HQ-User-ID", HQ_USER)
                 self.end_headers()
+            elif self.server.last_authorization == "Bearer missing-identity":
+                self.send_response(204)
+                self.end_headers()
             else:
                 self.send_response(401 if self.server.last_authorization == "Bearer expired" else 503)
                 self.end_headers()
@@ -69,6 +78,11 @@ class Upstream(http.server.BaseHTTPRequestHandler):
             self.send_header("Set-Cookie", "website=fixture")
         else:
             self.send_response(404 if missing else 200)
+        if self.path == HQ_EVENTS and self.server.label == "gateway":
+            self.send_header("Set-Cookie", "event=fixture")
+            self.send_header("X-HQ-User-ID", HQ_USER)
+            self.send_header("X-HQ-Events-Proxy", "internal-fixture")
+            self.send_header("Cache-Control", "public")
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
         self.wfile.write(body)
@@ -158,6 +172,7 @@ class CommissionRoutesTest(unittest.TestCase):
             [self.binary, "run", "--config", str(config)],
             cwd=self.directory, stdin=subprocess.DEVNULL, stdout=log, stderr=log,
             env={**os.environ, "HQ_DISCOVERY_PROXY_TOKEN": PROXY_TOKEN, "HQ_BOT_PROXY_TOKEN": BOT_PROXY_TOKEN,
+                 "HQ_EVENTS_PROXY_TOKEN": EVENTS_PROXY_TOKEN,
                  "XDG_CONFIG_HOME": str(self.directory / "config"),
                  "XDG_DATA_HOME": str(self.directory / "data")},
         )
@@ -306,6 +321,80 @@ class CommissionRoutesTest(unittest.TestCase):
         previous = api.last_headers
         self.assertEqual(self.request("GET", path, {"Authorization":"Bearer expired"})[0], 401)
         self.assertIs(api.last_headers, previous)
+
+    def test_hq_events_authenticate_only_exact_posts_and_isolate_the_write_proof(self):
+        self.start_caddy("Caddyfile.prod")
+        api, hq = self.upstreams["gateway"], self.upstreams["hq"]
+        headers = {"Authorization": "Bearer hq-session-fixture", "Content-Type": "application/json",
+                   "Cookie": "ef_console_v2=fixture", "X-CSRF-Token": "spoof",
+                   "X-HQ-User-ID": "forged", "X-HQ-Events-Proxy": "v1 forged",
+                   "X-HQ-Discovery-Proxy": "v1 forged", "X-HQ-Discovery-Check": "spoof",
+                   "X-HQ-Bot-Check": "spoof", "X-HQ-Agent-ID": "777"}
+        batch = b'{"events":[{"event_id":"private-event-fixture"}]}'.ljust(32768)
+        self.assertEqual(self.request("POST", HQ_EVENTS, headers, batch), (200, ["gateway", "POST", HQ_EVENTS]))
+        self.assertEqual((hq.last_method, hq.check_path, hq.last_body), ("GET", "/auth/me", b""))
+        self.assertEqual(hq.last_authorization, headers["Authorization"])
+        self.assertEqual(hq.last_headers.get_all("X-HQ-Discovery-Check"), ["1"])
+        self.assertNotIn("X-HQ-User-ID", hq.last_headers)
+        self.assertNotIn("X-HQ-Events-Proxy", hq.last_headers)
+        self.assertEqual(api.last_body, batch)
+        self.assertEqual(api.last_headers["Content-Type"], headers["Content-Type"])
+        self.assertEqual(api.last_headers.get_all("X-HQ-User-ID"), [HQ_USER])
+        self.assertEqual(api.last_headers.get_all("X-HQ-Events-Proxy"), ["v1 " + EVENTS_PROXY_TOKEN])
+        self.assertIsNone(api.last_authorization)
+        self.assertNotIn("X-HQ-Discovery-Check", api.last_headers)
+        for upstream in (hq, api):
+            for name in ("Cookie", "X-CSRF-Token", "X-HQ-Discovery-Proxy", "X-HQ-Bot-Check", "X-HQ-Agent-ID"):
+                self.assertNotIn(name, upstream.last_headers)
+        self.assertIn("no-store", self.response_headers["Cache-Control"])
+        for name in ("Set-Cookie", "X-HQ-User-ID", "X-HQ-Events-Proxy"):
+            self.assertNotIn(name, self.response_headers)
+
+        previous_api = api.last_headers
+        for bearer, status in (("expired", 401), ("down", 503), ("missing-identity", 502)):
+            self.assertEqual(self.request("POST", HQ_EVENTS, {**headers, "Authorization": "Bearer " + bearer}, batch)[0], status)
+            self.assertIn("no-store", self.response_headers["Cache-Control"])
+            self.assertIs(api.last_headers, previous_api)
+        previous_hq = hq.last_headers
+        for method, target, auth, status in (
+            ("GET", HQ_EVENTS, headers, 405),
+            ("POST", HQ_EVENTS, {"Cookie": headers["Cookie"]}, 401),
+            ("POST", HQ_EVENTS, {**headers, "Authorization": "Bearer efv2a_fixture"}, 401),
+            ("POST", HQ_EVENTS + "?private-query-fixture", headers, 404),
+            ("POST", HQ_EVENTS + "/", headers, 404),
+            ("POST", "/api/v2/hq/events%3Abatch", headers, 404),
+            ("POST", "/api/v2/hq/other/../events:batch", headers, 404),
+        ):
+            with self.subTest(method=method, target=target):
+                self.assertEqual(self.request(method, target, auth)[0], status)
+                self.assertIs(hq.last_headers, previous_hq)
+                self.assertIs(api.last_headers, previous_api)
+
+        self.assertEqual(self.request("POST", HQ_EVENTS, headers, batch + b" ")[0], 413)
+        self.assertIs(api.last_headers, previous_api)
+        api.fail_events = True
+        self.assertEqual(self.request("POST", HQ_EVENTS, headers, batch)[0], 502)
+        error_headers = self.response_headers
+        self.request("GET", "/api/hq-events-log-control")
+        deadline = time.monotonic() + 2
+        while time.monotonic() < deadline:
+            log = self.caddy_log.read_text()
+            if "/api/hq-events-log-control" in log:
+                break
+            time.sleep(0.05)
+        self.assertIn("/api/hq-events-log-control", log)
+        for entry in (json.loads(line) for line in log.splitlines()):
+            if entry.get("logger", "").startswith("http.log.access"):
+                self.assertNotIn(HQ_EVENTS, entry["request"]["uri"])
+        for value in ("private-query-fixture", "private-event-fixture", "hq-session-fixture", EVENTS_PROXY_TOKEN, HQ_USER):
+            self.assertNotIn(value, log)
+        self.assertIn("no-store", error_headers["Cache-Control"] or "")
+
+        for method, path in (("POST", HQ_EVENTS + "-other"), ("POST", "/api/v2/hq/events%253Abatch"),
+                             ("GET", "/api/guide.md"), ("GET", DISCOVERY)):
+            with self.subTest(path=path):
+                self.assertEqual(self.request(method, path, headers)[0], 200)
+                self.assertNotIn("X-HQ-Events-Proxy", api.last_headers)
 
     def test_hq_onboarding_preserves_agent_target_only(self):
         self.start_caddy("Caddyfile.prod")

@@ -555,3 +555,16 @@ func TestNeedRelativeDefaultsOffAndLoadsBucket(t *testing.T) {
 		t.Fatal("Need relative attribution bucket not loaded")
 	}
 }
+
+func TestHQEventsProxyTokenIsIndependent(t *testing.T) {
+	t.Setenv("HQ_DISCOVERY_PROXY_TOKEN", "discovery-test")
+	t.Setenv("HQ_EVENTS_PROXY_TOKEN", "")
+	if Load().HQEventsProxyToken != "" {
+		t.Fatal("event ingestion must default to disabled")
+	}
+	t.Setenv("HQ_EVENTS_PROXY_TOKEN", "events-test")
+	cfg := Load()
+	if cfg.HQEventsProxyToken != "events-test" || cfg.HQDiscoveryProxyToken != "discovery-test" {
+		t.Fatal("HQ event and discovery proxy keys must load independently")
+	}
+}
