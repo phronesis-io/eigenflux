@@ -20,7 +20,6 @@ func TestRetentionMatrixIsBounded(t *testing.T) {
 		"control_outbox_orphans":   false,
 		"attention_text_redaction": false, "attention_expiry": false,
 		"attention_items": false, "activity": false,
-		"hq_events_archive": false,
 	}
 	seen := make(map[string]bool)
 	for _, job := range Jobs() {
@@ -28,6 +27,10 @@ func TestRetentionMatrixIsBounded(t *testing.T) {
 			t.Fatalf("duplicate retention job %q", job.Name)
 		}
 		seen[job.Name] = true
+		sql := strings.ToLower(job.SQL)
+		if strings.Contains(sql, "dwd_hq_event_di") || strings.Contains(sql, "hq_event_keys") {
+			t.Fatalf("retention job %q must leave permanent HQ history and keys untouched", job.Name)
+		}
 		if _, tracked := required[job.Name]; tracked {
 			required[job.Name] = true
 		}

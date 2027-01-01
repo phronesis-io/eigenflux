@@ -38,10 +38,10 @@ HTTP 202 with `data.accepted_events` (new inserts) and
 Rate limiting allows 15 requests per minute per HQ account per API instance.
 Retry transient failures with unchanged IDs. Never retry business actions.
 
-Accepted HQ events are retained indefinitely in dedicated PostgreSQL tables.
-Query `hq_events_all` across both tiers. Volume-based archiving keeps the
-newest 1,000,000 events hot. The shared `telemetry_events_v2` expiry policy
-is unchanged. See [HQ event storage](idl_and_db.md#hq-event-storage-000161).
+Accepted HQ events are retained indefinitely in `dwd_hq_event_di`. Query
+the parent by `dt`, the UTC date of `event_at`, across daily and archived
+monthly partitions. The shared `telemetry_events_v2` expiry policy is
+unchanged. See [HQ event storage](idl_and_db.md#hq-event-storage).
 The user UUID stays out of the rows. Keyed actor and event IDs are scoped by
 purpose and account. Disabling collection stops new events and leaves existing
 records in place.

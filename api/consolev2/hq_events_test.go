@@ -155,7 +155,7 @@ func TestHQEventsPurposeAndUserIsolation(t *testing.T) {
 		require.NotContains(t, string(encoded), user)
 		require.NotContains(t, string(encoded), id)
 		require.Regexp(t, "^hqe_[0-9a-f]{64}$", rows[0].EventID)
-		require.Regexp(t, "^[0-9a-f]{64}$", rows[0].Properties["actor_id"])
+		require.Regexp(t, "^[0-9a-f]{64}$", rows[0].ActorID)
 		return rows[0]
 	}
 	original := row(hqEventsTestUser, "analytics", "hq_chat_created", "")
@@ -165,7 +165,7 @@ func TestHQEventsPurposeAndUserIsolation(t *testing.T) {
 		row(hqEventsTestUser, "recommendation", "hq_broadcast_received", hqTestBroadcast),
 	} {
 		require.NotEqual(t, original.EventID, other.EventID)
-		require.NotEqual(t, original.Properties["actor_id"], other.Properties["actor_id"])
+		require.NotEqual(t, original.ActorID, other.ActorID)
 	}
 }
 
@@ -175,11 +175,16 @@ func TestPostgresHQEvents(t *testing.T) {
 		SET LOCAL search_path TO hq_events_fixture;
 		CREATE TABLE agents (agent_id bigint PRIMARY KEY, identity_state text,
 		short_id text DEFAULT 'Alpha', agent_name text DEFAULT 'Agent', email text)`).Error)
-	migration, err := os.ReadFile("../../migrations/000161_hq_events.sql")
-	check(err)
-	up, down, ok := strings.Cut(string(migration), "-- +goose Down")
-	require.True(t, ok)
-	check(tx.Exec(up).Error)
+	var down string
+	for _, file := range []string{"000161_hq_events.sql", "000162_hq_events_di.sql"} {
+		migration, err := os.ReadFile("../../migrations/" + file)
+		check(err)
+		up, rollback, ok := strings.Cut(string(migration), "-- +goose Down")
+		require.True(t, ok)
+		check(tx.Exec(up).Error)
+		down = rollback
+	}
+	check(tx.Exec("SET LOCAL TIME ZONE 'Asia/Shanghai'").Error)
 	check(tx.Exec("CREATE TEMP TABLE user_relations (from_uid bigint, to_uid bigint, rel_type int) ON COMMIT DROP").Error)
 	check(tx.Exec("CREATE TEMP TABLE agent_ownerships (agent_id bigint PRIMARY KEY, issuer text, hq_user_id uuid, status text, identity_key text) ON COMMIT DROP").Error)
 	check(tx.Exec("CREATE TEMP TABLE agent_principals (agent_id bigint, status text) ON COMMIT DROP").Error)
@@ -194,8 +199,11 @@ func TestPostgresHQEvents(t *testing.T) {
 	s := &Service{db: tx, hq: hqNetwork{issuer: "test"}, hqEventsProxyToken: hqEventsTestToken, telemetryRates: make(map[string]telemetryRateState)}
 	h := server.New()
 	s.Register(h)
-	at := time.Now().UnixMilli()
-	events := []string{hqTestEvent(uuid.NewString(), "hq_agent_card_opened", at, hqTestCard)}
+	// Bracket UTC midnight within the accepted [-24h, +5m] window, even
+	// when the test starts in the last few minutes of a UTC day.
+	midnight := time.Now().UTC().Add(3 * time.Minute).Truncate(24 * time.Hour)
+	at := midnight.UnixMilli()
+	events := []string{hqTestEvent(uuid.NewString(), "hq_agent_card_opened", at-1, hqTestCard)}
 	for viewer := 1; viewer <= 6; viewer++ {
 		events = append(events, hqTestEvent(uuid.NewString(), "hq_broadcast_helpful", at, hqTestBroadcast+fmt.Sprintf(`,"viewer_agent_id":"%d"`, viewer)))
 	}
@@ -203,20 +211,38 @@ func TestPostgresHQEvents(t *testing.T) {
 	bad := hqTestEvent(uuid.NewString(), "hq_broadcast_received", at, hqTestBroadcast+`,"text":"private"`)
 	require.Equal(t, 400, send(hqTestBatch("recommendation", append(events, bad)...)).Response.StatusCode())
 	for _, inserted := range []int{2, 0} {
-		c := send(hqTestBatch("recommendation", events...))
+		c := send(strings.Replace(hqTestBatch("recommendation", events...), `"app_version":"1.2.3.4",`, "", 1))
 		require.Equal(t, 202, c.Response.StatusCode(), string(c.Response.Body()))
 		require.JSONEq(t, fmt.Sprintf(`{"data":{"accepted_events":%d,"skipped_events":5}}`, inserted), string(c.Response.Body()))
 	}
 	var rows []struct {
 		AgentID    *int64
+		Day        string
+		Leaf       string
+		ActorID    string
+		SessionID  string
+		Purpose    string
+		AppVersion *string
 		Properties string
 	}
-	check(tx.Raw("SELECT agent_id,properties::text FROM hq_events ORDER BY agent_id").Scan(&rows).Error)
+	check(tx.Raw(`SELECT agent_id, dt::text AS day, tableoid::regclass::text AS leaf,
+		actor_id, session_id::text, purpose, app_version, properties::text
+		FROM dwd_hq_event_di ORDER BY agent_id`).Scan(&rows).Error)
 	require.Len(t, rows, 2)
 	require.Equal(t, int64(1), *rows[0].AgentID)
 	require.Nil(t, rows[1].AgentID)
+	require.Equal(t, midnight.Format(time.DateOnly), rows[0].Day)
+	require.Equal(t, midnight.AddDate(0, 0, -1).Format(time.DateOnly), rows[1].Day)
+	require.NotEqual(t, rows[0].Leaf, rows[1].Leaf)
 	require.Contains(t, rows[0].Properties, "9007199254740993")
 	for _, r := range rows {
+		require.Regexp(t, "^[0-9a-f]{64}$", r.ActorID)
+		require.Equal(t, "63cedcfe-4f3e-46e7-a38b-71ab763a7765", r.SessionID)
+		require.Equal(t, "recommendation", r.Purpose)
+		require.Nil(t, r.AppVersion)
+		for _, key := range []string{"actor_id", "session_id", "purpose", "app_version"} {
+			require.NotContains(t, r.Properties, key)
+		}
 		require.NotContains(t, r.Properties, "viewer_agent_id")
 		require.NotContains(t, r.Properties, hqEventsTestUser)
 	}
@@ -229,20 +255,23 @@ func TestPostgresHQEvents(t *testing.T) {
 	check(tx.Exec("INSERT INTO processed_items VALUES (9007199254740993, 3, TRUE, ?)", homepageEvaluationVersion).Error)
 	check(tx.Exec("INSERT INTO broadcast_helpful VALUES (9007199254740993, 1)").Error)
 	check(tx.Exec("INSERT INTO agents VALUES (9223372036854775807, 'active')").Error)
+	firstID := uuid.NewString()
+	first := hqTestEvent(firstID, "hq_chat_submitted", at-1, "")
 	submit := func() string { return hqTestEvent(uuid.NewString(), "hq_chat_submitted", at, "") }
-	first, second := submit(), submit()
-	usageBatch := hqTestBatch("analytics", first, first, second)
-	require.JSONEq(t, `{"data":{"accepted_events":2,"skipped_events":0}}`, string(send(usageBatch).Response.Body()))
+	usageBatch := hqTestBatch("analytics", first, first, submit(), submit())
+	require.JSONEq(t, `{"data":{"accepted_events":3,"skipped_events":0}}`, string(send(usageBatch).Response.Body()))
 
 	usageSQL, err := os.ReadFile("../../scripts/reporting/hq_product_usage.sql")
 	check(err)
 	signalSQL, err := os.ReadFile("../../scripts/reporting/hq_recommendation_signals.sql")
 	check(err)
 	type usage struct {
+		Day                             time.Time
 		EventType, AppVersion           string
 		Occurrences, Accounts, Sessions int64
 	}
 	type signal struct {
+		Dt                    time.Time
 		EventType             string
 		ViewerAgentID, ItemID *int64
 		TargetAgentID         int64
@@ -259,11 +288,14 @@ func TestPostgresHQEvents(t *testing.T) {
 		check(tx.Raw(string(signalSQL)).Scan(&result).Error)
 		return result
 	}
-	wantUsage := []usage{{"hq_chat_submitted", "1.2.3.4", 2, 1, 1}}
+	wantUsage := []usage{
+		{midnight, "hq_chat_submitted", "1.2.3.4", 2, 1, 1},
+		{midnight.AddDate(0, 0, -1), "hq_chat_submitted", "1.2.3.4", 1, 1, 1},
+	}
 	viewer, item := int64(1), int64(9007199254740993)
 	marked := true
-	card := signal{"hq_agent_card_opened", nil, nil, 9223372036854775807, 50, nil}
-	helpful := signal{"hq_broadcast_helpful", &viewer, &item, 4, 10000, &marked}
+	card := signal{midnight.AddDate(0, 0, -1), "hq_agent_card_opened", nil, nil, 9223372036854775807, 50, nil}
+	helpful := signal{midnight, "hq_broadcast_helpful", &viewer, &item, 4, 10000, &marked}
 	require.Equal(t, wantUsage, product())
 	require.ElementsMatch(t, []signal{card, helpful}, signals())
 	// Internal authors remain eligible for broadcasts, even when excluded from discovery.
@@ -275,28 +307,18 @@ func TestPostgresHQEvents(t *testing.T) {
 	check(tx.Exec("UPDATE agents SET email=NULL, short_id='bad' WHERE agent_id=?", card.TargetAgentID).Error)
 	require.Equal(t, []signal{helpful}, signals())
 	check(tx.Exec("UPDATE agents SET short_id='Bravo' WHERE agent_id=?", card.TargetAgentID).Error)
-	// Move one event of each purpose and age both tiers beyond any old TTL.
-	// Replays must remain no-ops even when the original row is no longer hot.
-	check(tx.Exec("UPDATE hq_events SET created_at=1, event_at=1").Error)
-	check(tx.Exec(`WITH moved AS (
-		DELETE FROM hq_events WHERE event_id IN (
-			SELECT DISTINCT ON (properties->>'purpose') event_id
-			FROM hq_events ORDER BY properties->>'purpose',agent_id NULLS LAST,event_id
-		) RETURNING *
-	) INSERT INTO hq_events_archive SELECT * FROM moved`).Error)
-	for _, payload := range []string{usageBatch, hqTestBatch("recommendation", events[0], events[1])} {
+	// Even a retry whose timestamp crosses the partition boundary is a duplicate.
+	retry := hqTestBatch("analytics", hqTestEvent(firstID, "hq_chat_submitted", at, ""))
+	for _, payload := range []string{retry, usageBatch, hqTestBatch("recommendation", events[0], events[1])} {
 		require.JSONEq(t, `{"data":{"accepted_events":0,"skipped_events":0}}`, string(send(payload).Response.Body()))
 	}
 	require.Equal(t, wantUsage, product())
 	require.ElementsMatch(t, []signal{card, helpful}, signals())
-	// A stale client can report an excluded card. Recheck eligibility even after archival.
+	// A stale client can report an excluded card. Recheck eligibility across days.
 	check(tx.Exec("INSERT INTO agents VALUES (?,'active')", eigenfluxOfficialAssistantID).Error)
 	official := hqTestEvent(uuid.NewString(), "hq_agent_card_opened", at,
 		fmt.Sprintf(`,"source":"discovery","position":1,"target_agent_id":"%d"`, eigenfluxOfficialAssistantID))
 	require.JSONEq(t, `{"data":{"accepted_events":1,"skipped_events":0}}`, string(send(hqTestBatch("recommendation", official)).Response.Body()))
-	check(tx.Exec(`WITH moved AS (
-		DELETE FROM hq_events WHERE event_type='hq_agent_card_opened' RETURNING *
-	) INSERT INTO hq_events_archive SELECT * FROM moved`).Error)
 	check(tx.Exec("INSERT INTO agent_onboarding_v2 VALUES (?, 'pending')", card.TargetAgentID).Error)
 	require.Equal(t, []signal{helpful}, signals())
 	check(tx.Exec("UPDATE agent_onboarding_v2 SET state='completed' WHERE agent_id=?", card.TargetAgentID).Error)
@@ -324,11 +346,12 @@ func TestPostgresHQEvents(t *testing.T) {
 		require.ElementsMatch(t, []signal{card, helpful}, signals())
 	}
 	// On restoration both the main and child can report.
+	check(tx.Exec("SAVEPOINT main_viewer").Error)
 	main := hqTestEvent(uuid.NewString(), "hq_broadcast_opened", at, hqTestBroadcast+`,"viewer_agent_id":"7"`)
 	c := send(hqTestBatch("recommendation", events[1], main))
 	require.Equal(t, 202, c.Response.StatusCode())
 	require.JSONEq(t, `{"data":{"accepted_events":1,"skipped_events":0}}`, string(c.Response.Body()))
-	check(tx.Exec("DELETE FROM hq_events WHERE agent_id=7").Error)
+	check(tx.Exec("ROLLBACK TO SAVEPOINT main_viewer").Error)
 	// Re-evaluate target visibility on export, including both directions
 	// of a block and another Bot belonging to the viewer's HQ account.
 	check(tx.Exec("UPDATE agents SET short_id=NULL WHERE agent_id=4").Error)

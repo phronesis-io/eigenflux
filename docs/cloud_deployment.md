@@ -186,20 +186,33 @@ Deploy the following components in order before enabling the HQ client.
 
 ### HQ product and recommendation events
 
-Apply [migration 000161](dev/idl_and_db.md#hq-event-storage-000161) before
-deploying the Console V2 API and pipeline cron. Roll out the gateway before
-enabling collection in HQ. Configure `HQ_NETWORK_ISSUER` for ownership checks.
-Keep the API and HQ listeners private.
+1. For an upgrade from `000161`, pause HQ event ingestion and stop the
+   previous pipeline archive job. Drain writes, back up `hq_events`,
+   `hq_events_archive` and `hq_event_keys`, and record the event counts
+   by UTC event day. Allow space for both copies, indexes and WAL during
+   migration.
+2. Run `./scripts/common/migrate_up.sh` through
+   [migration 000162](dev/idl_and_db.md#hq-event-storage). Compare the
+   migrated counts by `dt` in `dwd_hq_event_di` with the pre-upgrade
+   counts. Check that the global deduplication keys remain in place.
+3. Deploy the matching Console V2 API and pipeline cron. Ensure the cron
+   role can create, attach and replace partitions in the target schema.
+   Configure `HQ_NETWORK_ISSUER` for ownership checks. Keep the API and HQ
+   listeners private. Verify the gateway and API credentials before
+   resuming ingestion or enabling collection for consenting HQ accounts.
 
-The Console V2 cron moves older events to a permanent PostgreSQL archive
-when the hot table exceeds one million rows. Include both tiers and the
-deduplication keys in backups. Monitor disk space and the cron's
-`hq_events_archive` row counts. A stopped cron leaves incoming events in
-the hot table. An API-only restart will not install the archive job.
-To roll back, disable ingestion and keep the populated tables in place.
-Set `HQ_EVENTS_PROXY_TOKEN` to the
-same 32 random bytes encoded as hex in Caddy and the API. Use a dedicated value
-distinct from the Discovery and Bot secrets. Restart both processes to pick up
+Monitor cron errors, partition coverage, the backlog in
+`dwd_hq_event_di_default` and available storage. Every ten minutes the
+cron prepares daily partitions and can consolidate one complete month
+older than 90 days. Inspect `HQ event partition maintenance failed` logs
+if the backlog persists. Keep all partitions and `hq_event_keys` in backups.
+Allow space for a monthly copy during consolidation and for permanent
+history in PostgreSQL. If deployment fails, leave ingestion disabled and
+retain the populated tables while restoring compatible services.
+
+Set `HQ_EVENTS_PROXY_TOKEN` to the same 32 random bytes encoded as hex in
+Caddy and the API. Use a dedicated value distinct from the Discovery and
+Bot secrets. Restart both processes to pick up
 the environment. Keep this key out of clients, configuration dumps and logs.
 Rotating it changes both per-purpose actor pseudonyms and deduplication keys.
 Expect a break in account counts and possible duplicate retries across rotation.

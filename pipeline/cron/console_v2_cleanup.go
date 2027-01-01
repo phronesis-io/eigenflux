@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"time"
 
 	"eigenflux_server/pkg/consolev2retention"
@@ -22,7 +23,7 @@ const (
 func StartConsoleV2Cleanup(ctx context.Context, rdb *redis.Client) {
 	ticker := time.NewTicker(10 * time.Minute)
 	defer ticker.Stop()
-	cleanupConsoleV2WithLock(ctx, rdb)
+	cleanupConsoleV2WithLock(ctx, rdb, false)
 	logger.Default().Info("Console V2 cleanup cron started", "interval", "10m", "batch_size", consoleV2CleanupBatch)
 	for {
 		select {
@@ -30,12 +31,12 @@ func StartConsoleV2Cleanup(ctx context.Context, rdb *redis.Client) {
 			logger.Default().Info("Console V2 cleanup cron stopped")
 			return
 		case <-ticker.C:
-			cleanupConsoleV2WithLock(ctx, rdb)
+			cleanupConsoleV2WithLock(ctx, rdb, true)
 		}
 	}
 }
 
-func cleanupConsoleV2WithLock(ctx context.Context, rdb *redis.Client) {
+func cleanupConsoleV2WithLock(ctx context.Context, rdb *redis.Client, scheduled bool) {
 	token, acquired, err := acquireLock(ctx, rdb, lockKeyConsoleV2Cleanup, 5*time.Minute)
 	if err != nil || !acquired {
 		if err != nil {
@@ -45,6 +46,42 @@ func cleanupConsoleV2WithLock(ctx context.Context, rdb *redis.Client) {
 	}
 	defer releaseLock(rdb, lockKeyConsoleV2Cleanup, token)
 
+	cleanupConsoleV2Data(ctx)
+	err = maintainHQEventPartitions(ctx, scheduled, func(ctx context.Context, query string) error {
+		return db.DB.WithContext(ctx).Exec(query).Error
+	})
+	if err != nil {
+		logger.Default().Error("HQ event partition maintenance failed", "err", err)
+	}
+}
+
+// Only scheduled ticks may change partitions. Commit prepared days independently
+// so a failed monthly consolidation cannot undo the next week's partitions.
+func maintainHQEventPartitions(ctx context.Context, scheduled bool, exec func(context.Context, string) error) error {
+	if !scheduled {
+		return nil
+	}
+	for _, step := range []struct {
+		query   string
+		timeout time.Duration
+	}{
+		{"SELECT hq_prepare_event_partitions()", 15 * time.Second},
+		{"SELECT hq_archive_event_month()", 90 * time.Second},
+	} {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		stepCtx, cancel := context.WithTimeout(ctx, step.timeout)
+		err := exec(stepCtx, step.query)
+		cancel()
+		if err != nil {
+			return fmt.Errorf("%s: %w", step.query, err)
+		}
+	}
+	return nil
+}
+
+func cleanupConsoleV2Data(ctx context.Context) {
 	deadline := time.Now().Add(2 * time.Minute)
 	jobs := consolev2retention.Jobs()
 	totals := make(map[string]int64, len(jobs))

@@ -58,37 +58,56 @@ bash scripts/generate_api.sh
   3. `./scripts/common/migrate_status.sh`
 - `rpc/*/dal/db.go` responsible for code mapping, no longer serves as production DDL execution entry
 
-### HQ event storage (000161)
+### HQ event storage
 
-The HQ desktop event endpoint stores accepted rows permanently, without an
-expiry column. The shared Console and CLI telemetry tables retain their own
-lifetimes. Apply `000161_hq_events.sql` before activating the endpoint or
-upgrading the cron. This is the initial rollout of HQ events. It does not
-copy any older Console telemetry into permanent storage.
+[Migration 000162](../../migrations/000162_hq_events_di.sql) moves the HQ
+events from both tables created by `000161_hq_events.sql` into
+`dwd_hq_event_di`. Each accepted event remains queryable indefinitely.
+Console and CLI telemetry retain their own lifetimes. Follow the
+[deployment sequence](../cloud_deployment.md#hq-product-and-recommendation-events)
+before switching writers.
 
-- `hq_event_keys` reserves the purpose- and account-scoped event ID in the
-  same transaction as ingestion. It contains only the key and survives
-  archiving, including a retry racing the move.
-- `hq_events` is the hot table. The existing Console V2 cron runs every
-  ten minutes and keeps the newest 1,000,000 rows ordered by server
-  `(created_at, event_id)`. The limit covers both purposes together. It is
-  a maintenance target, so a backlog can temporarily leave more rows hot.
-- `hq_events_archive` stores the same fields on the same PostgreSQL instance.
-  Each transaction moves up to 5,000 older rows, skips locked rows and rolls
-  back the entire batch if the destination write fails. The archive is
-  append-only during normal retention. There is no time-based purge.
-- `hq_events_all` is the read view over both tiers. The reports use it so
-  archival never changes totals. The API assigns `created_at` in Unix
-  milliseconds before the database commit. Use overlapping time windows,
-  deduplicate by event ID and reconcile against history for late commits.
-  Reapply visibility rules to current recommendation features. Deleting an
-  Agent clears its viewer foreign key in either tier. Such an event remains
-  viewer-bound and cannot be reused as an account-only signal.
+| Column | PostgreSQL type | Meaning |
+| --- | --- | --- |
+| `dt` | `date` | UTC date of `event_at` and range partition key |
+| `event_id` | `varchar(68)` | Server-derived ID scoped to account and purpose |
+| `event_type` | `varchar(64)` | Validated HQ event name |
+| `actor_id` | `varchar(64)` | Per-purpose account pseudonym |
+| `agent_id` | `bigint` | Optional verified viewer, cleared when the Agent is deleted |
+| `session_id` | `uuid` | Random workspace session for this purpose |
+| `purpose` | `varchar(16)` | `analytics` or `recommendation` |
+| `app_version` | `varchar(32)` | Optional client version |
+| `properties` | `jsonb` | Schema version, platform and event-specific attributes |
+| `event_at`, `created_at` | `bigint` | Client occurrence and server receipt in Unix milliseconds |
 
-The archive reduces the hot working set. It still consumes database and
-backup capacity. Limit access to raw rows and pseudonymous identifiers to
-authorized analytics and recommendation jobs. Do not grant Grafana access
-to the event tables. Down migration refuses to discard recorded history.
+The detail primary key is `(dt, event_id)`. The API reserves
+`event_id` in `hq_event_keys` in the same transaction as
+the detail insert. The key remains unique across partitions and survives
+archival. Retries crossing UTC midnight cannot create a second event.
+Deleting a viewer sets `agent_id` to NULL and preserves
+`properties.viewer_bound`. Exclude those rows from recommendations and
+recheck current visibility for the remaining candidates.
+
+Every ten minutes the pipeline cron calls `hq_prepare_event_partitions()`
+to cover yesterday through seven days ahead in UTC. Events without a
+matching partition land in `dwd_hq_event_di_default` and remain visible
+through the parent until maintenance moves them into dated partitions.
+Each run also repairs the oldest missing event day in the default partition.
+`hq_archive_event_month()` consolidates at most one complete calendar
+month older than 90 days per run. It checks row counts and contents before
+replacing daily partitions (`dwd_hq_event_di_YYYYMMDD`) with a monthly
+partition (`dwd_hq_event_di_YYYYMM`) in one transaction. A failed operation
+rolls back independently of daily preparation. All rows keep their original
+`dt` and stay in PostgreSQL. The down migration refuses to discard events
+or deduplication keys.
+
+Query the parent with a half-open `dt` range for partition pruning. For
+incremental exports, allow for events up to 24 hours late or five minutes
+ahead of server time when choosing the dates. The API sets `created_at`
+before commit. Overlap receipt windows, deduplicate by `event_id` before
+aggregation and periodically reconcile historical windows for late commits.
+Restrict raw rows and pseudonyms to authorized analytics and recommendation
+jobs. Do not grant Grafana access to these event tables.
 
 ### Agent English display names (000063)
 

@@ -1,28 +1,27 @@
 -- One event per observed action, including receipts as delivery context only.
--- Includes archived events. The API stamps created_at before commit, so a later
--- commit can fall in an earlier window. Incremental exports must overlap half-open
--- created_at windows inside observed, deduplicate by event_id and periodically
--- reconcile against retained history for commits outside the overlap.
+-- Filter dt directly inside observed to prune partitions by UTC event day.
+-- Include late arrivals when refreshing features. The API stamps created_at
+-- before commit, so a later commit can fall in an earlier window. Overlap
+-- half-open created_at windows inside observed, deduplicate by event_id and
+-- periodically reconcile against history for commits outside the overlap.
 -- No join to Feed impressions. Clients can only attest to their own interaction.
 -- helpful_now is a current-state check for feedback events only. Reconcile the
 -- active feature window periodically and never use this column for point-in-time replay.
 WITH observed AS (
-    SELECT event_id, agent_id, event_type, event_at, created_at,
-           properties->>'actor_id' AS actor_id,
-           properties->>'session_id' AS session_id,
+    SELECT dt, event_id, agent_id, event_type, event_at, created_at, actor_id, session_id,
            properties->>'batch_id' AS batch_id,
            properties->>'source' AS source,
            (properties->>'position')::integer AS position,
            (properties->>'item_id')::bigint AS item_id,
            (properties->>'target_agent_id')::bigint AS target_agent_id
-    FROM hq_events_all
+    FROM dwd_hq_event_di
     WHERE event_type IN ('hq_broadcast_received', 'hq_broadcast_opened', 'hq_broadcast_forwarded',
                          'hq_broadcast_helpful', 'hq_broadcast_helpful_removed', 'hq_agent_card_opened')
-      AND properties->>'purpose' = 'recommendation'
+      AND purpose = 'recommendation'
       AND properties->>'schema_version' = '1'
       AND (agent_id IS NOT NULL OR properties->>'viewer_bound' IS NULL)
 )
-SELECT e.event_id, e.created_at, e.event_at, e.actor_id, e.session_id,
+SELECT e.dt, e.event_id, e.created_at, e.event_at, e.actor_id, e.session_id,
        e.agent_id AS viewer_agent_id, e.event_type, e.batch_id, e.source, e.position,
        e.item_id, target.agent_id AS target_agent_id,
        CASE WHEN e.event_type IN ('hq_broadcast_helpful', 'hq_broadcast_helpful_removed')

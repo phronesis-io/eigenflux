@@ -9,7 +9,6 @@ import (
 )
 
 const DayMS = int64(24 * time.Hour / time.Millisecond)
-const hqHotEventLimit = 1_000_000
 
 type Job struct {
 	Name string
@@ -172,26 +171,7 @@ func Jobs() []Job {
 		  )`},
 		{"attention_items", boundedDelete("agent_attention_items", "status IN ('acted','dismissed','expired') AND created_at < clock_ms() - 90*day_ms() AND NOT EXISTS (SELECT 1 FROM agent_commands command WHERE command.attention_id = row.attention_id)")},
 		{"activity", boundedDelete("agent_activity_log", "created_at < clock_ms() - 90*day_ms()")},
-		{"hq_events_archive", archiveHQEvents(hqHotEventLimit)},
 	}
-}
-
-// Seek the first overflow row on the (created_at, event_id) index. Lock only
-// the oldest eligible batch. An archive write failure rolls back the whole move.
-func archiveHQEvents(keep int) string {
-	return fmt.Sprintf(`WITH target AS (
-		SELECT event_id FROM hq_events
-		WHERE (created_at, event_id) <= (
-			SELECT created_at, event_id FROM hq_events
-			ORDER BY created_at DESC, event_id DESC LIMIT 1 OFFSET %d
-		)
-		ORDER BY created_at, event_id LIMIT $1 FOR UPDATE SKIP LOCKED
-	), moved AS (
-		DELETE FROM hq_events e USING target t WHERE e.event_id = t.event_id
-		RETURNING e.event_id, e.agent_id, e.event_type, e.properties, e.event_at, e.created_at
-	)
-	INSERT INTO hq_events_archive (event_id, agent_id, event_type, properties, event_at, created_at)
-	SELECT * FROM moved`, keep)
 }
 
 func boundedDelete(table, predicate string) string {

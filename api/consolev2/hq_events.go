@@ -25,7 +25,11 @@ var hqAppVersion = regexp.MustCompile(`^[0-9]+(\.[0-9]+){0,3}$`)
 
 type hqEventRow struct {
 	telemetryEventRequest
-	Viewer string `json:"viewer,omitempty"`
+	Viewer     string `json:"viewer,omitempty"`
+	ActorID    string `json:"actor_id"`
+	SessionID  string `json:"session_id"`
+	Purpose    string `json:"purpose"`
+	AppVersion string `json:"app_version,omitempty"`
 }
 
 // Object keys are exact and unique. A regular struct decoder accepts case
@@ -107,11 +111,8 @@ func parseHQEvents(raw []byte, user, secret string, now time.Time) ([]hqEventRow
 			return nil, false
 		}
 		row.EventID = "hqe_" + keyedHash(secret, "event\x00"+scope+"\x00"+id)
-		row.Properties = map[string]any{"schema_version": 1, "platform": "macos", "purpose": purpose,
-			"actor_id": actor, "session_id": session}
-		if version != "" {
-			row.Properties["app_version"] = version
-		}
+		row.ActorID, row.SessionID, row.Purpose, row.AppVersion = actor, session, purpose, version
+		row.Properties = map[string]any{"schema_version": 1, "platform": "macos"}
 		if !row.readProperties(purpose, fields) || len(fields) != 0 {
 			return nil, false
 		}
@@ -142,7 +143,7 @@ func (r *hqEventRow) readProperties(purpose string, fields hqEventFields) bool {
 		if !canonicalPositiveNotificationID(r.Viewer) {
 			return false
 		}
-		// The telemetry FK becomes NULL on deletion. Never reclassify a
+		// The viewer FK becomes NULL on deletion. Never reclassify a
 		// deleted viewer's events as account-only observations.
 		r.Properties["viewer_bound"] = true
 	}
@@ -212,12 +213,13 @@ func (s *Service) recordHQEvents(ctx context.Context, c *app.RequestContext) {
 		SkippedEvents  int64 `json:"skipped_events"`
 	}
 	// Reserve only eligible IDs, in a stable order for overlapping batches.
-	// A failed payload insert rolls back its reservation. Archival keeps it.
+	// A failed insert rolls back its reservation. Retries on other days reuse it.
 	// Suppress SQL parameter logging, including on failure, to protect the HQ UUID.
 	err = s.authenticationDB(ctx).Raw(`
 		WITH batch AS (
 			SELECT * FROM jsonb_to_recordset(?::jsonb)
-				AS e(event_id text, viewer bigint, event_type text, properties jsonb, event_at bigint)
+				AS e(event_id text, viewer bigint, event_type text, actor_id text, session_id uuid,
+					purpose text, app_version text, properties jsonb, event_at bigint)
 		), eligible AS (
 			SELECT * FROM batch b WHERE b.viewer IS NULL OR EXISTS (
 				SELECT 1 FROM agent_ownerships o JOIN agents a USING (agent_id)
@@ -234,8 +236,11 @@ func (s *Service) recordHQEvents(ctx context.Context, c *app.RequestContext) {
 			SELECT event_id FROM eligible ORDER BY event_id
 			ON CONFLICT (event_id) DO NOTHING RETURNING event_id
 		), inserted AS (
-			INSERT INTO hq_events (event_id,agent_id,event_type,properties,event_at,created_at)
-			SELECT DISTINCT ON (e.event_id) e.event_id,e.viewer,e.event_type,e.properties,e.event_at,?
+			INSERT INTO dwd_hq_event_di (dt, event_id, agent_id, event_type, actor_id, session_id,
+				purpose, app_version, properties, event_at, created_at)
+			SELECT DISTINCT ON (e.event_id) (to_timestamp(e.event_at / 1000.0) AT TIME ZONE 'UTC')::date,
+				e.event_id, e.viewer, e.event_type, e.actor_id, e.session_id, e.purpose,
+				e.app_version, e.properties, e.event_at, ?
 			FROM eligible e JOIN reserved USING (event_id)
 			ORDER BY e.event_id,e.event_at
 			RETURNING 1
