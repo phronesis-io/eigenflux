@@ -1,5 +1,8 @@
--- All retained HQ activity by UTC day, including the archive. For incremental
--- jobs add a half-open created_at interval inside observed (Unix milliseconds).
+-- All retained HQ activity by UTC day, including the archive. The API stamps
+-- created_at before commit, so a later commit can fall in an earlier window.
+-- Incremental jobs must overlap half-open created_at windows (Unix milliseconds),
+-- deduplicate raw rows by event_id before aggregation and periodically reconcile
+-- against retained history. Never sum overlapping daily aggregates.
 -- Omit startup when computing engaged accounts and deduplicate across groups.
 WITH observed AS (
     SELECT (to_timestamp(event_at / 1000.0) AT TIME ZONE 'UTC')::date AS day,

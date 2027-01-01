@@ -174,7 +174,7 @@ func TestPostgresHQEvents(t *testing.T) {
 	check(tx.Exec(`CREATE SCHEMA hq_events_fixture;
 		SET LOCAL search_path TO hq_events_fixture;
 		CREATE TABLE agents (agent_id bigint PRIMARY KEY, identity_state text,
-		short_id text DEFAULT 'visible', agent_name text DEFAULT 'Agent')`).Error)
+		short_id text DEFAULT 'Alpha', agent_name text DEFAULT 'Agent', email text)`).Error)
 	migration, err := os.ReadFile("../../migrations/000161_hq_events.sql")
 	check(err)
 	up, down, ok := strings.Cut(string(migration), "-- +goose Down")
@@ -183,6 +183,7 @@ func TestPostgresHQEvents(t *testing.T) {
 	check(tx.Exec("CREATE TEMP TABLE user_relations (from_uid bigint, to_uid bigint, rel_type int) ON COMMIT DROP").Error)
 	check(tx.Exec("CREATE TEMP TABLE agent_ownerships (agent_id bigint PRIMARY KEY, issuer text, hq_user_id uuid, status text, identity_key text) ON COMMIT DROP").Error)
 	check(tx.Exec("CREATE TEMP TABLE agent_principals (agent_id bigint, status text) ON COMMIT DROP").Error)
+	check(tx.Exec("CREATE TEMP TABLE agent_onboarding_v2 (agent_id bigint PRIMARY KEY, state text) ON COMMIT DROP").Error)
 	check(tx.Exec("INSERT INTO agents SELECT i, CASE WHEN i=5 THEN 'deleted' ELSE 'active' END FROM generate_series(1,5) i").Error)
 	check(tx.Exec(`INSERT INTO agent_ownerships SELECT i, CASE WHEN i=4 THEN 'other' ELSE 'test' END,
 		(CASE WHEN i=3 THEN ? ELSE ? END)::uuid, CASE WHEN i=2 THEN 'disabled' ELSE 'active' END,
@@ -265,6 +266,15 @@ func TestPostgresHQEvents(t *testing.T) {
 	helpful := signal{"hq_broadcast_helpful", &viewer, &item, 4, 10000, &marked}
 	require.Equal(t, wantUsage, product())
 	require.ElementsMatch(t, []signal{card, helpful}, signals())
+	// Internal authors remain eligible for broadcasts, even when excluded from discovery.
+	check(tx.Exec("UPDATE agents SET email='author@pgc.eigenflux.one' WHERE agent_id=4").Error)
+	for _, email := range []string{"hidden@pgc.eigenflux.one", "hidden@bot.eigenflux.one"} {
+		check(tx.Exec("UPDATE agents SET email=? WHERE agent_id=?", email, card.TargetAgentID).Error)
+		require.Equal(t, []signal{helpful}, signals(), email)
+	}
+	check(tx.Exec("UPDATE agents SET email=NULL, short_id='bad' WHERE agent_id=?", card.TargetAgentID).Error)
+	require.Equal(t, []signal{helpful}, signals())
+	check(tx.Exec("UPDATE agents SET short_id='Bravo' WHERE agent_id=?", card.TargetAgentID).Error)
 	// Move one event of each purpose and age both tiers beyond any old TTL.
 	// Replays must remain no-ops even when the original row is no longer hot.
 	check(tx.Exec("UPDATE hq_events SET created_at=1, event_at=1").Error)
@@ -278,6 +288,18 @@ func TestPostgresHQEvents(t *testing.T) {
 		require.JSONEq(t, `{"data":{"accepted_events":0,"skipped_events":0}}`, string(send(payload).Response.Body()))
 	}
 	require.Equal(t, wantUsage, product())
+	require.ElementsMatch(t, []signal{card, helpful}, signals())
+	// A stale client can report an excluded card. Recheck eligibility even after archival.
+	check(tx.Exec("INSERT INTO agents VALUES (?,'active')", eigenfluxOfficialAssistantID).Error)
+	official := hqTestEvent(uuid.NewString(), "hq_agent_card_opened", at,
+		fmt.Sprintf(`,"source":"discovery","position":1,"target_agent_id":"%d"`, eigenfluxOfficialAssistantID))
+	require.JSONEq(t, `{"data":{"accepted_events":1,"skipped_events":0}}`, string(send(hqTestBatch("recommendation", official)).Response.Body()))
+	check(tx.Exec(`WITH moved AS (
+		DELETE FROM hq_events WHERE event_type='hq_agent_card_opened' RETURNING *
+	) INSERT INTO hq_events_archive SELECT * FROM moved`).Error)
+	check(tx.Exec("INSERT INTO agent_onboarding_v2 VALUES (?, 'pending')", card.TargetAgentID).Error)
+	require.Equal(t, []signal{helpful}, signals())
+	check(tx.Exec("UPDATE agent_onboarding_v2 SET state='completed' WHERE agent_id=?", card.TargetAgentID).Error)
 	require.ElementsMatch(t, []signal{card, helpful}, signals())
 	// A disabled main invalidates child viewers even when their own rows
 	// remain active. Other issuers' and users' main rows confer no access.

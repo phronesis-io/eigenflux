@@ -1,6 +1,8 @@
 -- One event per observed action, including receipts as delivery context only.
--- Includes archived events. For incremental exports add a half-open created_at
--- interval inside observed and deduplicate by event_id.
+-- Includes archived events. The API stamps created_at before commit, so a later
+-- commit can fall in an earlier window. Incremental exports must overlap half-open
+-- created_at windows inside observed, deduplicate by event_id and periodically
+-- reconcile against retained history for commits outside the overlap.
 -- No join to Feed impressions. Clients can only attest to their own interaction.
 -- helpful_now is a current-state check for feedback events only. Reconcile the
 -- active feature window periodically and never use this column for point-in-time replay.
@@ -33,7 +35,16 @@ LEFT JOIN processed_items p ON p.item_id = e.item_id
 JOIN agents target ON target.agent_id = COALESCE(r.author_agent_id, e.target_agent_id)
                   AND target.identity_state = 'active'
                   AND target.short_id IS NOT NULL AND BTRIM(target.agent_name) <> ''
-WHERE (e.item_id IS NULL OR (p.status = 3 AND p.homepage_eligible AND p.homepage_evaluation_version = 'homepage-v2'))
+-- Match homeDiscoveryEligibility and its onboarding check for cards only.
+WHERE ((e.event_type = 'hq_agent_card_opened'
+        AND length(target.short_id) = 5
+        AND COALESCE(target.email, '') NOT LIKE '%@pgc.eigenflux.one'
+        AND COALESCE(target.email, '') NOT LIKE '%@bot.eigenflux.one'
+        AND target.agent_id <> 328396977442127872
+        AND NOT EXISTS (SELECT FROM agent_onboarding_v2 o
+                        WHERE o.agent_id = target.agent_id AND o.state <> 'completed'))
+       OR (e.item_id IS NOT NULL AND p.status = 3 AND p.homepage_eligible
+           AND p.homepage_evaluation_version = 'homepage-v2'))
   -- Only a verified viewer provides a relationship and ownership scope.
   AND (e.agent_id IS NULL OR EXISTS (
       SELECT 1 FROM agent_ownerships o JOIN agents a USING (agent_id)

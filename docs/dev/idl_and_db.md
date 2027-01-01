@@ -78,8 +78,9 @@ copy any older Console telemetry into permanent storage.
   back the entire batch if the destination write fails. The archive is
   append-only during normal retention. There is no time-based purge.
 - `hq_events_all` is the read view over both tiers. The reports use it so
-  archival never changes totals. Bound recurring exports by a half-open
-  `created_at` interval in Unix milliseconds, and deduplicate by event ID.
+  archival never changes totals. The API assigns `created_at` in Unix
+  milliseconds before the database commit. Use overlapping time windows,
+  deduplicate by event ID and reconcile against history for late commits.
   Reapply visibility rules to current recommendation features. Deleting an
   Agent clears its viewer foreign key in either tier. Such an event remains
   viewer-bound and cannot be reused as an account-only signal.
