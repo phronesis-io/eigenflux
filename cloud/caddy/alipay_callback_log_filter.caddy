@@ -2,6 +2,22 @@
 	format filter {
 		wrap json
 		fields {
+			# Managed location headers apply to the entire zone, including proxy failures.
+			request>headers>Cf-Ipcountry delete
+			request>headers>Cf-Ipcontinent delete
+			request>headers>Cf-Ipcity delete
+			request>headers>Cf-Iplatitude delete
+			request>headers>Cf-Iplongitude delete
+			request>headers>Cf-Region delete
+			request>headers>Cf-Region-Code delete
+			request>headers>Cf-Metro-Code delete
+			request>headers>Cf-Postal-Code delete
+			request>headers>Cf-Timezone delete
+			request>headers>Cf-Connecting-Ip delete
+			request>headers>Cf-Connecting-Ipv6 delete
+			request>headers>True-Client-Ip delete
+			request>headers>X-Forwarded-For delete
+			request>headers>X-Hq-Weather-Edge delete
 			request>uri regexp ^(/api/v2/console/alipay/authorization/callback|/api/v2/auth/google/callback|/api/v2/auth/wechat/callback)[?].*$ $1
 		}
 	}

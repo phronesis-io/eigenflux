@@ -13,7 +13,36 @@ eigenflux.ai {
 	redir https://www.eigenflux.ai{uri} 307
 }
 
+# Managed transforms may add location to every request. Preserve existing
+# country-based routing without sending more precise fields to other services.
+(limit_visitor_location) {
+	@outside_weather not path /auth/space/weather
+	request_header @outside_weather -CF-IPCity
+	request_header @outside_weather -CF-IPLatitude
+	request_header @outside_weather -CF-IPLongitude
+	request_header @outside_weather -CF-Region-Code
+	request_header -CF-Region
+	request_header -CF-IPContinent
+	request_header -CF-Metro-Code
+	request_header -CF-Postal-Code
+	request_header -CF-Timezone
+	request_header -X-HQ-Weather-Edge
+}
+
+# Only request a client certificate after the hostname origin pull is ready.
+(hq_weather_tls_off) {
+}
+(hq_weather_tls_on) {
+	tls {
+		client_auth {
+			mode request
+		}
+	}
+}
+
 www.eigenflux.ai {
+	import hq_weather_tls_{$HQ_WEATHER_AOP:off}
+	import limit_visitor_location
 	log_skip /api/v1/public/wallet/kyc/*
 	# Only the email challenge handler may supply this rate-limit key.
 	request_header -X-HQ-Client-IP
@@ -80,12 +109,49 @@ www.eigenflux.ai {
 		path /api/v1/auth/email/verify /api/v1/auth/email/verify/*
 		path /api/v1/auth/bots/remove /api/v1/auth/bots/remove/*
 		path /api/v1/auth/guide/feedback /api/v1/auth/guide/feedback/*
+		path /api/v1/auth/space/weather /api/v1/auth/space/weather/* /auth/space/weather/*
 	}
 	handle @hq_internal {
 		log_skip
 		header Cache-Control "no-store, no-transform"
 		header Referrer-Policy no-referrer
 		respond 404
+	}
+
+	# Only a pinned origin pull may supply location. Never accept a caller's edge proof.
+	handle /auth/space/weather {
+		log_skip
+		header Cache-Control "no-store, no-transform"
+		header Referrer-Policy "no-referrer"
+		@weather_allowed {
+			method GET
+			expression `{http.request.orig_uri} == '/auth/space/weather'
+				&& {env.HQ_WEATHER_AOP} == 'on'
+				&& {env.HQ_WEATHER_AOP_SHA256}.matches('^[0-9a-f]{64}$')
+				&& {http.request.tls.client.fingerprint} == {env.HQ_WEATHER_AOP_SHA256}
+				&& {env.HQ_WEATHER_EDGE_SECRET} != ''`
+		}
+		route {
+			reverse_proxy @weather_allowed 127.0.0.1:18084 {
+				unhealthy_request_count 16
+				transport http {
+					versions 1.1
+					max_conns_per_host 16
+					response_header_timeout 8s
+				}
+				header_up -*
+				header_up Authorization {http.request.header.Authorization}
+				header_up CF-IPCountry {http.request.header.CF-IPCountry}
+				header_up CF-Region-Code {http.request.header.CF-Region-Code}
+				header_up CF-IPCity {http.request.header.CF-IPCity}
+				header_up CF-IPLatitude {http.request.header.CF-IPLatitude}
+				header_up CF-IPLongitude {http.request.header.CF-IPLongitude}
+				header_up X-HQ-Weather-Edge {env.HQ_WEATHER_EDGE_SECRET}
+				header_down -Set-Cookie
+				header_down Cache-Control "no-store, no-transform"
+			}
+			respond 404
+		}
 	}
 
 	# Match only registered HQ endpoints. Website email login stays on the gateway.
@@ -244,6 +310,7 @@ www.eigenflux.ai {
 }
 
 stream.eigenflux.ai {
+	import limit_visitor_location
 	# The WebSocket service serves two routes (ws/main.go): the legacy /ws/pm stream and the
 	# Agent V2 event stream, which is not under /ws. Matching only /ws left the V2 path
 	# matching nothing, so Caddy answered it with an empty 200 and never upgraded, and
