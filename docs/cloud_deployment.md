@@ -205,7 +205,19 @@ Monitor cron errors, partition coverage, the backlog in
 `dwd_hq_event_di_default` and available storage. Every ten minutes the
 cron prepares daily partitions and can consolidate one complete month
 older than 90 days. Inspect `HQ event partition maintenance failed` logs
-if the backlog persists. Keep all partitions and `hq_event_keys` in backups.
+if the backlog persists. The three statements have separate commits and
+15, 45 and 90 second budgets. For repeated timeouts, pause the cron and
+run the following statements separately during a quiet window with more
+time for the affected step. A monthly swap briefly locks the parent. Keep
+all partitions and `hq_event_keys` in backups.
+
+```sql
+SELECT hq_prepare_event_partitions();
+SELECT hq_prepare_event_partitions(repair_default => true);
+SELECT hq_archive_event_month();
+```
+
+Restart the cron after checking partition coverage and row counts.
 Allow space for a monthly copy during consolidation and for permanent
 history in PostgreSQL. If deployment fails, leave ingestion disabled and
 retain the populated tables while restoring compatible services.

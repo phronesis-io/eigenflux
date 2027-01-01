@@ -85,11 +85,29 @@ func TestHQEventDIStorage(t *testing.T) {
                  NULL, '{"viewer_bound":true}', (day_key - DATE '1970-01-01')::bigint * 86400000, 789
           FROM (VALUES (DATE '2000-02-01','first'),(DATE '2000-02-29','leap')) v(day_key,id)`)
 	expect("SELECT count(*)=2 FROM dwd_hq_event_di_default")
+	// A failing repair must not undo a successful prebuild. Use a name
+	// collision to simulate a failure without privileges on the real schema.
+	exec(`DO $$ BEGIN
+        EXECUTE format('DROP TABLE %I', 'dwd_hq_event_di_' || to_char((now() AT TIME ZONE 'UTC')::date+7,'YYYYMMDD'));
+        END $$;
+        CREATE TABLE dwd_hq_event_di_20000201 (unrelated int)`)
 	expect("SELECT hq_prepare_event_partitions() = 1")
+	fails("SELECT hq_prepare_event_partitions(repair_default => true)", "already exists")
+	expect("SELECT count(*)=2 FROM dwd_hq_event_di_default")
+	expect("SELECT hq_prepare_event_partitions() = 0")
+	exec("DROP TABLE dwd_hq_event_di_20000201")
+	expect("SELECT hq_prepare_event_partitions(repair_default => true) = 1")
 	expect("SELECT hq_archive_event_month() IS NULL")
-	expect("SELECT hq_prepare_event_partitions() = 1")
+	expect("SELECT hq_prepare_event_partitions(repair_default => true) = 1")
 	expect("SELECT NOT EXISTS (SELECT FROM dwd_hq_event_di_default)")
 	fails("UPDATE dwd_hq_event_di SET dt='2000-02-02' WHERE event_id='first'", "check constraint")
+	// A copy with the same row count but changed content must also fail.
+	exec(`CREATE FUNCTION corrupt_stage() RETURNS trigger LANGUAGE plpgsql AS $$
+          BEGIN NEW.created_at := 0; RETURN NEW; END $$;
+          CREATE TRIGGER corrupt_copy BEFORE INSERT ON dwd_hq_event_di_stage
+              FOR EACH ROW EXECUTE FUNCTION corrupt_stage()`)
+	fails("SELECT hq_archive_event_month()", "HQ archive verification failed")
+	exec("DROP TRIGGER corrupt_copy ON dwd_hq_event_di_stage")
 	exec(`CREATE TEMP TABLE expected AS SELECT * FROM dwd_hq_event_di;
           CREATE VIEW archive_blocker AS SELECT * FROM dwd_hq_event_di_20000229`)
 	// Failure on the last day must undo the earlier swap in the same month.
@@ -97,7 +115,11 @@ func TestHQEventDIStorage(t *testing.T) {
 	expect(`SELECT count(*)=2 AND count(DISTINCT tableoid)=2 FROM dwd_hq_event_di WHERE dt < '2000-03-01'`)
 	expect("SELECT to_regclass('dwd_hq_event_di_200002') IS NULL")
 	exec("DROP VIEW archive_blocker")
+	expect("SELECT NOT EXISTS (SELECT FROM dwd_hq_event_di_stage)")
 	expect("SELECT hq_archive_event_month() = '2000-02-01'")
+	expect("SELECT to_regclass('dwd_hq_event_di_stage') IS NULL")
+	expect("SELECT hq_prepare_event_partitions() = 0")
+	expect("SELECT NOT EXISTS (SELECT FROM dwd_hq_event_di_stage)")
 	expect("SELECT hq_archive_event_month() IS NULL")
 	expect(`SELECT count(*)=2 AND bool_and(tableoid='dwd_hq_event_di_200002'::regclass)
             FROM dwd_hq_event_di WHERE dt >= '2000-02-01' AND dt < '2000-03-01'`)

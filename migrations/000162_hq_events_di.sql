@@ -22,10 +22,10 @@ CREATE INDEX dwd_hq_event_di_viewer ON dwd_hq_event_di (agent_id, event_at) WHER
 CREATE TABLE dwd_hq_event_di_default PARTITION OF dwd_hq_event_di DEFAULT;
 
 -- Keep the API DML-only. An outage of the scheduler cannot reject writes.
--- Repair one additional missed day per run, oldest first. An insert racing
--- the attach either lands in the new partition or forces a safe retry.
+-- Prebuild empty dates first. A separate transaction repairs one missed
+-- day so even a large fallback backlog cannot roll back the new partitions.
 -- +goose StatementBegin
-CREATE FUNCTION hq_prepare_event_partitions() RETURNS integer
+CREATE FUNCTION hq_prepare_event_partitions(repair_default boolean DEFAULT false) RETURNS integer
 LANGUAGE plpgsql SET search_path FROM CURRENT SET lock_timeout = '1s' AS $$
 DECLARE
     today date := (now() AT TIME ZONE 'UTC')::date;
@@ -34,31 +34,61 @@ DECLARE
     prepared integer := 0;
 BEGIN
     FOR day_key IN
-        SELECT today + n FROM generate_series(-1, 7) n
-        UNION
-        (SELECT dt FROM dwd_hq_event_di_default ORDER BY dt LIMIT 1)
+        SELECT today + n FROM generate_series(-1, 7) n WHERE NOT repair_default
+        UNION ALL
+        (SELECT dt FROM dwd_hq_event_di_default WHERE repair_default ORDER BY dt LIMIT 1)
         ORDER BY 1
     LOOP
         child := 'dwd_hq_event_di_' || to_char(day_key, 'YYYYMMDD');
         IF EXISTS (SELECT FROM pg_inherits
                    WHERE inhparent = 'dwd_hq_event_di'::regclass
-                     AND inhrelid = to_regclass(child)) THEN
+                     AND inhrelid = to_regclass(child))
+           OR (NOT repair_default AND EXISTS (SELECT FROM dwd_hq_event_di_default WHERE dt = day_key)) THEN
+            CONTINUE;
+        END IF;
+        -- Serialize with other partition DDL and fence writers to the
+        -- fallback while routing changes. Writes to regular days continue.
+        LOCK TABLE ONLY dwd_hq_event_di IN SHARE UPDATE EXCLUSIVE MODE;
+        LOCK TABLE dwd_hq_event_di_default IN SHARE ROW EXCLUSIVE MODE;
+        -- A writer may have committed while we waited for the lock.
+        IF NOT repair_default AND EXISTS (SELECT FROM dwd_hq_event_di_default WHERE dt = day_key) THEN
             CONTINUE;
         END IF;
         EXECUTE format('CREATE TABLE %I (LIKE dwd_hq_event_di INCLUDING ALL, CHECK (dt = %L))',
                        child, day_key);
-        EXECUTE format('WITH moved AS (
-                            DELETE FROM dwd_hq_event_di_default WHERE dt = $1 RETURNING *
-                        ) INSERT INTO %I SELECT * FROM moved', child) USING day_key;
+        IF repair_default THEN
+            EXECUTE format('WITH moved AS (
+                                DELETE FROM dwd_hq_event_di_default WHERE dt = $1 RETURNING *
+                            ) INSERT INTO %I SELECT * FROM moved', child) USING day_key;
+        END IF;
         EXECUTE format('ALTER TABLE dwd_hq_event_di ATTACH PARTITION %I FOR VALUES FROM (%L) TO (%L)',
                        child, day_key, day_key + 1);
         prepared := prepared + 1;
     END LOOP;
+    -- Establish the next empty staging table's foreign keys before the
+    -- archive transaction. Adding them to a populated table would block
+    -- writes to agents and hq_event_keys throughout the validation scan.
+    IF NOT repair_default AND to_regclass('dwd_hq_event_di_stage') IS NULL THEN
+        CREATE TABLE dwd_hq_event_di_stage (
+            LIKE dwd_hq_event_di INCLUDING ALL,
+            FOREIGN KEY (event_id) REFERENCES hq_event_keys(event_id),
+            FOREIGN KEY (agent_id) REFERENCES agents(agent_id) ON DELETE SET NULL
+        );
+    END IF;
     RETURN prepared;
 END $$;
 -- +goose StatementEnd
 
-SELECT hq_prepare_event_partitions();
+-- Refuse to adopt an unrelated staging table on an existing installation.
+-- +goose StatementBegin
+DO $$
+BEGIN
+    IF to_regclass('dwd_hq_event_di_stage') IS NOT NULL THEN
+        RAISE EXCEPTION 'HQ event staging table already exists';
+    END IF;
+    PERFORM hq_prepare_event_partitions();
+END $$;
+-- +goose StatementEnd
 
 -- Preserve both sources from 161, including offline installs with historical
 -- data. Build older complete months directly, avoiding thousands of day tables.
@@ -151,18 +181,23 @@ BEGIN
             INTO mismatch USING start_day, stop_day;
         IF mismatch THEN RAISE EXCEPTION 'unexpected event day in %', part; END IF;
     END LOOP;
-    EXECUTE format('CREATE TABLE %I (LIKE dwd_hq_event_di INCLUDING ALL, CHECK (dt >= %L AND dt < %L))',
-                   archive, start_day, stop_day);
-    EXECUTE format('INSERT INTO %I SELECT * FROM dwd_hq_event_di WHERE dt >= $1 AND dt < $2', archive)
-        USING start_day, stop_day;
+    LOCK TABLE dwd_hq_event_di_stage IN ACCESS EXCLUSIVE MODE;
+    IF EXISTS (SELECT FROM dwd_hq_event_di_stage) THEN
+        RAISE EXCEPTION 'unexpected rows in HQ event staging table';
+    END IF;
+    EXECUTE format('ALTER TABLE dwd_hq_event_di_stage ADD CHECK (dt >= %L AND dt < %L)',
+                   start_day, stop_day);
+    INSERT INTO dwd_hq_event_di_stage
+        SELECT * FROM dwd_hq_event_di WHERE dt >= start_day AND dt < stop_day;
     GET DIAGNOSTICS copied = ROW_COUNT;
     SELECT count(*) INTO total FROM dwd_hq_event_di WHERE dt >= start_day AND dt < stop_day;
-    EXECUTE format('SELECT EXISTS (
-        SELECT * FROM dwd_hq_event_di WHERE dt >= $1 AND dt < $2
-        EXCEPT ALL SELECT * FROM %I)', archive) INTO mismatch USING start_day, stop_day;
-    IF copied <> total OR mismatch THEN
+    IF copied <> total OR EXISTS (
+        SELECT * FROM dwd_hq_event_di WHERE dt >= start_day AND dt < stop_day
+        EXCEPT ALL SELECT * FROM dwd_hq_event_di_stage
+    ) THEN
         RAISE EXCEPTION 'HQ archive verification failed for %', start_day;
     END IF;
+    EXECUTE format('ALTER TABLE dwd_hq_event_di_stage RENAME TO %I', archive);
     FOREACH part IN ARRAY days LOOP
         EXECUTE format('DROP TABLE %s', part);
     END LOOP;
@@ -184,7 +219,8 @@ BEGIN
 END $$;
 -- +goose StatementEnd
 DROP FUNCTION hq_archive_event_month();
-DROP FUNCTION hq_prepare_event_partitions();
+DROP FUNCTION hq_prepare_event_partitions(boolean);
+DROP TABLE IF EXISTS dwd_hq_event_di_stage;
 DROP TABLE dwd_hq_event_di;
 
 CREATE TABLE hq_events (

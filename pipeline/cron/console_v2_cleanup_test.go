@@ -10,6 +10,7 @@ import (
 
 func TestHQEventPartitionMaintenance(t *testing.T) {
 	const prepare = "SELECT hq_prepare_event_partitions()"
+	const repair = "SELECT hq_prepare_event_partitions(repair_default => true)"
 	const archive = "SELECT hq_archive_event_month()"
 	failure := errors.New("statement failed")
 	for _, tc := range []struct {
@@ -19,16 +20,17 @@ func TestHQEventPartitionMaintenance(t *testing.T) {
 		want      []string
 	}{
 		{"startup", false, "", nil},
-		{"scheduled", true, "", []string{prepare, archive}},
-		{"prepare failed", true, prepare, []string{prepare}},
-		{"archive failed", true, archive, []string{prepare, archive}},
+		{"scheduled", true, "", []string{prepare, repair, archive}},
+		{"prepare failed", true, prepare, []string{prepare, repair, archive}},
+		{"repair failed", true, repair, []string{prepare, repair, archive}},
+		{"archive failed", true, archive, []string{prepare, repair, archive}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var calls []string
 			err := maintainHQEventPartitions(context.Background(), tc.scheduled, func(ctx context.Context, query string) error {
 				calls = append(calls, query)
 				deadline, ok := ctx.Deadline()
-				budget := map[string]time.Duration{prepare: 15 * time.Second, archive: 90 * time.Second}[query]
+				budget := map[string]time.Duration{prepare: 15 * time.Second, repair: 45 * time.Second, archive: 90 * time.Second}[query]
 				if !ok || time.Until(deadline) > budget || ctx.Err() != nil {
 					t.Fatalf("invalid statement deadline for %s: %v", query, deadline)
 				}

@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
@@ -61,11 +62,13 @@ func maintainHQEventPartitions(ctx context.Context, scheduled bool, exec func(co
 	if !scheduled {
 		return nil
 	}
+	var failures error
 	for _, step := range []struct {
 		query   string
 		timeout time.Duration
 	}{
 		{"SELECT hq_prepare_event_partitions()", 15 * time.Second},
+		{"SELECT hq_prepare_event_partitions(repair_default => true)", 45 * time.Second},
 		{"SELECT hq_archive_event_month()", 90 * time.Second},
 	} {
 		if err := ctx.Err(); err != nil {
@@ -75,10 +78,10 @@ func maintainHQEventPartitions(ctx context.Context, scheduled bool, exec func(co
 		err := exec(stepCtx, step.query)
 		cancel()
 		if err != nil {
-			return fmt.Errorf("%s: %w", step.query, err)
+			failures = errors.Join(failures, fmt.Errorf("%s: %w", step.query, err))
 		}
 	}
-	return nil
+	return failures
 }
 
 func cleanupConsoleV2Data(ctx context.Context) {

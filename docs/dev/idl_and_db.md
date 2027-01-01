@@ -92,7 +92,13 @@ Every ten minutes the pipeline cron calls `hq_prepare_event_partitions()`
 to cover yesterday through seven days ahead in UTC. Events without a
 matching partition land in `dwd_hq_event_di_default` and remain visible
 through the parent until maintenance moves them into dated partitions.
-Each run also repairs the oldest missing event day in the default partition.
+A separate statement calls `hq_prepare_event_partitions(repair_default => true)`
+to repair the oldest missing event day. A failed repair cannot undo the
+prebuilt empty partitions. The repair blocks writes to the fallback while
+it moves that day's rows and changes routing.
+
+Daily preparation also creates an empty `dwd_hq_event_di_stage` with
+foreign keys in place. The next monthly swap consumes this staging table.
 `hq_archive_event_month()` consolidates at most one complete calendar
 month older than 90 days per run. It checks row counts and contents before
 replacing daily partitions (`dwd_hq_event_di_YYYYMMDD`) with a monthly
