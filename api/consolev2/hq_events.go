@@ -211,7 +211,8 @@ func (s *Service) recordHQEvents(ctx context.Context, c *app.RequestContext) {
 		AcceptedEvents int64 `json:"accepted_events"`
 		SkippedEvents  int64 `json:"skipped_events"`
 	}
-	// A single statement checks the viewer and inserts the batch on one snapshot.
+	// Reserve only eligible IDs, in a stable order for overlapping batches.
+	// A failed payload insert rolls back its reservation. Archival keeps it.
 	// Suppress SQL parameter logging, including on failure, to protect the HQ UUID.
 	err = s.authenticationDB(ctx).Raw(`
 		WITH batch AS (
@@ -228,14 +229,20 @@ func (s *Service) recordHQEvents(ctx context.Context, c *app.RequestContext) {
 					AND NOT EXISTS (SELECT FROM agent_principals ap
 						WHERE ap.agent_id IN (root.agent_id,o.agent_id) AND ap.status='suspended')
 			)
+		), reserved AS (
+			INSERT INTO hq_event_keys (event_id)
+			SELECT event_id FROM eligible ORDER BY event_id
+			ON CONFLICT (event_id) DO NOTHING RETURNING event_id
 		), inserted AS (
-			INSERT INTO telemetry_events_v2 (event_id,agent_id,event_type,properties,event_at,created_at,expires_at)
-			SELECT event_id,viewer,event_type,properties,event_at,?,? FROM eligible
-			ON CONFLICT (event_id) DO NOTHING RETURNING 1
+			INSERT INTO hq_events (event_id,agent_id,event_type,properties,event_at,created_at)
+			SELECT DISTINCT ON (e.event_id) e.event_id,e.viewer,e.event_type,e.properties,e.event_at,?
+			FROM eligible e JOIN reserved USING (event_id)
+			ORDER BY e.event_id,e.event_at
+			RETURNING 1
 		)
 		SELECT (SELECT count(*) FROM inserted) AS accepted_events,
 			   (SELECT count(*) FROM batch) - (SELECT count(*) FROM eligible) AS skipped_events`,
-		string(events), s.hq.issuer, user, now.UnixMilli(), now.Add(30*24*time.Hour).UnixMilli()).Scan(&result).Error
+		string(events), s.hq.issuer, user, now.UnixMilli()).Scan(&result).Error
 	if err != nil {
 		fail(c, http.StatusInternalServerError, "HQ_EVENTS_WRITE_FAILED", "could not persist HQ events", nil)
 		return

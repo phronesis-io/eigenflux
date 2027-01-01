@@ -38,8 +38,13 @@ HTTP 202 with `data.accepted_events` (new inserts) and
 Rate limiting allows 15 requests per minute per HQ account per API instance.
 Retry transient failures with unchanged IDs. Never retry business actions.
 
-Rows expire after 30 days in `telemetry_events_v2`. The user UUID stays out
-of the rows. Keyed actor and event IDs are scoped by purpose and account.
+Accepted HQ events are retained indefinitely in dedicated PostgreSQL tables.
+Query `hq_events_all` across both tiers. Volume-based archiving keeps the
+newest 1,000,000 events hot. The shared `telemetry_events_v2` expiry policy
+is unchanged. See [HQ event storage](idl_and_db.md#hq-event-storage-000161).
+The user UUID stays out of the rows. Keyed actor and event IDs are scoped by
+purpose and account. Disabling collection stops new events and leaves existing
+records in place.
 Use [product usage](../../scripts/reporting/hq_product_usage.sql) for UTC
 aggregates and [recommendation signals](../../scripts/reporting/hq_recommendation_signals.sql)
 for offline features. A receipt can result from background delivery.
@@ -48,7 +53,7 @@ desktop list or graph. Treat unverified actions as client reports, apply
 helpful removals as reversals and keep these events separate from Feed
 impressions and ratings. For feedback events only, `helpful_now` checks the
 live server mark so a removal on another device is respected. Reconcile the
-live window regularly and exclude this column from historical replay to avoid
+active feature window regularly and exclude this column from historical replay to avoid
 future information. Ingestion does not update online ranking.
 
 ## Console payout KYC

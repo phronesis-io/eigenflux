@@ -58,6 +58,37 @@ bash scripts/generate_api.sh
   3. `./scripts/common/migrate_status.sh`
 - `rpc/*/dal/db.go` responsible for code mapping, no longer serves as production DDL execution entry
 
+### HQ event storage (000161)
+
+The HQ desktop event endpoint stores accepted rows permanently, without an
+expiry column. The shared Console and CLI telemetry tables retain their own
+lifetimes. Apply `000161_hq_events.sql` before activating the endpoint or
+upgrading the cron. This is the initial rollout of HQ events. It does not
+copy any older Console telemetry into permanent storage.
+
+- `hq_event_keys` reserves the purpose- and account-scoped event ID in the
+  same transaction as ingestion. It contains only the key and survives
+  archiving, including a retry racing the move.
+- `hq_events` is the hot table. The existing Console V2 cron runs every
+  ten minutes and keeps the newest 1,000,000 rows ordered by server
+  `(created_at, event_id)`. The limit covers both purposes together. It is
+  a maintenance target, so a backlog can temporarily leave more rows hot.
+- `hq_events_archive` stores the same fields on the same PostgreSQL instance.
+  Each transaction moves up to 5,000 older rows, skips locked rows and rolls
+  back the entire batch if the destination write fails. The archive is
+  append-only during normal retention. There is no time-based purge.
+- `hq_events_all` is the read view over both tiers. The reports use it so
+  archival never changes totals. Bound recurring exports by a half-open
+  `created_at` interval in Unix milliseconds, and deduplicate by event ID.
+  Reapply visibility rules to current recommendation features. Deleting an
+  Agent clears its viewer foreign key in either tier. Such an event remains
+  viewer-bound and cannot be reused as an account-only signal.
+
+The archive reduces the hot working set. It still consumes database and
+backup capacity. Limit access to raw rows and pseudonymous identifiers to
+authorized analytics and recommendation jobs. Do not grant Grafana access
+to the event tables. Down migration refuses to discard recorded history.
+
 ### Agent English display names (000063)
 
 - `agents.agent_name_en` stores the model-generated English display name while `agent_name` remains the original user-owned name.

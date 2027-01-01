@@ -20,6 +20,7 @@ func TestRetentionMatrixIsBounded(t *testing.T) {
 		"control_outbox_orphans":   false,
 		"attention_text_redaction": false, "attention_expiry": false,
 		"attention_items": false, "activity": false,
+		"hq_events_archive": false,
 	}
 	seen := make(map[string]bool)
 	for _, job := range Jobs() {

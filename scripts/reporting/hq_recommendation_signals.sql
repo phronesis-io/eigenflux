@@ -1,9 +1,10 @@
 -- One event per observed action, including receipts as delivery context only.
--- Export windows should use created_at with event_id as an idempotent tie breaker.
+-- Includes archived events. For incremental exports add a half-open created_at
+-- interval inside observed and deduplicate by event_id.
 -- No join to Feed impressions. Clients can only attest to their own interaction.
 -- helpful_now is a current-state check for feedback events only. Reconcile the
--- full live window periodically and never use this column for point-in-time replay.
-WITH observed AS MATERIALIZED (
+-- active feature window periodically and never use this column for point-in-time replay.
+WITH observed AS (
     SELECT event_id, agent_id, event_type, event_at, created_at,
            properties->>'actor_id' AS actor_id,
            properties->>'session_id' AS session_id,
@@ -12,13 +13,12 @@ WITH observed AS MATERIALIZED (
            (properties->>'position')::integer AS position,
            (properties->>'item_id')::bigint AS item_id,
            (properties->>'target_agent_id')::bigint AS target_agent_id
-    FROM telemetry_events_v2
+    FROM hq_events_all
     WHERE event_type IN ('hq_broadcast_received', 'hq_broadcast_opened', 'hq_broadcast_forwarded',
                          'hq_broadcast_helpful', 'hq_broadcast_helpful_removed', 'hq_agent_card_opened')
       AND properties->>'purpose' = 'recommendation'
       AND properties->>'schema_version' = '1'
       AND (agent_id IS NOT NULL OR properties->>'viewer_bound' IS NULL)
-      AND expires_at > (EXTRACT(EPOCH FROM now()) * 1000)::bigint
 )
 SELECT e.event_id, e.created_at, e.event_at, e.actor_id, e.session_id,
        e.agent_id AS viewer_agent_id, e.event_type, e.batch_id, e.source, e.position,

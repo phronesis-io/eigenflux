@@ -186,12 +186,17 @@ Deploy the following components in order before enabling the HQ client.
 
 ### HQ product and recommendation events
 
-Deploy the API with Console V2 enabled before enabling collection in HQ.
-This endpoint reuses the existing telemetry and ownership tables from
-migrations 000065 and 000152. The offline recommendation report also reads
-the helpful marks from 000153. No new migration is required. Configure
-`HQ_NETWORK_ISSUER` for viewer ownership checks and keep the Console V2
-retention job running. Keep the API and HQ listeners private.
+Apply [migration 000161](dev/idl_and_db.md#hq-event-storage-000161) before
+deploying the Console V2 API and pipeline cron. Roll out the gateway before
+enabling collection in HQ. Configure `HQ_NETWORK_ISSUER` for ownership checks.
+Keep the API and HQ listeners private.
+
+The Console V2 cron moves older events to a permanent PostgreSQL archive
+when the hot table exceeds one million rows. Include both tiers and the
+deduplication keys in backups. Monitor disk space and the cron's
+`hq_events_archive` row counts. A stopped cron leaves incoming events in
+the hot table. An API-only restart will not install the archive job.
+To roll back, disable ingestion and keep the populated tables in place.
 Set `HQ_EVENTS_PROXY_TOKEN` to the
 same 32 random bytes encoded as hex in Caddy and the API. Use a dedicated value
 distinct from the Discovery and Bot secrets. Restart both processes to pick up
