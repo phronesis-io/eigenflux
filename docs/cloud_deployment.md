@@ -91,6 +91,50 @@ site's existing log outputs and other routes. Keep `log_skip` inside the HQ
 handler to protect response headers containing one-time codes. Validate the
 merged Caddyfile before reload and verify with non-credential fixtures only.
 
+### HQ space weather
+
+The production template returns 404 for `/auth/space/weather` until a dedicated
+Cloudflare origin pull is configured. A valid request uses GET, the exact path
+without a query, and the HQ bearer. Direct clients and the versioned alias
+remain blocked. The weather proxy limits concurrent HTTP/1.1 connections to 16
+and sheds requests when the HQ upstream is busy. Other HQ handlers do not
+inherit this limit.
+
+1. Check the existing TLS configuration and origin restrictions before changing
+   the edge. Keep the HQ listener on loopback. Restrict public origin access to
+   the approved proxies and preserve the existing certificate renewal path.
+   Check for existing origin pulls or a Tunnel before making any TLS changes.
+2. Use a [dedicated hostname origin pull](https://developers.cloudflare.com/ssl/origin-configuration/authenticated-origin-pull/set-up/per-hostname/)
+   for `www.eigenflux.ai`. Reuse the dedicated certificate when already present.
+   The global Cloudflare certificate is shared across customers and must never
+   be pinned here. Do not replace an existing client authentication policy with
+   a weaker one. The template requests a certificate at TLS negotiation and
+   checks the pinned leaf fingerprint only for the weather handler.
+3. Enable visitor location headers. Ensure that Cloudflare overwrites the
+   country, region code, city, latitude and longitude from the visitor address
+   and removes client values when unknown. Verify the per-IP rate rule on this
+   host and path, bypass edge caching, and exclude location and credentials
+   from all logs. Install the updated shared log filter on every log sink.
+4. Inject `HQ_WEATHERAPI_KEY` only into the HQ service and reuse the separate
+   `HQ_WEATHER_EDGE_SECRET` in HQ and Caddy. Use the deployment secret manager.
+   Neither value belongs in Git, the Caddyfile, Cloudflare rules, or the client.
+   Set `HQ_WEATHER_AOP=on` and `HQ_WEATHER_AOP_SHA256` for Caddy. The pin is
+   the lowercase, colon-free SHA-256 digest of the **leaf certificate**, e.g.
+   `openssl x509 -in client.pem -outform DER | openssl dgst -sha256 -r | cut -d' ' -f1`.
+   Keep the private key out of the origin. The switch is needed at adaptation
+   and runtime. An existing daemon does not inherit a new shell environment
+   on reload. Apply service environment changes through the deployment manager.
+5. Validate the merged Caddyfile and test with no production credentials first.
+   A public anonymous GET through the authorized edge should reach HQ and
+   return 401. Check login, existing callbacks, and the blocked alias. With a
+   dedicated test account verify a current observation, same-city reuse and
+   graceful handling of missing location. Never print the bearer or position.
+   Monitor certificate expiry and coordinate pin changes with certificate rotation.
+
+For rollback set the Caddy switch to `off`, remove the pin and reapply the
+service configuration. Verify a 404 on weather and unchanged HQ login. Leave
+other origin authentication and firewall protections intact.
+
 ### HQ email sign-in and Bot removal
 
 Deploy the services in this order before releasing clients.

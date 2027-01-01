@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Exercise both public Caddy configurations against isolated HTTP upstreams."""
 
+import hashlib
 import http.client
 import http.server
 import json
@@ -8,16 +9,19 @@ import os
 from pathlib import Path
 import shutil
 import socket
+import ssl
 import subprocess
 import tempfile
 import threading
 import time
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 
 
 REPO = Path(__file__).resolve().parents[2]
 GOOGLE_CALLBACK = "/api/v2/auth/google/callback"
 HQ_FEEDBACK = "/auth/guide/feedback"
+HQ_WEATHER = "/auth/space/weather"
 HQ_FEEDBACK_INTERNAL = "/api/v1/auth/guide/feedback"
 HQ_CHALLENGES = "/auth/email/challenges"
 HQ_VERIFY = "/auth/email/verify"
@@ -38,6 +42,12 @@ class Upstream(http.server.BaseHTTPRequestHandler):
         self.server.last_authorization = self.headers.get("Authorization")
         self.server.last_cookie = self.headers.get("Cookie")
         self.server.last_headers = self.headers
+        if self.path == HQ_WEATHER and getattr(self.server, "weather_offline", False):
+            self.close_connection = True
+            return
+        if self.path == HQ_WEATHER and hasattr(self.server, "weather_release"):
+            self.server.weather_started.release()
+            self.server.weather_release.wait(6)
         if self.path == HQ_EVENTS and getattr(self.server, "fail_events", False):
             self.close_connection = True
             return
@@ -131,10 +141,29 @@ class CommissionRoutesTest(unittest.TestCase):
             for port in ports:
                 self.dials[f"127.0.0.1:{port}"] = f"127.0.0.1:{server.server_port}"
 
-    def start_caddy(self, filename):
+    def start_caddy(self, filename, *, weather_tls=False):
+        env = {key: value for key, value in os.environ.items() if not key.startswith("HQ_WEATHER")}
+        apps = {}
+        self.context = None
+        if weather_tls:
+            def certificate(name):
+                cert, key = self.directory / (name + ".pem"), self.directory / (name + ".key")
+                subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1",
+                                "-keyout", key, "-out", cert, "-subj", "/CN=" + name,
+                                "-addext", "subjectAltName=DNS:" + name], capture_output=True, check=True)
+                return cert, key
+
+            cert, key = certificate("www.eigenflux.ai")
+            apps["tls"] = {"certificates": {"load_files": [{"certificate": str(cert), "key": str(key)}]}}
+            self.context = ssl.create_default_context(cafile=str(cert))
+            self.client_pair = certificate("test-edge")
+            self.other_pair = certificate("other-edge")
+            fingerprint = hashlib.sha256(ssl.PEM_cert_to_DER_cert(self.client_pair[0].read_text())).hexdigest()
+            env.update(HQ_WEATHER_AOP="on", HQ_WEATHER_AOP_SHA256=fingerprint,
+                       HQ_WEATHER_EDGE_SECRET="local-weather-fixture")
         adapted = subprocess.run(
             [self.binary, "adapt", "--config", str(REPO / filename), "--adapter", "caddyfile"],
-            check=True, capture_output=True, text=True,
+            check=True, capture_output=True, text=True, env=env,
         )
         adapted_config = json.loads(adapted.stdout)
         servers = adapted_config["apps"]["http"]["servers"]
@@ -146,7 +175,8 @@ class CommissionRoutesTest(unittest.TestCase):
         # Preserve routing and log-skip behavior; isolate all listeners and outputs.
         server["listen"] = [f"127.0.0.1:{self.port}"]
         server["automatic_https"] = {"disable": True}
-        server.pop("tls_connection_policies", None)
+        if not weather_tls:
+            server.pop("tls_connection_policies", None)
         # Exercise log_skip even when the production template omits the host's access logger.
         server.setdefault("logs", {})
         self.access_log = self.directory / "access.log"
@@ -163,7 +193,7 @@ class CommissionRoutesTest(unittest.TestCase):
         config.write_text(json.dumps({
             "admin": {"disabled": True},
             "logging": logging,
-            "apps": {"http": {"servers": {"test": server}}},
+            "apps": {**apps, "http": {"servers": {"test": server}}},
         }), encoding="utf-8")
         self.caddy_log = self.directory / "caddy.log"
         log = self.caddy_log.open("w+b")
@@ -171,7 +201,7 @@ class CommissionRoutesTest(unittest.TestCase):
         process = subprocess.Popen(
             [self.binary, "run", "--config", str(config)],
             cwd=self.directory, stdin=subprocess.DEVNULL, stdout=log, stderr=log,
-            env={**os.environ, "HQ_DISCOVERY_PROXY_TOKEN": PROXY_TOKEN, "HQ_BOT_PROXY_TOKEN": BOT_PROXY_TOKEN,
+            env={**env, "HQ_DISCOVERY_PROXY_TOKEN": PROXY_TOKEN, "HQ_BOT_PROXY_TOKEN": BOT_PROXY_TOKEN,
                  "HQ_EVENTS_PROXY_TOKEN": EVENTS_PROXY_TOKEN,
                  "XDG_CONFIG_HOME": str(self.directory / "config"),
                  "XDG_DATA_HOME": str(self.directory / "data")},
@@ -201,8 +231,11 @@ class CommissionRoutesTest(unittest.TestCase):
         self.fail("Local Caddy did not become ready")
 
     def request(self, method, path, headers=None, body=None):
-        connection = http.client.HTTPConnection("127.0.0.1", self.port, timeout=2)
+        connection = http.client.HTTPConnection("127.0.0.1", self.port, timeout=8 if self.context else 2)
         try:
+            if self.context:
+                connection.connect()
+                connection.sock = self.context.wrap_socket(connection.sock, server_hostname="www.eigenflux.ai")
             connection.request(method, path, body=body, headers={"Host": "www.eigenflux.ai", **(headers or {})})
             response = connection.getresponse()
             self.response_headers = response.headers
@@ -260,6 +293,73 @@ class CommissionRoutesTest(unittest.TestCase):
 
     def test_production_routes(self):
         self.check_routes("Caddyfile.prod")
+        self.assertEqual(self.request("GET", HQ_WEATHER)[0], 404)
+
+    def test_weather_requires_dedicated_origin_certificate(self):
+        self.start_caddy("Caddyfile.prod", weather_tls=True)
+        hq = self.upstreams["hq"]
+        headers = {"Authorization": "Bearer fixture-session", "Cookie": "fixture-cookie=1",
+                   "X-HQ-Weather-Edge": "client-proof", "X-HQ-User-ID": "client-identity",
+                   "CF-IPCountry": "CN", "CF-Region-Code": "SH", "CF-IPCity": "fixture-city",
+                   "CF-IPLatitude": "31.2", "CF-IPLongitude": "121.5",
+                   "CF-Connecting-IP": "192.0.2.44", "X-Forwarded-For": "192.0.2.45"}
+        for path, name in [("/auth/me", "hq"), ("/api/_ready", "gateway")]:
+            self.assertEqual(self.request("GET", path, headers)[0], 200)
+            seen = self.upstreams[name].last_headers
+            self.assertEqual(seen["CF-IPCountry"], "CN")
+            for field in ("X-HQ-Weather-Edge", "CF-IPCity", "CF-IPLatitude", "CF-IPLongitude", "CF-Region-Code"):
+                self.assertNotIn(field, seen)
+        before = hq.last_headers
+        self.assertEqual(self.request("GET", HQ_WEATHER, headers)[0], 404)
+        self.context.load_cert_chain(*self.other_pair)
+        self.assertEqual(self.request("GET", HQ_WEATHER, headers)[0], 404)
+        self.context.load_cert_chain(*self.client_pair)
+        for method, path in [("POST", HQ_WEATHER), ("GET", HQ_WEATHER + "?q=ignored"),
+                             ("GET", HQ_WEATHER + "/"), ("GET", "/api/v1" + HQ_WEATHER)]:
+            self.assertEqual(self.request(method, path, headers)[0], 404)
+        self.assertIs(hq.last_headers, before)
+        self.assertEqual(self.request("GET", HQ_WEATHER, headers), (200, ["hq", "GET", HQ_WEATHER]))
+        self.assertEqual(self.response_headers["Cache-Control"], "no-store, no-transform")
+        self.assertEqual(hq.last_headers["X-HQ-Weather-Edge"], "local-weather-fixture")
+        for name in ("Authorization", "CF-IPCountry", "CF-Region-Code", "CF-IPCity",
+                     "CF-IPLatitude", "CF-IPLongitude"):
+            self.assertEqual(hq.last_headers[name], headers[name])
+        for name in ("Cookie", "X-HQ-User-ID"):
+            self.assertNotIn(name, hq.last_headers)
+        self.assertEqual(self.request("GET", HQ_WEATHER)[0], 200)
+        self.assertFalse(hq.last_headers.get("CF-IPCity"))
+        hq.weather_offline = True
+        self.assertIn(self.request("GET", HQ_WEATHER, headers)[0], (502, 503))
+        log = self.caddy_log.read_text()
+        for value in ("fixture-city", "fixture-session", "local-weather-fixture", "client-proof",
+                      "192.0.2.44", "192.0.2.45", "Cf-Iplatitude", "Cf-Iplongitude"):
+            self.assertNotIn(value, log)
+        records = [json.loads(line) for line in log.splitlines()]
+        self.assertTrue(any(e.get("logger", "").startswith("http.log.error")
+                            and e.get("request", {}).get("uri") == HQ_WEATHER for e in records))
+        for entry in records:
+            if entry.get("logger", "").startswith("http.log.access"):
+                self.assertNotIn(HQ_WEATHER, entry["request"]["uri"])
+
+    def test_weather_concurrency_leaves_login_available(self):
+        self.start_caddy("Caddyfile.prod", weather_tls=True)
+        self.context.load_cert_chain(*self.client_pair)
+        hq = self.upstreams["hq"]
+        hq.weather_started = threading.Semaphore(0)
+        hq.weather_release = threading.Event()
+        with ThreadPoolExecutor(max_workers=16) as workers:
+            pending = []
+            try:
+                for _ in range(16):
+                    pending.append(workers.submit(self.request, "GET", HQ_WEATHER))
+                    self.assertTrue(hq.weather_started.acquire(timeout=2))
+                self.assertEqual(self.request("GET", HQ_WEATHER)[0], 503)
+                self.assertEqual(self.request("GET", "/auth/me")[0], 200)
+            finally:
+                hq.weather_release.set()
+            for future in pending:
+                self.assertEqual(future.result()[0], 200)
+        self.assertEqual(self.request("GET", HQ_WEATHER)[0], 200)
 
     def test_hq_discovery_delegates_only_authenticated_reads(self):
         self.start_caddy("Caddyfile.prod")
