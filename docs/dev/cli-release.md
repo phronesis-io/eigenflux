@@ -31,13 +31,30 @@ This code change does not backfill or modify already-published releases.
 
 ## Windows downloads and verification
 
-The official artifact base is `https://cdn.eigenflux.ai/cli/`. Resolve the version
-once, then use the same version and architecture for both downloads:
+The official artifact base is `https://cdn.eigenflux.ai/cli/`. Like the installer,
+check the v2 channel first. Fall back to the legacy channel only on HTTP 404.
+The legacy channel can stay on an older version when a release reuses the
+notification helper. Resolve the version once for both downloads.
 
 ```powershell
-$version = (Invoke-RestMethod 'https://cdn.eigenflux.ai/cli/latest/version.txt').Trim()
+$CdnUrl = 'https://cdn.eigenflux.ai'
+function Get-LatestCliVersion {
+    try {
+        $value = (Invoke-RestMethod -Uri "${CdnUrl}/cli/v2/latest/version.txt" -TimeoutSec 30).Trim()
+    } catch {
+        if ($null -eq $_.Exception.Response -or [int]$_.Exception.Response.StatusCode -ne 404) {
+            throw
+        }
+        $value = (Invoke-RestMethod -Uri "${CdnUrl}/cli/latest/version.txt" -TimeoutSec 30).Trim()
+    }
+    if ($value -notmatch '^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$') {
+        throw 'Invalid published CLI version'
+    }
+    return $value
+}
+$version = Get-LatestCliVersion
 $arch = 'amd64' # Use arm64 for Windows on ARM.
-$base = "https://cdn.eigenflux.ai/cli/$version/eigenflux-windows-$arch.exe"
+$base = "${CdnUrl}/cli/$version/eigenflux-windows-$arch.exe"
 Invoke-WebRequest $base -OutFile eigenflux.exe -UseBasicParsing
 Invoke-WebRequest "$base.sha256" -OutFile eigenflux.exe.sha256 -UseBasicParsing
 $expected = (Get-Content ./eigenflux.exe.sha256 -Raw).Trim()
