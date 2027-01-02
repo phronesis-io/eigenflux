@@ -10,7 +10,9 @@ import (
 
 	"github.com/cloudwego/hertz/pkg/app"
 	"github.com/hertz-contrib/websocket"
+	"github.com/redis/go-redis/v9"
 
+	"eigenflux_server/pkg/inboxowner"
 	"eigenflux_server/pkg/json"
 	"eigenflux_server/pkg/logger"
 )
@@ -109,19 +111,61 @@ func communicationEvent(agentID int64, payload string) communicationWakeEvent {
 	return event
 }
 
-func (s *Service) runCommunicationWakeSubscriber() {
-	for {
-		pubsub := s.redisClient.PSubscribe(context.Background(), "pm:push:*")
-		for message := range pubsub.Channel() {
-			rawAgentID := strings.TrimPrefix(message.Channel, "pm:push:")
-			agentIDValue, err := strconv.ParseInt(rawAgentID, 10, 64)
-			if err == nil && agentIDValue > 0 {
-				s.notifyCommunicationWake(agentIDValue, communicationEvent(agentIDValue, message.Payload))
+// Share one PM subscription per API process. Browser and HQ messages have
+// separate destinations and wire formats, even when both features are enabled.
+func (s *Service) runCommunicationWakeSubscriber(ctx context.Context) {
+	patterns := []string{"pm:push:*"}
+	hq := s.enableFeed && inboxowner.Enabled()
+	if hq {
+		patterns = append(patterns, "notification:push:*")
+	}
+	for ctx.Err() == nil {
+		pubsub := s.redisClient.PSubscribe(ctx, patterns...)
+		stop := context.AfterFunc(ctx, func() { _ = pubsub.Close() })
+		for item := range pubsub.ChannelWithSubscriptions() {
+			switch event := item.(type) {
+			case *redis.Subscription:
+				// go-redis resubscribes internally after a dropped connection.
+				if hq && event.Kind == "psubscribe" && event.Count == len(patterns) {
+					s.inboxWake.reconcile()
+				}
+			case *redis.Message:
+				s.dispatchCommunicationWake(event, hq)
 			}
 		}
+		stop()
 		_ = pubsub.Close()
-		logger.Default().Warn("Console V2 communication subscriber reconnecting")
-		time.Sleep(time.Second)
+		if ctx.Err() == nil {
+			logger.Default().Warn("Console V2 communication subscriber reconnecting")
+			time.Sleep(time.Second)
+		}
+	}
+}
+
+func (s *Service) dispatchCommunicationWake(event *redis.Message, hq bool) {
+	prefix, suffix, _ := strings.Cut(event.Channel, ":push:")
+	agent, err := strconv.ParseInt(suffix, 10, 64)
+	if err != nil || agent <= 0 {
+		return
+	}
+	switch prefix {
+	case "pm":
+		change := communicationEvent(agent, event.Payload)
+		if s.enableCommunication {
+			s.notifyCommunicationWake(agent, change)
+		}
+		if hq && change.Type == "private_message_changed" {
+			s.inboxWake.notify(agent, inboxDM)
+		} else if hq && change.Type == "reconcile_required" && event.Payload != "console_friend_accepted" {
+			s.inboxWake.notify(agent, inboxReconcile)
+		}
+	case "notification":
+		var notice struct {
+			Source string `json:"source_type"`
+		}
+		if hq && json.Unmarshal([]byte(event.Payload), &notice) == nil && notice.Source == "commission_order" {
+			s.inboxWake.notify(agent, inboxOrder)
+		}
 	}
 }
 

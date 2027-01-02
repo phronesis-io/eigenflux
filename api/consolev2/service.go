@@ -121,6 +121,7 @@ type Service struct {
 	communicationMu          sync.Mutex
 	communicationConnections map[int64]int
 	communicationTotal       int
+	inboxWake                inboxWakeHub
 	controlWakeOnce          sync.Once
 	controlWakeMu            sync.RWMutex
 	controlWakeSubs          map[int64]map[chan int64]struct{}
@@ -313,8 +314,8 @@ func (s *Service) SetRedisClient(client *redis.Client) {
 	}
 	s.redisClient = client
 	s.activityWakeOnce.Do(func() { go s.runActivityWakeSubscriber() })
-	if s.enableCommunication {
-		s.communicationOnce.Do(func() { go s.runCommunicationWakeSubscriber() })
+	if s.enableCommunication || s.enableFeed && inboxowner.Enabled() {
+		s.communicationOnce.Do(func() { go s.runCommunicationWakeSubscriber(context.Background()) })
 	}
 	if s.enableControl {
 		s.controlWakeOnce.Do(func() {
@@ -475,6 +476,7 @@ func (s *Service) Register(h *server.Hertz) {
 	h.POST("/api/v2/maintenance/registered-uninstall", s.agentAuthAny("onboarding:write", "settings:write"), s.recordRegisteredUninstall)
 	h.POST("/api/v2/maintenance/unregistered-uninstall", s.recordUnregisteredUninstall)
 	if s.enableFeed {
+		h.GET("/api/v2/hq/inbox/ws", s.agentAuthAny("communication:read", "feed:read"), s.requireCompleted, s.streamHQInbox)
 		h.GET("/api/v2/pm/inbox", s.agentAuth("communication:read"), s.requireCompleted, s.hqUnread)
 		h.POST("/api/v2/feed", s.agentAuth("feed:read"), s.pullFeedV2)
 		h.GET("/api/v2/feed/items/:source_type/:source_id", s.agentAuth("feed:read"), s.getFeedSourceItem)

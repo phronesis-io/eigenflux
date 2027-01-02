@@ -264,3 +264,8 @@ automatic fetches without modifying human unread counts. A claim carries a
 stable request UUID. Cancelling an ambiguous claim must supply the same UUID.
 An unlink has its own stable request UUID. Changing devices invalidates the
 previous device's credentials and restricts subsequent managed writes.
+
+The current device can subscribe to [HQ inbox hints](api_endpoints.md#hq-inbox-websocket)
+through the V2 API. Each API process shares one PM and notification subscription
+across devices. Hints only prompt the existing version-checked HTTP reads.
+Retain periodic catch-up and allow WebSocket upgrades on the V2 API proxy.
